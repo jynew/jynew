@@ -834,6 +834,15 @@ const messages: TranslationCatalog = {
   "江湖存档": "Jianghu Save",
   "已转移旧版作品数据": "Old title data transferred",
   "这部作品用不到所选的文件": "This title does not use the chosen files",
+  "移动方式": "Movement",
+  "默认移动方式": "Default movement",
+  "走路": "Walk",
+  "跑步": "Run",
+  "按住 Shift 或手柄 L3 可临时切换跑步/走路状态。": "Hold Shift or gamepad L3 to temporarily toggle between walking and running.",
+  "图片未能加载（请检查数据包是否包含该编号的图片文件）": "Failed to load image (check whether the media pack contains the image for this ID)",
+  "关闭大图预览": "Close Full-Size Preview",
+  "操作失败：{msg}": "Action failed: {msg}",
+  "所选目录或压缩包内未找到可用的图片/音频文件（支持 .jpg/.png/.webp/.mp3/.wav/.ogg）": "No supported image/audio files found in the selected folder or archive (.jpg/.png/.webp/.mp3/.wav/.ogg)",
 };
 
 export default messages;

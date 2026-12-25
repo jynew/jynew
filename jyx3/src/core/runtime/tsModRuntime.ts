@@ -1107,6 +1107,15 @@ export class TsModRuntime implements CoreHookInvoker {
         runEvent: async (eventId, opts) =>
           (await this.adapter.runEvent?.(String(eventId), opts && typeof opts === 'object' ? opts : undefined)) ?? false,
         copyText: async (text) => (await this.adapter.copyText?.(String(text ?? ''))) ?? false,
+        openExternalUrl: async (rawUrl) => {
+          const url = String(rawUrl ?? '').trim();
+          if (!/^https?:\/\//i.test(url)) return false;
+          if (!isModNetUrlAllowed(url, this.adapter.getMod().network?.allow)) {
+            this.pushLog('warn', `openExternalUrl blocked (not in network.allow): ${url}`);
+            return false;
+          }
+          return (await this.adapter.openExternalUrl?.(url)) ?? false;
+        },
       },
       media: {
         playVideo: async (path, opts) => {
@@ -1117,6 +1126,22 @@ export class TsModRuntime implements CoreHookInvoker {
           } catch {
             return 'error';
           }
+        },
+      },
+      mediaPacks: {
+        list: async () => (await this.adapter.mediaPackList?.()) ?? [],
+        has: async (packId) => (await this.adapter.mediaPackHas?.(String(packId ?? ''))) ?? false,
+        listFiles: async (packId) => (await this.adapter.mediaPackListFiles?.(String(packId ?? ''))) ?? [],
+        importPack: async (packId, opts) =>
+          (await this.adapter.mediaPackImport?.(String(packId ?? ''), opts)) ?? {
+            ok: false,
+            error: '当前运行环境不支持导入数据包',
+          },
+        removePack: async (packId) => (await this.adapter.mediaPackRemove?.(String(packId ?? ''))) ?? false,
+        uri: (packId, relPath) => {
+          const cleanPack = String(packId ?? '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+          const cleanRel = String(relPath ?? '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+          return `pack://${cleanPack}/${cleanRel}`;
         },
       },
       net: {
@@ -1184,6 +1209,8 @@ export class TsModRuntime implements CoreHookInvoker {
             this.adapter.playAudioSynth?.(steps, volume);
           }
         },
+        playVoice: (path, opts) => this.adapter.playAudioVoice?.(String(path ?? ''), opts),
+        stopVoice: () => this.adapter.stopAudioVoice?.(),
       },
       i18n: {
         getLocale: () => getLocale(),

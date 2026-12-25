@@ -768,8 +768,12 @@ export const BagModal: React.FC<{
       }
       return;
     }
-    // Items flagged `usableFromBag` are used as-is (no role picked; `rpg.onUseItemNoTarget`).
-    if (activeItem.usableFromBag) {
+    // Items flagged `usableFromBag` — or quest/collectible items when a MOD hooks
+    // `rpg.onUseItemNoTarget` (e.g. collectible picture albums) — invoke no-target use.
+    if (
+      activeItem.usableFromBag ||
+      (activeItem.type === 'quest' && modExtensionRuntime?.hasHook('rpg.onUseItemNoTarget'))
+    ) {
       useItemFromBag(activeItem.id);
       return;
     }

@@ -7,8 +7,12 @@ import {
   Code2,
   Columns2,
   FileCode2,
+  FilePlus2,
   Folder,
+  FolderInput,
   FolderOpen,
+  FolderPlus,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -28,17 +32,29 @@ import {
   closeScriptTab,
   collectAllFolderIds,
   createInitialScriptWorkspace,
+  deleteScriptFolderInMod,
   getActiveScriptKey,
   getScriptBasename,
+  getScriptDirname,
+  listScriptFolders,
+  normalizeScriptFolderPath,
   openScriptInWorkspace,
   openScriptSplitRight,
+  renameScriptFolderInMod,
+  renameScriptInMod,
+  renameScriptInWorkspace,
   sortScriptKeys,
   syncWorkspaceWithAvailableKeys,
+  validateScriptKey,
   type ScriptPaneId,
   type ScriptSceneRef,
   type ScriptTreeNode,
   type ScriptWorkspaceState,
 } from '../../core/editor/scriptWorkspace';
+import {
+  canOpenLocalProjectDirectory,
+  openLocalProjectDirectory,
+} from '../../platform/localWorkspace';
 import {
   parseEventTriggerRef,
   resolveModEntryScriptKey,
@@ -89,9 +105,15 @@ const TS_SNIPPETS: Array<{ label: string; code: string }> = [
 ];
 
 const NEW_SCRIPT_TEMPLATES: Record<
-  'rule' | 'ui' | 'api' | 'event' | 'shared',
+  'blank' | 'rule' | 'ui' | 'api' | 'event' | 'shared',
   { folder: string; baseName: string; label: string; template: (stem: string) => string }
 > = {
+  blank: {
+    folder: '',
+    baseName: 'newScript',
+    label: '空白脚本',
+    template: (stem) => `// scripts/${stem}.ts\nexport {};\n`,
+  },
   rule: {
     folder: 'rules',
     baseName: 'customRule',
@@ -138,6 +160,7 @@ export const ScriptEditor: React.FC = () => {
   useLocale();
   const {
     mod,
+    activeProject,
     selectedLuaScriptKey,
     setSelectedLuaScriptKey,
     mutateMod,
@@ -147,9 +170,11 @@ export const ScriptEditor: React.FC = () => {
   const scripts = useMemo(() => mod.scripts ?? {}, [mod.scripts]);
   const scriptKeys = useMemo(() => sortScriptKeys(Object.keys(scripts)), [scripts]);
   const entryKey = useMemo(() => resolveModEntryScriptKey(mod), [mod]);
+  const canOpenDiskFolder = canOpenLocalProjectDirectory(activeProject);
 
   const [viewMode, setViewMode] = useState<'tree' | 'scene'>('tree');
   const [searchQuery, setSearchQuery] = useState('');
+  const [extraFolders, setExtraFolders] = useState<string[]>([]);
   const [workspace, setWorkspace] = useState<ScriptWorkspaceState>(() =>
     createInitialScriptWorkspace(selectedLuaScriptKey || scriptKeys[0] || null)
   );
@@ -162,6 +187,26 @@ export const ScriptEditor: React.FC = () => {
   const [validationReport, setValidationReport] = useState<TsWorkspaceValidationReport | null>(null);
   const [validating, setValidating] = useState(false);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [dragScriptKey, setDragScriptKey] = useState<string | null>(null);
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+  const [explorerContextMenu, setExplorerContextMenu] = useState<
+    | { x: number; y: number; kind: 'file'; scriptKey: string }
+    | { x: number; y: number; kind: 'folder'; folderPath: string; count: number }
+    | null
+  >(null);
+  const [fileModal, setFileModal] = useState<
+    | null
+    | { mode: 'newFile'; initialFolder: string; template: keyof typeof NEW_SCRIPT_TEMPLATES }
+    | { mode: 'newFolder'; parentFolder: string }
+    | { mode: 'renameFile'; scriptKey: string }
+    | { mode: 'moveFile'; scriptKey: string }
+    | { mode: 'renameFolder'; folderPath: string }
+    | { mode: 'deleteFile'; scriptKey: string; refsCount: number }
+    | { mode: 'deleteFolder'; folderPath: string; fileCount: number }
+  >(null);
+  const [modalInput, setModalInput] = useState('');
+  const [modalTemplate, setModalTemplate] = useState<keyof typeof NEW_SCRIPT_TEMPLATES>('blank');
+  const [modalError, setModalError] = useState<string | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{
     x: number;
     y: number;
@@ -200,15 +245,22 @@ export const ScriptEditor: React.FC = () => {
   }, [selectedLuaScriptKey, scripts]);
 
   useEffect(() => {
-    if (!tabContextMenu) return;
-    const close = () => setTabContextMenu(null);
+    if (!tabContextMenu && !explorerContextMenu) return;
+    const close = () => {
+      setTabContextMenu(null);
+      setExplorerContextMenu(null);
+    };
     window.addEventListener('pointerdown', close);
     return () => {
       window.removeEventListener('pointerdown', close);
     };
-  }, [tabContextMenu]);
+  }, [tabContextMenu, explorerContextMenu]);
 
-  useEscapeKey(() => setTabContextMenu(null), Boolean(tabContextMenu));
+  useEscapeKey(() => {
+    setTabContextMenu(null);
+    setExplorerContextMenu(null);
+    setFileModal(null);
+  }, Boolean(tabContextMenu || explorerContextMenu || fileModal));
 
   // Build scene reference index for "按场景分组"
   const refsByKey = useMemo(() => {
@@ -245,12 +297,17 @@ export const ScriptEditor: React.FC = () => {
     );
   }, [scriptKeys, scripts, searchQuery]);
 
+  const allFolders = useMemo(
+    () => listScriptFolders(scriptKeys, extraFolders),
+    [scriptKeys, extraFolders]
+  );
+
   const treeNodes = useMemo<ScriptTreeNode[]>(() => {
     if (viewMode === 'scene') {
       return buildScriptSceneTree(filteredKeys, refsByKey, { entryScriptKey: entryKey });
     }
-    return buildScriptFolderTree(filteredKeys);
-  }, [viewMode, filteredKeys, refsByKey, entryKey]);
+    return buildScriptFolderTree(filteredKeys, searchQuery.trim() ? [] : extraFolders);
+  }, [viewMode, filteredKeys, refsByKey, entryKey, extraFolders, searchQuery]);
 
   // Auto-expand matched folders when searching
   useEffect(() => {
@@ -347,29 +404,48 @@ export const ScriptEditor: React.FC = () => {
     });
   }, [handleCloseAllTabs]);
 
-  const handleCreateScript = (kind: keyof typeof NEW_SCRIPT_TEMPLATES) => {
+  const handleCreateScript = (
+    kind: keyof typeof NEW_SCRIPT_TEMPLATES,
+    explicitKey?: string
+  ) => {
     setNewMenuOpen(false);
     const tpl = NEW_SCRIPT_TEMPLATES[kind];
-    let stem = tpl.baseName;
-    let idx = 1;
-    while (scripts[`${tpl.folder}/${stem}`] !== undefined) {
-      stem = `${tpl.baseName}${idx++}`;
+    let newKey = explicitKey;
+    if (!newKey) {
+      let stem = tpl.baseName;
+      let idx = 1;
+      const prefix = tpl.folder ? `${tpl.folder}/` : '';
+      while (scripts[`${prefix}${stem}`] !== undefined) {
+        stem = `${tpl.baseName}${idx++}`;
+      }
+      newKey = `${prefix}${stem}`;
     }
-    const newKey = `${tpl.folder}/${stem}`;
+    const stem = newKey.split('/').pop() || 'script';
     const code = tpl.template(stem);
     mutateMod((draft) => {
-      draft.scripts = { ...(draft.scripts ?? {}), [newKey]: code };
-      if (!draft.scripts['index'] && kind !== 'event') {
+      draft.scripts = { ...(draft.scripts ?? {}), [newKey!]: code };
+      if (!draft.scripts['index'] && kind !== 'event' && kind !== 'blank') {
         draft.entryScript = 'index';
         draft.scripts['index'] = t('import { defineMod } from \'jyx3\';\n\nexport default defineMod((sdk) => {\n  sdk.log(\'MOD 入口已启动\');\n});\n');
       }
     });
-    setExpandedFolders((prev) => new Set([...prev, `folder:${tpl.folder}`]));
-    setWorkspace((prev) => openScriptInWorkspace(prev, newKey, 'primary'));
+    const dir = getScriptDirname(newKey);
+    if (dir) {
+      const parts = dir.split('/');
+      const toExpand: string[] = [];
+      let acc = '';
+      for (const p of parts) {
+        acc = acc ? `${acc}/${p}` : p;
+        toExpand.push(`folder:${acc}`);
+      }
+      setExpandedFolders((prev) => new Set([...prev, ...toExpand]));
+    }
+    setWorkspace((prev) => openScriptInWorkspace(prev, newKey!, 'primary'));
+    lastSyncedSelectedKeyRef.current = newKey;
     setSelectedLuaScriptKey(newKey);
   };
 
-  const handleDeleteScript = (key: string) => {
+  const performDeleteScript = (key: string) => {
     mutateMod((draft) => {
       if (!draft.scripts) return;
       const copy = { ...draft.scripts };
@@ -379,6 +455,223 @@ export const ScriptEditor: React.FC = () => {
         draft.entryScript = undefined;
       }
     });
+    pushToast(t('已删除脚本 scripts/{key}.ts（可 Ctrl+Z 撤销）', { key }), 'info');
+  };
+
+  const handleDeleteScript = (key: string) => {
+    const refsCount = refsByKey[key]?.length ?? 0;
+    setModalError(null);
+    setFileModal({ mode: 'deleteFile', scriptKey: key, refsCount });
+  };
+
+  const performRenameOrMoveScript = (oldKey: string, nextKeyRaw: string): boolean => {
+    const check = validateScriptKey(nextKeyRaw, scriptKeys, oldKey);
+    if (!check.ok) {
+      setModalError(check.error);
+      return false;
+    }
+    const newKey = check.key;
+    if (newKey === oldKey) return true;
+    let updatedRefs = 0;
+    mutateMod((draft) => {
+      const res = renameScriptInMod(draft, oldKey, newKey);
+      if (res.ok) updatedRefs = res.updatedRefs;
+    });
+    setWorkspace((prev) => renameScriptInWorkspace(prev, oldKey, newKey));
+    if (selectedLuaScriptKey === oldKey) {
+      lastSyncedSelectedKeyRef.current = newKey;
+      setSelectedLuaScriptKey(newKey);
+    }
+    const dir = getScriptDirname(newKey);
+    if (dir) {
+      setExpandedFolders((prev) => new Set([...prev, `folder:${dir}`]));
+    }
+    pushToast(
+      updatedRefs > 0
+        ? t('已移动/重命名为 scripts/{key}.ts，并同步更新 {count} 处引用', { key: newKey, count: updatedRefs })
+        : t('已移动/重命名为 scripts/{key}.ts', { key: newKey }),
+      'success'
+    );
+    return true;
+  };
+
+  const handleOpenInFolder = async (subPath: string) => {
+    const res = await openLocalProjectDirectory(activeProject, subPath);
+    if (!res.ok) {
+      pushToast(res.error || t('无法打开所在文件夹'), 'warn');
+    }
+  };
+
+  const openNewFileDialog = (initialFolder = '', template: keyof typeof NEW_SCRIPT_TEMPLATES = 'blank') => {
+    setNewMenuOpen(false);
+    setExplorerContextMenu(null);
+    setModalError(null);
+    setModalTemplate(template);
+    const tpl = NEW_SCRIPT_TEMPLATES[template];
+    const folder = initialFolder || tpl.folder;
+    let stem = tpl.baseName;
+    let idx = 1;
+    const prefix = folder ? `${folder}/` : '';
+    while (scripts[`${prefix}${stem}`] !== undefined) {
+      stem = `${tpl.baseName}${idx++}`;
+    }
+    setModalInput(`${prefix}${stem}`);
+    setFileModal({ mode: 'newFile', initialFolder: folder, template });
+  };
+
+  const openNewFolderDialog = (parentFolder = '') => {
+    setNewMenuOpen(false);
+    setExplorerContextMenu(null);
+    setModalError(null);
+    setModalInput(parentFolder ? `${parentFolder}/new_folder` : 'new_folder');
+    setFileModal({ mode: 'newFolder', parentFolder });
+  };
+
+  const openRenameFileDialog = (scriptKey: string) => {
+    setExplorerContextMenu(null);
+    setModalError(null);
+    setModalInput(scriptKey);
+    setFileModal({ mode: 'renameFile', scriptKey });
+  };
+
+  const openMoveFileDialog = (scriptKey: string) => {
+    setExplorerContextMenu(null);
+    setModalError(null);
+    setModalInput(getScriptDirname(scriptKey));
+    setFileModal({ mode: 'moveFile', scriptKey });
+  };
+
+  const openRenameFolderDialog = (folderPath: string) => {
+    setExplorerContextMenu(null);
+    setModalError(null);
+    setModalInput(folderPath);
+    setFileModal({ mode: 'renameFolder', folderPath });
+  };
+
+  const handleSubmitFileModal = () => {
+    if (!fileModal) return;
+    setModalError(null);
+
+    if (fileModal.mode === 'newFile') {
+      const check = validateScriptKey(modalInput, scriptKeys);
+      if (!check.ok) {
+        setModalError(check.error);
+        return;
+      }
+      handleCreateScript(modalTemplate, check.key);
+      setFileModal(null);
+      return;
+    }
+
+    if (fileModal.mode === 'newFolder') {
+      const norm = normalizeScriptFolderPath(modalInput);
+      if (!norm) {
+        setModalError(t('文件夹名称不能为空'));
+        return;
+      }
+      if (/[<>:"|?*\u0000-\u001f]/.test(norm)) {
+        setModalError(t('文件夹路径包含非法字符'));
+        return;
+      }
+      setExtraFolders((prev) => (prev.includes(norm) ? prev : [...prev, norm]));
+      setExpandedFolders((prev) => new Set([...prev, `folder:${norm}`]));
+      setFileModal(null);
+      pushToast(t('已新建文件夹 scripts/{folder}', { folder: norm }), 'success');
+      return;
+    }
+
+    if (fileModal.mode === 'renameFile') {
+      if (performRenameOrMoveScript(fileModal.scriptKey, modalInput)) {
+        setFileModal(null);
+      }
+      return;
+    }
+
+    if (fileModal.mode === 'moveFile') {
+      const targetFolder = normalizeScriptFolderPath(modalInput);
+      const base = getScriptBasename(fileModal.scriptKey).replace(/\.ts$/i, '');
+      const nextKey = targetFolder ? `${targetFolder}/${base}` : base;
+      if (performRenameOrMoveScript(fileModal.scriptKey, nextKey)) {
+        setFileModal(null);
+      }
+      return;
+    }
+
+    if (fileModal.mode === 'renameFolder') {
+      const nextFolder = normalizeScriptFolderPath(modalInput);
+      if (!nextFolder) {
+        setModalError(t('目标文件夹路径不能为空'));
+        return;
+      }
+      let errMsg: string | null = null;
+      let renamedPairs: Array<{ from: string; to: string }> = [];
+      let updatedRefs = 0;
+      mutateMod((draft) => {
+        const res = renameScriptFolderInMod(draft, fileModal.folderPath, nextFolder);
+        if (!res.ok) {
+          errMsg = res.error;
+          return;
+        }
+        renamedPairs = res.renamedMap;
+        updatedRefs = res.updatedRefs;
+      });
+      if (errMsg) {
+        setModalError(errMsg);
+        return;
+      }
+      setExtraFolders((prev) =>
+        prev.map((f) =>
+          f === fileModal.folderPath
+            ? nextFolder
+            : f.startsWith(`${fileModal.folderPath}/`)
+              ? `${nextFolder}/${f.slice(fileModal.folderPath.length + 1)}`
+              : f
+        )
+      );
+      setWorkspace((prev) => {
+        let cur = prev;
+        for (const pair of renamedPairs) {
+          cur = renameScriptInWorkspace(cur, pair.from, pair.to);
+        }
+        return cur;
+      });
+      setExpandedFolders((prev) => new Set([...prev, `folder:${nextFolder}`]));
+      setFileModal(null);
+      pushToast(
+        t('已重命名/移动文件夹为 scripts/{folder}（{count} 个脚本，更新 {refs} 处引用）', {
+          folder: nextFolder,
+          count: renamedPairs.length,
+          refs: updatedRefs,
+        }),
+        'success'
+      );
+      return;
+    }
+
+    if (fileModal.mode === 'deleteFile') {
+      performDeleteScript(fileModal.scriptKey);
+      setFileModal(null);
+      return;
+    }
+
+    if (fileModal.mode === 'deleteFolder') {
+      let deletedCount = 0;
+      mutateMod((draft) => {
+        const res = deleteScriptFolderInMod(draft, fileModal.folderPath);
+        deletedCount = res.deletedKeys.length;
+      });
+      setExtraFolders((prev) =>
+        prev.filter((f) => f !== fileModal.folderPath && !f.startsWith(`${fileModal.folderPath}/`))
+      );
+      setFileModal(null);
+      pushToast(
+        t('已删除文件夹 scripts/{folder}（含 {count} 个脚本，可 Ctrl+Z 撤销）', {
+          folder: fileModal.folderPath,
+          count: deletedCount,
+        }),
+        'info'
+      );
+    }
   };
 
   const handleInsertIntoFocused = (snippet: string) => {
@@ -402,13 +695,46 @@ export const ScriptEditor: React.FC = () => {
     nodes.map((node) => {
       if (node.type === 'folder') {
         const isOpen = expandedFolders.has(node.id);
+        const isRealFolder = viewMode === 'tree' && !node.path.startsWith('scene:');
+        const isDropTarget = isRealFolder && dragOverFolder === node.path;
         return (
           <div key={node.id}>
-            <button
-              type="button"
+            <div
               onClick={() => toggleFolder(node.id)}
+              onContextMenu={(e) => {
+                if (!isRealFolder) return;
+                e.preventDefault();
+                setExplorerContextMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  kind: 'folder',
+                  folderPath: node.path,
+                  count: node.count,
+                });
+              }}
+              onDragOver={(e) => {
+                if (!isRealFolder || !dragScriptKey) return;
+                e.preventDefault();
+                setDragOverFolder(node.path);
+              }}
+              onDragLeave={() => {
+                if (dragOverFolder === node.path) setDragOverFolder(null);
+              }}
+              onDrop={(e) => {
+                if (!isRealFolder || !dragScriptKey) return;
+                e.preventDefault();
+                setDragOverFolder(null);
+                const base = getScriptBasename(dragScriptKey).replace(/\.ts$/i, '');
+                const nextKey = node.path ? `${node.path}/${base}` : base;
+                performRenameOrMoveScript(dragScriptKey, nextKey);
+                setDragScriptKey(null);
+              }}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
-              className="flex w-full items-center gap-1.5 py-1 pr-2 text-left text-xs text-stone-300 hover:bg-stone-800/70"
+              className={`group flex w-full cursor-pointer items-center gap-1.5 py-1 pr-2 text-left text-xs transition ${
+                isDropTarget
+                  ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/60'
+                  : 'text-stone-300 hover:bg-stone-800/70'
+              }`}
             >
               {isOpen ? (
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-stone-500" />
@@ -420,9 +746,42 @@ export const ScriptEditor: React.FC = () => {
               ) : (
                 <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500/70" />
               )}
-              <span className="truncate font-medium">{node.name}</span>
-              <span className="ml-auto text-[10px] text-stone-500">{node.count}</span>
-            </button>
+              <span className="min-w-0 flex-1 truncate font-medium">{node.name}</span>
+              {isRealFolder && (
+                <span
+                  className="hidden items-center gap-0.5 group-hover:flex"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => openNewFileDialog(node.path, 'blank')}
+                    title={t('在此新建脚本')}
+                    className="rounded p-0.5 text-stone-400 hover:bg-stone-700 hover:text-amber-200"
+                  >
+                    <FilePlus2 className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openRenameFolderDialog(node.path)}
+                    title={t('重命名文件夹')}
+                    className="rounded p-0.5 text-stone-400 hover:bg-stone-700 hover:text-amber-200"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                  {canOpenDiskFolder && (
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenInFolder(`scripts/${node.path}`)}
+                      title={t('打开文件夹位置')}
+                      className="rounded p-0.5 text-stone-400 hover:bg-stone-700 hover:text-sky-200"
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
+              )}
+              <span className="text-[10px] text-stone-500">{node.count}</span>
+            </div>
             {isOpen && <div>{renderTree(node.children, depth + 1)}</div>}
           </div>
         );
@@ -442,15 +801,43 @@ export const ScriptEditor: React.FC = () => {
         ).length ?? 0;
 
       return (
-        <button
+        <div
           key={node.id}
-          type="button"
+          role="button"
+          tabIndex={0}
+          draggable={viewMode === 'tree'}
+          onDragStart={() => setDragScriptKey(node.scriptKey)}
+          onDragEnd={() => {
+            setDragScriptKey(null);
+            setDragOverFolder(null);
+          }}
           onClick={() => {
             setWorkspace((prev) => openScriptInWorkspace(prev, node.scriptKey, prev.focusedPane));
             setSelectedLuaScriptKey(node.scriptKey);
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'F2') {
+              e.preventDefault();
+              openRenameFileDialog(node.scriptKey);
+            } else if (e.key === 'Delete') {
+              e.preventDefault();
+              handleDeleteScript(node.scriptKey);
+            } else if (e.key === 'Enter') {
+              setWorkspace((prev) => openScriptInWorkspace(prev, node.scriptKey, prev.focusedPane));
+              setSelectedLuaScriptKey(node.scriptKey);
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setExplorerContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              kind: 'file',
+              scriptKey: node.scriptKey,
+            });
+          }}
           style={{ paddingLeft: `${18 + depth * 12}px` }}
-          className={`group flex w-full items-center gap-1.5 py-1 pr-2 text-left text-xs transition ${
+          className={`group flex w-full cursor-pointer items-center gap-1.5 py-1 pr-2 text-left text-xs transition ${
             isActive
               ? 'bg-amber-500/20 text-[#FFDB00]'
               : 'text-stone-300 hover:bg-stone-800/60 hover:text-stone-100'
@@ -461,28 +848,57 @@ export const ScriptEditor: React.FC = () => {
           ) : (
             <FileCode2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
           )}
-          <span className="truncate">{node.name}</span>
+          <span className="min-w-0 flex-1 truncate">{node.name}</span>
+          <span
+            className="hidden items-center gap-0.5 group-hover:flex"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => openRenameFileDialog(node.scriptKey)}
+              title={t('重命名 (F2)')}
+              className="rounded p-0.5 text-stone-400 hover:bg-stone-700 hover:text-amber-200"
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => openMoveFileDialog(node.scriptKey)}
+              title={t('移动到文件夹')}
+              className="rounded p-0.5 text-stone-400 hover:bg-stone-700 hover:text-sky-200"
+            >
+              <FolderInput className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDeleteScript(node.scriptKey)}
+              title={t('删除文件')}
+              className="rounded p-0.5 text-stone-400 hover:bg-rose-950/70 hover:text-rose-300"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </span>
           {isEntry && (
-            <span className="ml-auto rounded bg-fuchsia-500/25 px-1 text-[10px] text-fuchsia-200">
+            <span className="rounded bg-fuchsia-500/25 px-1 text-[10px] text-fuchsia-200 group-hover:hidden">
               {t('入口')}
             </span>
           )}
           {!isEntry && isCoreModule && (
-            <span className="ml-auto rounded bg-violet-500/20 px-1 text-[10px] text-violet-200">
+            <span className="rounded bg-violet-500/20 px-1 text-[10px] text-violet-200 group-hover:hidden">
               {t('核心')}
             </span>
           )}
           {fileErrCount > 0 && (
-            <span className="ml-1 rounded bg-rose-600/30 px-1 text-[10px] text-rose-200">
+            <span className="rounded bg-rose-600/30 px-1 text-[10px] text-rose-200">
               {fileErrCount}{t('错')}
             </span>
           )}
           {!isCoreModule && refsCount > 0 && fileErrCount === 0 && (
-            <span className="ml-auto rounded bg-emerald-600/20 px-1 text-[10px] text-emerald-300">
+            <span className="rounded bg-emerald-600/20 px-1 text-[10px] text-emerald-300 group-hover:hidden">
               {refsCount}{t('引')}
             </span>
           )}
-        </button>
+        </div>
       );
     });
 
@@ -605,15 +1021,49 @@ export const ScriptEditor: React.FC = () => {
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => handleDeleteScript(paneActiveKey)}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-500 hover:bg-rose-950/60 hover:text-rose-300"
-              title={t('删除此脚本')}
-            >
-              <Trash2 className="h-3 w-3" />
-              {t('删除')}
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                data-testid="script-breadcrumb-rename-btn"
+                onClick={() => openRenameFileDialog(paneActiveKey)}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-400 hover:bg-stone-800 hover:text-amber-200"
+                title={t('重命名此脚本 (F2)')}
+              >
+                <Pencil className="h-3 w-3" />
+                {t('重命名')}
+              </button>
+              <button
+                type="button"
+                data-testid="script-breadcrumb-move-btn"
+                onClick={() => openMoveFileDialog(paneActiveKey)}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-400 hover:bg-stone-800 hover:text-sky-200"
+                title={t('移动到其他文件夹')}
+              >
+                <FolderInput className="h-3 w-3" />
+                {t('移动')}
+              </button>
+              {canOpenDiskFolder && (
+                <button
+                  type="button"
+                  data-testid="script-breadcrumb-open-folder-btn"
+                  onClick={() => void handleOpenInFolder(`scripts/${paneActiveKey}.ts`)}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-400 hover:bg-stone-800 hover:text-emerald-200"
+                  title={t('在系统文件管理器中打开所在位置')}
+                >
+                  <FolderOpen className="h-3 w-3" />
+                  {t('打开位置')}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleDeleteScript(paneActiveKey)}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-500 hover:bg-rose-950/60 hover:text-rose-300"
+                title={t('删除此脚本')}
+              >
+                <Trash2 className="h-3 w-3" />
+                {t('删除')}
+              </button>
+            </div>
           </div>
         )}
 
@@ -647,32 +1097,77 @@ export const ScriptEditor: React.FC = () => {
     <div className="flex h-full w-full overflow-hidden bg-stone-950 text-stone-200">
       {/* Left Explorer */}
       <aside className="flex w-64 shrink-0 flex-col border-r border-stone-800 bg-stone-950/95">
-        <div className="flex items-center justify-between border-b border-stone-800 px-3 py-2">
-          <span className="text-xs font-semibold tracking-wide text-stone-200">{t('TS 脚本资源管理器')}</span>
-          <div className="relative">
+        <div className="flex items-center justify-between border-b border-stone-800 px-2.5 py-2">
+          <span className="truncate text-xs font-semibold tracking-wide text-stone-200">{t('TS 脚本资源管理器')}</span>
+          <div className="relative flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="script-new-file-btn"
+              onClick={() => openNewFileDialog('', 'blank')}
+              title={t('新建脚本文件')}
+              className="rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-amber-200"
+            >
+              <FilePlus2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="script-new-folder-btn"
+              onClick={() => openNewFolderDialog('')}
+              title={t('新建文件夹')}
+              className="rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-amber-200"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+            </button>
+            {canOpenDiskFolder && (
+              <button
+                type="button"
+                data-testid="script-open-scripts-folder-btn"
+                onClick={() => void handleOpenInFolder('scripts')}
+                title={t('打开 scripts 文件夹')}
+                className="rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-sky-200"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setNewMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-md border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 py-1 text-[11px] font-medium text-fuchsia-200 hover:bg-fuchsia-500/25"
+              title={t('从模板快速新建模块')}
+              className="inline-flex items-center gap-0.5 rounded-md border border-fuchsia-500/40 bg-fuchsia-500/15 px-1.5 py-0.5 text-[10px] font-medium text-fuchsia-200 hover:bg-fuchsia-500/25"
             >
               <Plus className="h-3 w-3" />
-              {t('新建模块')}
+              {t('新建')}
             </button>
             {newMenuOpen && (
-              <div className="absolute right-0 top-8 z-30 w-44 rounded-lg border border-stone-700 bg-stone-900 p-1 shadow-xl">
-                {(Object.keys(NEW_SCRIPT_TEMPLATES) as Array<keyof typeof NEW_SCRIPT_TEMPLATES>).map(
-                  (k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => handleCreateScript(k)}
-                      className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs text-stone-200 hover:bg-stone-800"
-                    >
-                      <Sparkles className="h-3 w-3 text-amber-400" />
-                      {NEW_SCRIPT_TEMPLATES[k].label}
-                    </button>
-                  )
-                )}
+              <div className="absolute right-0 top-7 z-30 w-48 rounded-lg border border-stone-700 bg-stone-900 p-1 shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => openNewFileDialog('', 'blank')}
+                  className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs text-amber-200 hover:bg-stone-800"
+                >
+                  <FilePlus2 className="h-3 w-3" />
+                  {t('自定义名称新建脚本…')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewFolderDialog('')}
+                  className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs text-stone-200 hover:bg-stone-800"
+                >
+                  <FolderPlus className="h-3 w-3 text-amber-400" />
+                  {t('新建文件夹…')}
+                </button>
+                <div className="my-1 border-t border-stone-800" />
+                {(['rule', 'ui', 'api', 'event', 'shared'] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => handleCreateScript(k)}
+                    className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs text-stone-200 hover:bg-stone-800"
+                  >
+                    <Sparkles className="h-3 w-3 text-amber-400" />
+                    {t(NEW_SCRIPT_TEMPLATES[k].label)}
+                  </button>
+                ))}
               </div>
             )}
           </div>
@@ -718,8 +1213,29 @@ export const ScriptEditor: React.FC = () => {
           </div>
         </div>
 
-        {/* Tree list */}
-        <div className="min-h-0 flex-1 overflow-y-auto py-1">
+        {/* Tree list (drop onto empty area to move script to root) */}
+        <div
+          className={`min-h-0 flex-1 overflow-y-auto py-1 ${
+            dragOverFolder === '' ? 'ring-1 ring-inset ring-amber-400/50' : ''
+          }`}
+          onDragOver={(e) => {
+            if (viewMode === 'tree' && dragScriptKey) {
+              e.preventDefault();
+              setDragOverFolder('');
+            }
+          }}
+          onDragLeave={() => {
+            if (dragOverFolder === '') setDragOverFolder(null);
+          }}
+          onDrop={(e) => {
+            if (viewMode !== 'tree' || !dragScriptKey) return;
+            e.preventDefault();
+            setDragOverFolder(null);
+            const base = getScriptBasename(dragScriptKey).replace(/\.ts$/i, '');
+            performRenameOrMoveScript(dragScriptKey, base);
+            setDragScriptKey(null);
+          }}
+        >
           {treeNodes.length > 0 ? (
             renderTree(treeNodes)
           ) : (
@@ -1033,6 +1549,324 @@ export const ScriptEditor: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Explorer File / Folder Context Menu */}
+      {explorerContextMenu && (
+        <div
+          data-testid="script-explorer-context-menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            left: Math.min(explorerContextMenu.x, window.innerWidth - 200),
+            top: Math.min(explorerContextMenu.y, window.innerHeight - 240),
+          }}
+          className="fixed z-[115] w-48 rounded-lg border border-stone-700 bg-stone-900/98 py-1 text-[11px] text-stone-200 shadow-2xl backdrop-blur"
+        >
+          {explorerContextMenu.kind === 'file' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspace((prev) => openScriptInWorkspace(prev, explorerContextMenu.scriptKey, 'primary'));
+                  setSelectedLuaScriptKey(explorerContextMenu.scriptKey);
+                  setExplorerContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-800"
+              >
+                <FileCode2 className="h-3.5 w-3.5 text-sky-400" />
+                {t('打开')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspace((prev) => openScriptSplitRight(prev, explorerContextMenu.scriptKey));
+                  setSelectedLuaScriptKey(explorerContextMenu.scriptKey);
+                  setExplorerContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-800"
+              >
+                <Columns2 className="h-3.5 w-3.5 text-stone-400" />
+                {t('向右分屏打开')}
+              </button>
+              <div className="my-1 border-t border-stone-800" />
+              <button
+                type="button"
+                onClick={() => openRenameFileDialog(explorerContextMenu.scriptKey)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-800"
+              >
+                <Pencil className="h-3.5 w-3.5 text-amber-400" />
+                {t('重命名 (F2)')}
+              </button>
+              <button
+                type="button"
+                onClick={() => openMoveFileDialog(explorerContextMenu.scriptKey)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-800"
+              >
+                <FolderInput className="h-3.5 w-3.5 text-sky-300" />
+                {t('移动到文件夹…')}
+              </button>
+              {canOpenDiskFolder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleOpenInFolder(`scripts/${explorerContextMenu.scriptKey}.ts`);
+                    setExplorerContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-800"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-emerald-400" />
+                  {t('打开所在文件夹')}
+                </button>
+              )}
+              <div className="my-1 border-t border-stone-800" />
+              <button
+                type="button"
+                onClick={() => {
+                  handleDeleteScript(explorerContextMenu.scriptKey);
+                  setExplorerContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-300 hover:bg-rose-950/60"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t('删除文件')}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => openNewFileDialog(explorerContextMenu.folderPath, 'blank')}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-800"
+              >
+                <FilePlus2 className="h-3.5 w-3.5 text-amber-400" />
+                {t('在此新建脚本…')}
+              </button>
+              <button
+                type="button"
+                onClick={() => openNewFolderDialog(explorerContextMenu.folderPath)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-800"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-amber-300" />
+                {t('新建子文件夹…')}
+              </button>
+              <div className="my-1 border-t border-stone-800" />
+              <button
+                type="button"
+                onClick={() => openRenameFolderDialog(explorerContextMenu.folderPath)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-800"
+              >
+                <Pencil className="h-3.5 w-3.5 text-amber-400" />
+                {t('重命名 / 移动文件夹…')}
+              </button>
+              {canOpenDiskFolder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleOpenInFolder(`scripts/${explorerContextMenu.folderPath}`);
+                    setExplorerContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-stone-800"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-emerald-400" />
+                  {t('打开文件夹位置')}
+                </button>
+              )}
+              <div className="my-1 border-t border-stone-800" />
+              <button
+                type="button"
+                onClick={() => {
+                  setModalError(null);
+                  setFileModal({
+                    mode: 'deleteFolder',
+                    folderPath: explorerContextMenu.folderPath,
+                    fileCount: explorerContextMenu.count,
+                  });
+                  setExplorerContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-300 hover:bg-rose-950/60"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t('删除文件夹')}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Script File / Folder Operation Dialog */}
+      {fileModal && (
+        <div
+          data-testid="script-file-modal"
+          onClick={() => setFileModal(null)}
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-xl border border-stone-700 bg-stone-900 p-4 text-xs text-stone-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-bold text-amber-200">
+                {fileModal.mode === 'newFile' && t('新建脚本文件')}
+                {fileModal.mode === 'newFolder' && t('新建脚本文件夹')}
+                {fileModal.mode === 'renameFile' && t('重命名脚本')}
+                {fileModal.mode === 'moveFile' && t('移动脚本到文件夹')}
+                {fileModal.mode === 'renameFolder' && t('重命名 / 移动文件夹')}
+                {fileModal.mode === 'deleteFile' && t('确认删除脚本')}
+                {fileModal.mode === 'deleteFolder' && t('确认删除文件夹')}
+              </h4>
+              <button
+                type="button"
+                onClick={() => setFileModal(null)}
+                className="rounded p-1 text-stone-400 hover:bg-stone-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {(fileModal.mode === 'deleteFile' || fileModal.mode === 'deleteFolder') ? (
+              <div className="space-y-2 text-stone-300">
+                {fileModal.mode === 'deleteFile' ? (
+                  <>
+                    <p>
+                      {t('确定要删除脚本')} <code className="font-mono text-amber-300">scripts/{fileModal.scriptKey}.ts</code> {t('吗？（支持 Ctrl+Z 撤销）')}
+                    </p>
+                    {fileModal.refsCount > 0 && (
+                      <p className="rounded border border-amber-700/60 bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-200">
+                        {t('提示：当前有 {count} 处场景触发器/NPC 引用了此脚本。', { count: fileModal.refsCount })}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p>
+                    {t('确定要删除文件夹')} <code className="font-mono text-amber-300">scripts/{fileModal.folderPath}</code> {t('及其中的 {count} 个脚本吗？（支持 Ctrl+Z 撤销）', { count: fileModal.fileCount })}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {fileModal.mode === 'newFile' && (
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-stone-400">{t('脚本模板')}</span>
+                    <select
+                      value={modalTemplate}
+                      onChange={(e) => {
+                        const nextTpl = e.target.value as keyof typeof NEW_SCRIPT_TEMPLATES;
+                        setModalTemplate(nextTpl);
+                      }}
+                      className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-stone-100 outline-none focus:border-amber-500"
+                    >
+                      {(Object.keys(NEW_SCRIPT_TEMPLATES) as Array<keyof typeof NEW_SCRIPT_TEMPLATES>).map((k) => (
+                        <option key={k} value={k}>
+                          {t(NEW_SCRIPT_TEMPLATES[k].label)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {fileModal.mode === 'moveFile' ? (
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-stone-400">
+                      {t('源文件：')}<code className="font-mono text-stone-200">scripts/{fileModal.scriptKey}.ts</code>
+                    </div>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-stone-400">
+                        {t('目标文件夹路径（留空则移至 scripts/ 根目录）')}
+                      </span>
+                      <input
+                        data-testid="script-file-modal-input"
+                        autoFocus
+                        value={modalInput}
+                        onChange={(e) => setModalInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSubmitFileModal();
+                        }}
+                        placeholder={t('例如：rules、events/chapter1 或留空')}
+                        className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 font-mono text-xs text-stone-100 outline-none focus:border-amber-500"
+                      />
+                    </label>
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setModalInput('')}
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                          modalInput === ''
+                            ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                            : 'border-stone-700 bg-stone-950 text-stone-400 hover:text-stone-200'
+                        }`}
+                      >
+                        scripts/ ({t('根目录')})
+                      </button>
+                      {allFolders.map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setModalInput(f)}
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                            modalInput === f
+                              ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                              : 'border-stone-700 bg-stone-950 text-stone-400 hover:text-stone-200'
+                          }`}
+                        >
+                          {f}/
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-stone-400">
+                      {fileModal.mode === 'newFolder' || fileModal.mode === 'renameFolder'
+                        ? t('文件夹路径（相对于 scripts/）')
+                        : t('脚本路径（相对于 scripts/，无需 .ts 后缀）')}
+                    </span>
+                    <input
+                      data-testid="script-file-modal-input"
+                      autoFocus
+                      value={modalInput}
+                      onChange={(e) => setModalInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSubmitFileModal();
+                      }}
+                      placeholder="rules/myRule"
+                      className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 font-mono text-xs text-stone-100 outline-none focus:border-amber-500"
+                    />
+                  </label>
+                )}
+
+                {modalError && (
+                  <div className="rounded border border-rose-700/60 bg-rose-950/40 px-2.5 py-1.5 text-[11px] text-rose-200">
+                    {modalError}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setFileModal(null)}
+                className="rounded-lg border border-stone-700 bg-stone-950 px-3 py-1.5 text-stone-300 hover:bg-stone-800"
+              >
+                {t('取消')}
+              </button>
+              <button
+                type="button"
+                data-testid="script-file-modal-confirm"
+                onClick={handleSubmitFileModal}
+                className={`rounded-lg px-3 py-1.5 font-bold ${
+                  fileModal.mode === 'deleteFile' || fileModal.mode === 'deleteFolder'
+                    ? 'bg-rose-600 text-white hover:bg-rose-500'
+                    : 'bg-amber-500 text-stone-950 hover:bg-amber-400'
+                }`}
+              >
+                {fileModal.mode === 'deleteFile' || fileModal.mode === 'deleteFolder'
+                  ? t('确认删除')
+                  : t('确定')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* VS Code-style Tab Context Menu */}
       {tabContextMenu && (

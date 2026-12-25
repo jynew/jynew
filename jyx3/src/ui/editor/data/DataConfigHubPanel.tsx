@@ -8,9 +8,11 @@ import {
   Copy,
   Database,
   Download,
+  FileSpreadsheet,
   Filter,
   Flame,
   FolderArchive,
+  FolderOpen,
   LayoutList,
   MousePointerClick,
   PanelRight,
@@ -47,6 +49,20 @@ import {
   createDefaultRowForTable,
   generateCustomTableUsageSnippet,
 } from '../../../core/editor/customTables';
+import {
+  exportAllModTablesToSingleXlsx,
+  exportModTablesToExcelFiles,
+  exportSingleTableToXlsx,
+  importExcelFilesIntoModDraft,
+} from '../../../core/editor/configTableExcel';
+import {
+  canOpenLocalProjectDirectory,
+  openLocalProjectDirectory,
+  readProjectExcelFiles,
+  saveLocalModProject,
+  supportsProjectExcelDirectory,
+  writeProjectExcelFiles,
+} from '../../../platform/localWorkspace';
 import { saveExportedBlob } from '../../../platform/storage';
 import { dispatchEditorCommand } from '../../../store/editorCommandBus';
 import { editorLog } from '../../../store/editorConsoleStore';
@@ -179,6 +195,7 @@ export const DataConfigHubPanel: React.FC = () => {
   const locale = useLocale();
   const {
     mod,
+    activeProject,
     activeDataTable,
     selectedCharacterId,
     selectedSkillId,
@@ -211,7 +228,11 @@ export const DataConfigHubPanel: React.FC = () => {
     { open: false } | { open: true; mode: 'create' } | { open: true; mode: 'edit'; table: CustomTableDef }
   >({ open: false });
   const [csvImportOpen, setCsvImportOpen] = useState(false);
+  const [excelBusy, setExcelBusy] = useState<'export' | 'import' | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const excelPickerRef = useRef<HTMLInputElement | null>(null);
+  const hasExcelDir = supportsProjectExcelDirectory(activeProject);
+  const canOpenExcelDir = canOpenLocalProjectDirectory(activeProject);
 
   const customTables = mod.customTables ?? [];
   const headPrefix = mod.jyx2Meta?.assetHeadPrefix || 'head';
@@ -1652,6 +1673,166 @@ export const DataConfigHubPanel: React.FC = () => {
     }
   };
 
+  const handleExportSingleExcel = async () => {
+    try {
+      const { filename, bytes, rowCount } = exportSingleTableToXlsx(
+        activeDataTable as BuiltinConfigTableKey | `custom:${string}`,
+        mod
+      );
+      const res = await saveExportedBlob(
+        `${mod.meta.id}_${filename}`,
+        new Blob([bytes as unknown as BlobPart], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        })
+      );
+      if (!res.saved) return;
+      pushToast(
+        res.savedPath
+          ? tr('已保存到 {path}', { path: res.savedPath })
+          : tr('已导出 {title} Excel ({rowCount} 行)', { title: activeMeta.title, rowCount }),
+        'success'
+      );
+    } catch (err) {
+      pushToast(tr('导出失败：{message}', { message: (err as Error).message || String(err) }), 'warn');
+    }
+  };
+
+  const handleBatchJsonToExcel = async () => {
+    if (excelBusy) return;
+    setExcelBusy('export');
+    try {
+      const files = exportModTablesToExcelFiles(mod);
+      if (activeProject && hasExcelDir) {
+        const res = await writeProjectExcelFiles(activeProject, files);
+        if (!res.ok) {
+          pushToast(tr('JSON 转 Excel 失败：{error}', { error: res.error || '' }), 'warn');
+          return;
+        }
+        const msg = tr('已一键导出 {count} 张配置表到工程 excel/ 目录（支持表头为空的备注列）', {
+          count: res.writtenCount,
+        });
+        pushToast(msg, 'success');
+        editorLog(`${msg}${res.targetDir ? ` (${res.targetDir})` : ''}`, {
+          level: 'info',
+          source: 'Editor',
+        });
+      } else {
+        const bytes = exportAllModTablesToSingleXlsx(mod);
+        const res = await saveExportedBlob(
+          `${mod.meta.id}_tables.xlsx`,
+          new Blob([bytes as unknown as BlobPart], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          })
+        );
+        if (!res.saved) return;
+        pushToast(
+          tr('已导出全部 {count} 张配置表到多工作表 Excel 文件', { count: files.length }),
+          'success'
+        );
+      }
+    } catch (err) {
+      pushToast(
+        tr('JSON 转 Excel 失败：{error}', { error: (err as Error).message || String(err) }),
+        'warn'
+      );
+    } finally {
+      setExcelBusy(null);
+    }
+  };
+
+  const applyExcelFilesToProject = async (
+    excelFiles: Array<{ name: string; bytes: Uint8Array }>
+  ) => {
+    if (excelFiles.length === 0) {
+      pushToast(tr('工程 excel/ 目录内未找到 .xlsx 文件，可先点击「JSON → Excel」生成'), 'warn');
+      return;
+    }
+    const nextDraft = structuredClone(mod);
+    const result = await importExcelFilesIntoModDraft(excelFiles, nextDraft, 'replace');
+    if (result.appliedTables === 0) {
+      pushToast(
+        tr('Excel 转 JSON 失败：{error}', {
+          error: result.errors[0] || tr('未识别到有效配置表'),
+        }),
+        'warn'
+      );
+      return;
+    }
+    useEditorStore.getState().applyModReplacement(nextDraft, true);
+    if (activeProject && hasExcelDir) {
+      const saved = await saveLocalModProject(activeProject, nextDraft);
+      if (!saved.ok) {
+        pushToast(
+          tr('已覆盖内存配置表，但写入磁盘 JSON 失败：{error}', { error: saved.error || '' }),
+          'warn'
+        );
+      }
+    }
+    const commentNote =
+      result.totalCommentColumnsIgnored > 0
+        ? tr('，自动忽略 {count} 个备注列', { count: result.totalCommentColumnsIgnored })
+        : '';
+    const msg = tr('Excel → JSON 覆盖完成：{tables} 张表，共 {rows} 行{commentNote}', {
+      tables: result.appliedTables,
+      rows: result.totalRows,
+      commentNote,
+    });
+    pushToast(msg, result.errors.length > 0 ? 'warn' : 'success');
+    editorLog(msg, {
+      level: result.errors.length > 0 ? 'warn' : 'info',
+      source: 'Editor',
+      details: [
+        ...result.summaries.map(
+          (s) =>
+            `${s.sourceName} -> ${s.tableLabel} (${s.rowCount} 行${s.commentColumnCount > 0 ? `，忽略 ${s.commentColumnCount} 备注列` : ''})`
+        ),
+        ...result.errors.map((e) => `[ERROR] ${e}`),
+      ].join('\n'),
+    });
+  };
+
+  const handleBatchExcelToJson = async () => {
+    if (excelBusy) return;
+    if (!activeProject || !hasExcelDir) {
+      excelPickerRef.current?.click();
+      return;
+    }
+    setExcelBusy('import');
+    try {
+      const read = await readProjectExcelFiles(activeProject);
+      if (!read.ok) {
+        pushToast(tr('读取工程 Excel 文件失败：{error}', { error: read.error || '' }), 'warn');
+        return;
+      }
+      await applyExcelFilesToProject(read.files);
+    } catch (err) {
+      pushToast(
+        tr('Excel 转 JSON 失败：{error}', { error: (err as Error).message || String(err) }),
+        'warn'
+      );
+    } finally {
+      setExcelBusy(null);
+    }
+  };
+
+  const handleExcelPickerChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (fileList.length === 0) return;
+    setExcelBusy('import');
+    try {
+      const loaded = await Promise.all(
+        fileList.map(async (f) => ({
+          name: f.name,
+          bytes: new Uint8Array(await f.arrayBuffer()),
+        }))
+      );
+      await applyExcelFilesToProject(loaded);
+    } finally {
+      setExcelBusy(null);
+    }
+  };
+
   const handleApplySingleCsvImport = (
     preview: ParsedTableImportPreview,
     mode: ConfigImportMode
@@ -1839,8 +2020,67 @@ export const DataConfigHubPanel: React.FC = () => {
           </div>
         </nav>
 
-        {/* Bottom Project-wide Config Tables & Create Custom Table CTAs */}
+        {/* Bottom Project-wide Config Tables & Excel Sync CTAs */}
         <div className="space-y-2 border-t border-stone-800/80 p-2.5">
+          <input
+            ref={excelPickerRef}
+            data-testid="data-excel-batch-input"
+            type="file"
+            multiple
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            className="hidden"
+            onChange={(e) => void handleExcelPickerChange(e)}
+          />
+          <div className="rounded-xl border border-emerald-800/50 bg-emerald-950/20 p-2">
+            <div className="mb-1.5 flex items-center justify-between px-0.5 text-[10px] font-semibold text-emerald-200">
+              <span className="flex items-center gap-1">
+                <FileSpreadsheet className="h-3 w-3 text-emerald-400" /> {tr('Excel ↔ JSON 同步')}
+              </span>
+              {canOpenExcelDir && (
+                <button
+                  type="button"
+                  data-testid="data-open-excel-dir-btn"
+                  onClick={() =>
+                    void openLocalProjectDirectory(activeProject, 'excel').then((r) => {
+                      if (!r.ok) pushToast(r.error || tr('打开 excel 目录失败'), 'warn');
+                    })
+                  }
+                  title={tr('打开工程 excel/ 目录')}
+                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] text-emerald-300/80 hover:bg-emerald-900/40 hover:text-emerald-100"
+                >
+                  <FolderOpen className="h-2.5 w-2.5" /> excel/
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                data-testid="data-json-to-excel-btn"
+                disabled={excelBusy !== null}
+                onClick={() => void handleBatchJsonToExcel()}
+                title={tr('将全部 JSON 配置表一键导出为 .xlsx（工程目录 excel/*.xlsx）')}
+                className="flex items-center justify-center gap-1 rounded-lg border border-emerald-600/45 bg-emerald-500/15 px-1.5 py-1.5 text-[10px] font-semibold text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                <Download className="h-3 w-3" />
+                {excelBusy === 'export' ? tr('导出中…') : tr('JSON→Excel')}
+              </button>
+              <button
+                type="button"
+                data-testid="data-excel-to-json-btn"
+                disabled={excelBusy !== null}
+                onClick={() => void handleBatchExcelToJson()}
+                title={tr('读取工程 excel/*.xlsx 一键覆盖转为对应 JSON（自动忽略表头为空的备注列）')}
+                className="flex items-center justify-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-1.5 py-1.5 text-[10px] font-semibold text-amber-200 transition hover:border-amber-400 hover:bg-amber-500/25 disabled:opacity-50"
+              >
+                <Upload className="h-3 w-3" />
+                {excelBusy === 'import' ? tr('转换中…') : tr('Excel→JSON')}
+              </button>
+            </div>
+            <p className="mt-1 px-0.5 text-[9px] leading-snug text-stone-400">
+              {tr('表头为空或 # 开头的备注列不导入 JSON')}
+            </p>
+          </div>
+
           <div className="rounded-xl border border-stone-800/90 bg-stone-950/60 p-2">
             <div className="mb-1.5 flex items-center justify-between px-0.5 text-[10px] font-semibold text-stone-400">
               <span className="flex items-center gap-1">
@@ -2081,9 +2321,19 @@ export const DataConfigHubPanel: React.FC = () => {
                     data-testid="data-import-csv-btn"
                     onClick={() => setCsvImportOpen(true)}
                     className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-[11px] text-stone-300 hover:border-amber-500/60 hover:text-amber-200"
-                    title={tr('从 CSV 导入并更新或替换当前配置表（支持 Excel UTF-8 / GBK）')}
+                    title={tr('从 Excel (.xlsx) 或 CSV 导入并更新或替换当前配置表（表头为空的备注列自动忽略）')}
                   >
-                    <Upload className="h-3.5 w-3.5" /> {tr('导入 CSV')}
+                    <Upload className="h-3.5 w-3.5" /> {tr('导入表格')}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="data-export-xlsx-btn"
+                    onClick={() => void handleExportSingleExcel()}
+                    className="flex items-center gap-1 rounded-lg border border-emerald-800/60 bg-emerald-950/35 px-2.5 py-1.5 text-[11px] text-emerald-200 hover:border-emerald-500/70"
+                    title={tr('导出当前表为 Excel (.xlsx) 文件')}
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" /> {tr('导出 Excel')}
                   </button>
 
                   <button

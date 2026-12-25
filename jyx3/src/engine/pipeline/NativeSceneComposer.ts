@@ -7,6 +7,7 @@ import {
   fetchSceneMeta,
   loadNativeModelAsset,
   loadSceneGlb,
+  registerLivePrefabSourceScene,
 } from '../core/AssetCache';
 import { createGlbPathMatcher, indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
 import type { GraphicsQuality, Jyx2SceneMeta } from '../core/types';
@@ -592,6 +593,525 @@ export function optimizeStaticSceneBatches(
   return { batchedDrawGroups, instancedCount, mergedCount };
 }
 
+const NOOP_BATCH_RAYCAST = (): void => {};
+
+/**
+ * Bakes zero-animation SkinnedMeshes (e.g. hundreds of static crowd soldiers/cavalry) into
+ * static geometries and instances them (plus sibling static gear meshes) directly under their
+ * parent toggle container (e.g. `Level/NPC/背景 (1)`, `Level/NPC/第1波`) so `ReplaceSceneObject`
+ * group visibility stays 100% intact while slashing draw calls & bone updates by 50x-100x.
+ */
+export function optimizeStaticSkinnedGroups(
+  glbRoot: THREE.Object3D,
+  animations: THREE.AnimationClip[] | undefined,
+  explicitProtectedNodes: Set<THREE.Object3D>,
+  minStaticSkinnedThreshold = 24
+): { bakedSkinnedCount: number; instancedStaticCount: number; drawGroups: number } {
+  // 1. Collect every bone/node targeted by any animation clip so animated characters stay untouched.
+  const animatedNodeNames = new Set<string>();
+  if (animations?.length) {
+    for (const clip of animations) {
+      for (const tr of clip.tracks) {
+        const parsed = THREE.PropertyBinding.parseTrackName(tr.name);
+        if (parsed.nodeName) animatedNodeNames.add(parsed.nodeName);
+        const dotIdx = tr.name.indexOf('.');
+        if (dotIdx > 0) animatedNodeNames.add(tr.name.slice(0, dotIdx));
+      }
+    }
+  }
+  const animatedNodes = new Set<THREE.Object3D>();
+  if (animatedNodeNames.size > 0) {
+    glbRoot.traverse((obj) => {
+      if (obj.name && animatedNodeNames.has(obj.name)) {
+        obj.traverse((c) => animatedNodes.add(c));
+      }
+    });
+  }
+
+  // 2. Identify all zero-animation SkinnedMeshes.
+  const staticSkinnedMeshes: THREE.SkinnedMesh[] = [];
+  glbRoot.traverse((obj) => {
+    const sk = obj as THREE.SkinnedMesh;
+    if (
+      !sk.isSkinnedMesh ||
+      !sk.skeleton ||
+      !sk.geometry ||
+      Array.isArray(sk.material) ||
+      sk.userData?.isJyx2Outline ||
+      sk.userData?.isJyx2GhostDepth ||
+      sk.userData?.isShadowsOnly
+    ) {
+      return;
+    }
+    if (animatedNodes.has(sk)) return;
+    for (const bone of sk.skeleton.bones) {
+      if (bone && animatedNodes.has(bone)) return;
+    }
+    const pos = sk.geometry.getAttribute('position');
+    const sIdx = sk.geometry.getAttribute('skinIndex');
+    const sWgt = sk.geometry.getAttribute('skinWeight');
+    if (!pos || !sIdx || !sWgt) return;
+    staticSkinnedMeshes.push(sk);
+  });
+
+  if (staticSkinnedMeshes.length < minStaticSkinnedThreshold) {
+    return { bakedSkinnedCount: 0, instancedStaticCount: 0, drawGroups: 0 };
+  }
+
+  glbRoot.updateMatrixWorld(true);
+
+  const isStructuralParent = (p: THREE.Object3D | null): boolean => {
+    if (!p || p === glbRoot) return true;
+    const n = p.name || '';
+    return n === 'NPC' || n === 'Dynamic' || n === 'Level' || n === 'GasWalls';
+  };
+
+  const resolveToggleContainer = (mesh: THREE.Object3D): THREE.Object3D => {
+    let cur: THREE.Object3D | null = mesh.parent;
+    if (!cur || cur === glbRoot) return glbRoot;
+    while (cur) {
+      if (explicitProtectedNodes.has(cur)) return cur;
+      if (isStructuralParent(cur.parent)) return cur;
+      cur = cur.parent;
+    }
+    return mesh.parent ?? glbRoot;
+  };
+
+  // Pose-baked static geometry cache keyed by `${sourceGeom.uuid}|${poseHash}`
+  const bakedGeoCache = new Map<string, THREE.BufferGeometry>();
+  const tmpMat = new THREE.Matrix4();
+  const tmpPos = new THREE.Vector3();
+  const tmpAcc = new THREE.Vector3();
+  const tmpNorm = new THREE.Vector3();
+  const tmpNormAcc = new THREE.Vector3();
+  const tmpNormalMat3 = new THREE.Matrix3();
+
+  const buildStrippedStaticGeometry = (
+    srcGeo: THREE.BufferGeometry,
+    newPos?: Float32Array,
+    newNorm?: Float32Array
+  ): THREE.BufferGeometry => {
+    const g = new THREE.BufferGeometry();
+    for (const [attrName, attr] of Object.entries(srcGeo.attributes)) {
+      if (attrName === 'skinIndex' || attrName === 'skinWeight') continue;
+      if (attrName === 'position' && newPos) {
+        g.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+      } else if (attrName === 'normal' && newNorm) {
+        g.setAttribute('normal', new THREE.BufferAttribute(newNorm, 3));
+      } else {
+        g.setAttribute(attrName, attr);
+      }
+    }
+    if (srcGeo.index) g.setIndex(srcGeo.index);
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+    return g;
+  };
+
+  const bakeStaticSkinnedGeometry = (sk: THREE.SkinnedMesh): THREE.BufferGeometry => {
+    const skeleton = sk.skeleton;
+    const bones = skeleton.bones;
+    const inverses = skeleton.boneInverses;
+    const boneCount = bones.length;
+    const localBoneMats: THREE.Matrix4[] = new Array(boneCount);
+    let isIdentityPose = true;
+    const hashParts: number[] = [];
+
+    for (let b = 0; b < boneCount; b++) {
+      const m = new THREE.Matrix4();
+      const bone = bones[b];
+      const inv = inverses[b];
+      if (bone && inv) {
+        // v_meshLocal = bindMatrixInverse * bone.matrixWorld * boneInverse * bindMatrix * v_raw
+        tmpMat.multiplyMatrices(bone.matrixWorld, inv);
+        m.multiplyMatrices(sk.bindMatrixInverse, tmpMat).multiply(sk.bindMatrix);
+      }
+      localBoneMats[b] = m;
+      const e = m.elements;
+      if (isIdentityPose) {
+        if (
+          Math.abs(e[0] - 1) > 1e-3 || Math.abs(e[5] - 1) > 1e-3 ||
+          Math.abs(e[10] - 1) > 1e-3 || Math.abs(e[15] - 1) > 1e-3 ||
+          Math.abs(e[1]) > 1e-3 || Math.abs(e[2]) > 1e-3 || Math.abs(e[3]) > 1e-3 ||
+          Math.abs(e[4]) > 1e-3 || Math.abs(e[6]) > 1e-3 || Math.abs(e[7]) > 1e-3 ||
+          Math.abs(e[8]) > 1e-3 || Math.abs(e[9]) > 1e-3 || Math.abs(e[11]) > 1e-3 ||
+          Math.abs(e[12]) > 1e-3 || Math.abs(e[13]) > 1e-3 || Math.abs(e[14]) > 1e-3
+        ) {
+          isIdentityPose = false;
+        }
+      }
+      // Quantize to 2 decimals so clones with identical posed rigs share 1 baked BufferGeometry
+      for (let k = 0; k < 16; k++) {
+        hashParts.push(Math.round(e[k] * 100));
+      }
+    }
+
+    const poseKey = isIdentityPose
+      ? `${sk.geometry.uuid}|ID`
+      : `${sk.geometry.uuid}|${hashParts.join(',')}`;
+    const cached = bakedGeoCache.get(poseKey);
+    if (cached) return cached;
+
+    if (isIdentityPose) {
+      const stripped = buildStrippedStaticGeometry(sk.geometry);
+      bakedGeoCache.set(poseKey, stripped);
+      return stripped;
+    }
+
+    const posAttr = sk.geometry.getAttribute('position');
+    const normAttr = sk.geometry.getAttribute('normal');
+    const idxAttr = sk.geometry.getAttribute('skinIndex');
+    const wgtAttr = sk.geometry.getAttribute('skinWeight');
+    const vertCount = posAttr.count;
+    const outPos = new Float32Array(vertCount * 3);
+    const outNorm = normAttr ? new Float32Array(vertCount * 3) : undefined;
+    const boneNormMats: THREE.Matrix3[] | undefined = normAttr
+      ? localBoneMats.map((m) => new THREE.Matrix3().setFromMatrix4(m))
+      : undefined;
+
+    for (let v = 0; v < vertCount; v++) {
+      const px = posAttr.getX(v);
+      const py = posAttr.getY(v);
+      const pz = posAttr.getZ(v);
+      tmpAcc.set(0, 0, 0);
+      if (outNorm && normAttr) tmpNormAcc.set(0, 0, 0);
+
+      const ix = [idxAttr.getX(v), idxAttr.getY(v), idxAttr.getZ(v), idxAttr.getW(v)];
+      const wt = [wgtAttr.getX(v), wgtAttr.getY(v), wgtAttr.getZ(v), wgtAttr.getW(v)];
+
+      for (let k = 0; k < 4; k++) {
+        const w = wt[k];
+        if (w === 0) continue;
+        const bi = ix[k];
+        const bm = localBoneMats[bi];
+        if (!bm) continue;
+        tmpPos.set(px, py, pz).applyMatrix4(bm);
+        tmpAcc.addScaledVector(tmpPos, w);
+        if (outNorm && normAttr && boneNormMats) {
+          tmpNormalMat3.copy(boneNormMats[bi]);
+          tmpNorm
+            .set(normAttr.getX(v), normAttr.getY(v), normAttr.getZ(v))
+            .applyMatrix3(tmpNormalMat3);
+          tmpNormAcc.addScaledVector(tmpNorm, w);
+        }
+      }
+      outPos[v * 3] = tmpAcc.x;
+      outPos[v * 3 + 1] = tmpAcc.y;
+      outPos[v * 3 + 2] = tmpAcc.z;
+      if (outNorm) {
+        if (tmpNormAcc.lengthSq() > 1e-10) tmpNormAcc.normalize();
+        outNorm[v * 3] = tmpNormAcc.x;
+        outNorm[v * 3 + 1] = tmpNormAcc.y;
+        outNorm[v * 3 + 2] = tmpNormAcc.z;
+      }
+    }
+
+    const baked = buildStrippedStaticGeometry(sk.geometry, outPos, outNorm);
+    bakedGeoCache.set(poseKey, baked);
+    return baked;
+  };
+
+  interface ContainerBatchItem {
+    orig: THREE.Mesh;
+    geom: THREE.BufferGeometry;
+    mat: THREE.Material;
+    outlineMat: THREE.MeshBasicMaterial | null;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    fromSkinned: boolean;
+  }
+
+  const byContainer = new Map<THREE.Object3D, ContainerBatchItem[]>();
+  const crowdContainers = new Set<THREE.Object3D>();
+  const bakedSkinnedSet = new Set<THREE.SkinnedMesh>();
+
+  for (const sk of staticSkinnedMeshes) {
+    if (sk.matrixWorld.determinant() <= 0) continue;
+    const container = resolveToggleContainer(sk);
+    if (!isVisibleInHierarchy(sk, container)) continue;
+    const mat = sk.material as THREE.Material;
+    const kind = (mat.userData?.jyx2Converted as string | undefined) ?? '';
+    if (kind === 'water' || kind === 'lightbeam' || kind === 'ghost' || kind === 'billboard') continue;
+
+    const bakedGeom = bakeStaticSkinnedGeometry(sk);
+    const outMesh = sk.userData?._jyx2OutlineMesh as THREE.Mesh | undefined;
+    const outlineMat =
+      outMesh && outMesh.visible && outMesh.material instanceof THREE.MeshBasicMaterial
+        ? outMesh.material
+        : null;
+    let list = byContainer.get(container);
+    if (!list) {
+      list = [];
+      byContainer.set(container, list);
+    }
+    list.push({
+      orig: sk,
+      geom: bakedGeom,
+      mat,
+      outlineMat,
+      castShadow: sk.castShadow,
+      receiveShadow: sk.receiveShadow,
+      fromSkinned: true,
+    });
+    crowdContainers.add(container);
+    bakedSkinnedSet.add(sk);
+  }
+
+  // Also batch non-skinned static attachments (lances, shields, saddles, helmets) inside the
+  // same crowd containers so soldiers' bone-attached static props are instanced too.
+  for (const container of crowdContainers) {
+    const list = byContainer.get(container);
+    if (!list) continue;
+    container.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (
+        !m.isMesh ||
+        (m as THREE.SkinnedMesh).isSkinnedMesh ||
+        (m as THREE.InstancedMesh).isInstancedMesh ||
+        !m.geometry ||
+        Array.isArray(m.material) ||
+        animatedNodes.has(m) ||
+        explicitProtectedNodes.has(m) ||
+        m.userData?.isJyx2Outline ||
+        m.userData?.isJyx2GhostDepth ||
+        m.userData?.isJyx2Ghost ||
+        m.userData?.isNativeWater ||
+        m.userData?.isJyx2Lightbeam ||
+        m.userData?.isShadowsOnly ||
+        m.userData?._jyx3StaticBatch
+      ) {
+        return;
+      }
+      if (!isVisibleInHierarchy(m, container)) return;
+      if (m.matrixWorld.determinant() <= 0) return;
+      if (m.children.some((c) => (c as THREE.Mesh).isMesh && !c.userData?.isJyx2Outline && !c.userData?.isJyx2GhostDepth)) {
+        return;
+      }
+      const mat = m.material as THREE.Material;
+      const kind = (mat.userData?.jyx2Converted as string | undefined) ?? '';
+      if (
+        kind === 'water' || kind === 'lightbeam' || kind === 'ghost' ||
+        kind === 'billboard' || kind === 'terrain' || mat.transparent || mat.userData?.jyx2Dissolve
+      ) {
+        return;
+      }
+      if (!m.geometry.getAttribute('position')) return;
+      const outMesh = m.userData?._jyx2OutlineMesh as THREE.Mesh | undefined;
+      const outlineMat =
+        outMesh && outMesh.visible && outMesh.material instanceof THREE.MeshBasicMaterial
+          ? outMesh.material
+          : null;
+      list.push({
+        orig: m,
+        geom: m.geometry,
+        mat,
+        outlineMat,
+        castShadow: m.castShadow,
+        receiveShadow: m.receiveShadow,
+        fromSkinned: false,
+      });
+    });
+  }
+
+  let bakedSkinnedCount = 0;
+  let instancedStaticCount = 0;
+  let drawGroups = 0;
+  const invContainerMat = new THREE.Matrix4();
+  const relMat = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+
+  for (const [container, items] of byContainer.entries()) {
+    if (items.length === 0) continue;
+    invContainerMat.copy(container.matrixWorld).invert();
+
+    const buckets = new Map<string, ContainerBatchItem[]>();
+    for (const item of items) {
+      const outKey = item.outlineMat
+        ? `${item.outlineMat.color.getHex()}:${item.outlineMat.userData._baseOutlineNDC ?? 0}`
+        : '';
+      const key = `${item.geom.uuid}:${item.mat.uuid}:${item.castShadow ? 1 : 0}:${item.receiveShadow ? 1 : 0}:${outKey}`;
+      let arr = buckets.get(key);
+      if (!arr) {
+        arr = [];
+        buckets.set(key, arr);
+      }
+      arr.push(item);
+    }
+
+    for (const arr of buckets.values()) {
+      // Static non-skinned meshes only batch if 2+ share geometry+material; baked skins always convert.
+      if (arr.length === 1 && !arr[0].fromSkinned) continue;
+      const first = arr[0];
+
+      if (arr.length === 1) {
+        relMat.multiplyMatrices(invContainerMat, first.orig.matrixWorld);
+        relMat.decompose(pos, quat, scale);
+        const bakedMesh = new THREE.Mesh(first.geom, first.mat);
+        bakedMesh.name = `BakedStaticSkinned_${drawGroups++}`;
+        bakedMesh.position.copy(pos);
+        bakedMesh.quaternion.copy(quat);
+        bakedMesh.scale.copy(scale);
+        bakedMesh.castShadow = first.castShadow;
+        bakedMesh.receiveShadow = first.receiveShadow;
+        bakedMesh.userData._jyx3StaticBatch = true;
+        container.add(bakedMesh);
+
+        if (first.outlineMat) {
+          const outBaked = new THREE.Mesh(first.geom, first.outlineMat);
+          outBaked.name = `${bakedMesh.name}_Outline`;
+          outBaked.position.copy(pos);
+          outBaked.quaternion.copy(quat);
+          outBaked.scale.copy(scale);
+          outBaked.castShadow = false;
+          outBaked.receiveShadow = false;
+          outBaked.raycast = NOOP_BATCH_RAYCAST;
+          outBaked.userData.isJyx2Outline = true;
+          outBaked.userData._jyx3StaticBatch = true;
+          container.add(outBaked);
+        }
+        first.orig.visible = false;
+        first.orig.userData._batchedStaticSkinned = true;
+        const origOut = first.orig.userData._jyx2OutlineMesh as THREE.Mesh | undefined;
+        if (origOut) origOut.visible = false;
+        bakedSkinnedCount++;
+        continue;
+      }
+
+      const inst = new THREE.InstancedMesh(first.geom, first.mat, arr.length);
+      inst.name = `CrowdInst_${drawGroups++}`;
+      inst.castShadow = first.castShadow;
+      inst.receiveShadow = first.receiveShadow;
+      inst.userData._jyx3StaticBatch = true;
+
+      for (let i = 0; i < arr.length; i++) {
+        const it = arr[i];
+        relMat.multiplyMatrices(invContainerMat, it.orig.matrixWorld);
+        inst.setMatrixAt(i, relMat);
+        it.orig.visible = false;
+        if (it.fromSkinned) {
+          it.orig.userData._batchedStaticSkinned = true;
+          bakedSkinnedCount++;
+        } else {
+          instancedStaticCount++;
+        }
+        const origOut = it.orig.userData._jyx2OutlineMesh as THREE.Mesh | undefined;
+        if (origOut) origOut.visible = false;
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      container.add(inst);
+
+      if (first.outlineMat) {
+        const outInst = new THREE.InstancedMesh(first.geom, first.outlineMat, arr.length);
+        outInst.name = `${inst.name}_Outline`;
+        outInst.instanceMatrix = inst.instanceMatrix;
+        outInst.castShadow = false;
+        outInst.receiveShadow = false;
+        outInst.raycast = NOOP_BATCH_RAYCAST;
+        outInst.userData.isJyx2Outline = true;
+        outInst.userData._jyx3StaticBatch = true;
+        if (inst.boundingSphere) outInst.boundingSphere = inst.boundingSphere.clone();
+        container.add(outInst);
+      }
+    }
+  }
+
+  // Freeze static bone transforms on baked-out skeletons so updateMatrixWorld skips ~50k static bones/frame.
+  for (const sk of bakedSkinnedSet) {
+    if (!sk.userData._batchedStaticSkinned) continue;
+    for (const bone of sk.skeleton.bones) {
+      if (bone && !animatedNodes.has(bone)) {
+        bone.matrixAutoUpdate = false;
+      }
+    }
+  }
+
+  return { bakedSkinnedCount, instancedStaticCount, drawGroups };
+}
+
+/**
+ * Binds glTF animations onto narrow per-subtree roots instead of `glbRoot` so Three.js
+ * PropertyBinding doesn't DFS-scan tens of thousands of static nodes per track.
+ */
+function bindSceneAnimationsFast(
+  glbRoot: THREE.Object3D,
+  animations: THREE.AnimationClip[],
+  frozenNames: Set<string>
+): THREE.AnimationMixer {
+  const nodeByName = new Map<string, THREE.Object3D[]>();
+  glbRoot.traverse((obj) => {
+    if (!obj.name) return;
+    let list = nodeByName.get(obj.name);
+    if (!list) {
+      list = [];
+      nodeByName.set(obj.name, list);
+    }
+    list.push(obj);
+  });
+
+  const isGroupStop = (p: THREE.Object3D | null): boolean => {
+    if (!p || p === glbRoot) return true;
+    const n = p.name || '';
+    return n === 'NPC' || n === 'Dynamic' || n === 'Level';
+  };
+
+  const resolveTrackRoot = (track: THREE.KeyframeTrack): THREE.Object3D => {
+    const parsed = THREE.PropertyBinding.parseTrackName(track.name);
+    const nodeName = parsed.nodeName;
+    if (!nodeName || nodeName.includes('/')) return glbRoot;
+    const matches = nodeByName.get(nodeName);
+    if (!matches || matches.length !== 1) return glbRoot;
+    let cur = matches[0];
+    // Climb to the character/object root so sibling bone tracks share one compact action
+    // while keeping PropertyBinding DFS tiny (~50 nodes instead of 45,000).
+    for (let step = 0; step < 8; step++) {
+      if (isGroupStop(cur.parent)) break;
+      cur = cur.parent!;
+    }
+    return cur;
+  };
+
+  const mixer = new THREE.AnimationMixer(glbRoot);
+  animations.forEach((clip, idx) => {
+    const isFrozen = (t: THREE.KeyframeTrack) => frozenNames.has(t.name.split('.')[0]);
+    const liveGroups = new Map<THREE.Object3D, THREE.KeyframeTrack[]>();
+    const frozenGroups = new Map<THREE.Object3D, THREE.KeyframeTrack[]>();
+
+    for (const tr of clip.tracks) {
+      const targetRoot = resolveTrackRoot(tr);
+      const map = frozenNames.size && isFrozen(tr) ? frozenGroups : liveGroups;
+      let arr = map.get(targetRoot);
+      if (!arr) {
+        arr = [];
+        map.set(targetRoot, arr);
+      }
+      arr.push(tr);
+    }
+
+    let subIdx = 0;
+    for (const [subRoot, tracks] of liveGroups.entries()) {
+      const subClip =
+        liveGroups.size === 1 && frozenGroups.size === 0
+          ? clip
+          : new THREE.AnimationClip(`${clip.name}#g${subIdx++}`, clip.duration, tracks);
+      const action = mixer.clipAction(subClip, subRoot === glbRoot ? undefined : subRoot);
+      action.setLoop(THREE.LoopRepeat, Infinity);
+      action.time = (idx * 0.43) % Math.max(0.1, clip.duration);
+      action.play();
+    }
+    for (const [subRoot, tracks] of frozenGroups.entries()) {
+      const holdClip = new THREE.AnimationClip(`${clip.name}#still${subIdx++}`, clip.duration, tracks);
+      const hold = mixer.clipAction(holdClip, subRoot === glbRoot ? undefined : subRoot);
+      hold.play();
+      hold.paused = true;
+    }
+  });
+
+  return mixer;
+}
+
 /**
  * Composes an entire 3D exploration or custom MOD scene onto the Three.js Native pipeline
  * (real GLB geometry OR custom WuxiaPrefabs terrain/sky/mountains/water/grass).
@@ -616,6 +1136,7 @@ export async function composeNativeScene(
   let baseTerrainGrid: ReturnType<typeof terrainGrid> = null;
   let sceneMixer: THREE.AnimationMixer | null = null;
   let meta: Jyx2SceneMeta | null = null;
+  let unregisterLiveSource: (() => void) | null = null;
 
   const preset = THEME_PRESETS[sceneDef.theme] ?? THEME_PRESETS.village;
 
@@ -637,6 +1158,11 @@ export async function composeNativeScene(
     const indexed = indexGlbNodePaths(glbRoot);
     for (const [k, v] of indexed.nodeByPath) nodeByPath.set(k, v);
     for (const [k, v] of indexed.nodesByPath) nodesByPath.set(k, v);
+    unregisterLiveSource = registerLivePrefabSourceScene(sceneDef.sceneGltfUrl, {
+      root: glbRoot,
+      nodeByPath,
+      nodesByPath,
+    });
 
     glbRoot.traverse((obj) => {
       if (obj.userData?.hiddenSelf === true) {
@@ -692,24 +1218,25 @@ export async function composeNativeScene(
     const entry = /kezhan/i.test(meta?.sceneName ?? '') ? new THREE.Vector3().copy(sceneDef.spawnPoint) : undefined;
     if (!sceneDef.isWorldMap) fixtures = locateFixtures(glbRoot, entry);
 
-    const protectedPaths: string[] = [];
+    const explicitIndividualPaths: string[] = [];
     for (const npc of sceneDef.npcs) {
-      if (npc.targetNodePaths) protectedPaths.push(...npc.targetNodePaths);
+      if (npc.targetNodePaths) explicitIndividualPaths.push(...npc.targetNodePaths);
     }
     for (const ch of sceneDef.chests) {
-      if (ch.targetNodePaths) protectedPaths.push(...ch.targetNodePaths);
+      if (ch.targetNodePaths) explicitIndividualPaths.push(...ch.targetNodePaths);
     }
     for (const p of sceneDef.portals) {
-      if (p.targetNodePaths) protectedPaths.push(...p.targetNodePaths);
+      if (p.targetNodePaths) explicitIndividualPaths.push(...p.targetNodePaths);
     }
     if (sceneDef.hiddenSelfNodePaths) {
-      protectedPaths.push(...sceneDef.hiddenSelfNodePaths);
+      explicitIndividualPaths.push(...sceneDef.hiddenSelfNodePaths);
     }
     if (sceneDef.sceneNodeOverrides) {
       for (const pathKey of Object.keys(sceneDef.sceneNodeOverrides)) {
-        protectedPaths.push(pathKey);
+        explicitIndividualPaths.push(pathKey);
       }
     }
+    const protectedPaths: string[] = [...explicitIndividualPaths];
     if (meta?.chests) {
       for (const ch of meta.chests) protectedPaths.push(ch.nodePath);
     }
@@ -722,6 +1249,25 @@ export async function composeNativeScene(
     }
     const protectedSet = opts.isEditor ? new Set<THREE.Object3D>()
       : collectProtectedNodes(glbRoot, nodesByPath, protectedPaths, gltf.animations);
+    const explicitIndividualNodes = new Set<THREE.Object3D>();
+    if (explicitIndividualPaths.length > 0) {
+      const prunedExplicit = pruneAncestorRedundantPaths(explicitIndividualPaths);
+      let matchExplicit: ((q: string) => string[]) | null = null;
+      for (const q0 of prunedExplicit) {
+        const clean = q0.replace(/^Level\//, '');
+        for (const q of new Set([q0, `Level/${clean}`, clean])) {
+          const direct = nodesByPath.get(q);
+          if (direct) {
+            for (const n of direct) explicitIndividualNodes.add(n);
+            continue;
+          }
+          if (!matchExplicit) matchExplicit = createGlbPathMatcher(nodesByPath.keys());
+          for (const actual of matchExplicit(q)) {
+            for (const n of nodesByPath.get(actual) ?? []) explicitIndividualNodes.add(n);
+          }
+        }
+      }
+    }
     const useOriginalTerrain = !opts.isEditor && !hasAnyTerrainEdits(sceneDef.terrainEdits) &&
       !!terrainMesh && terrainMeshes.length === 1 && !protectedSet.has(terrainMesh);
     if (terrainMesh && terrainMeshes.length === 1) {
@@ -759,6 +1305,10 @@ export async function composeNativeScene(
         bounds.min.x, bounds.max.x, bounds.min.z, bounds.max.z));
     }
 
+    // Bake & instance large zero-animation skinned crowds in BOTH runtime and editor so massive
+    // scenes (e.g. Scene 91 with 6,541 static skinned soldiers) render smoothly without freezing.
+    optimizeStaticSkinnedGroups(glbRoot, gltf.animations, explicitIndividualNodes, 24);
+
     if (!opts.isEditor) {
       elevateBuriedExitLights(glbRoot, meta);
       if (!terrainMesh) finishCaveCutaway(glbRoot);
@@ -772,6 +1322,20 @@ export async function composeNativeScene(
         addLandscapeDetails(glbRoot, root, protectedSet, originalTerrain, matAnims);
       }
       optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24);
+    } else {
+      // In editor mode, still batch ultra-dense static scenes (>2,500 visible meshes) so the
+      // viewport never stalls on 20k+ raw draw calls, while keeping protected nodes editable.
+      let visibleMeshCount = 0;
+      glbRoot.traverseVisible((o) => {
+        if ((o as THREE.Mesh).isMesh && !o.userData?.isJyx2Outline && !o.userData?.isJyx2GhostDepth) {
+          visibleMeshCount++;
+        }
+      });
+      if (visibleMeshCount > 2500) {
+        const editorProtected = collectProtectedNodes(glbRoot, nodesByPath, explicitIndividualPaths, gltf.animations);
+        for (const tm of terrainMeshes) editorProtected.add(tm);
+        optimizeStaticSceneBatches(glbRoot, editorProtected, root, 28);
+      }
     }
 
     // Play embedded animated NPCs with staggered phases. Nodes a MOD marks `animate: false` in
@@ -789,25 +1353,7 @@ export async function composeNativeScene(
           }
         }
       }
-      sceneMixer = new THREE.AnimationMixer(glbRoot);
-      gltf.animations.forEach((clip, idx) => {
-        const isFrozen = (t: THREE.KeyframeTrack) => frozenNames.has(t.name.split('.')[0]);
-        const frozenTracks = frozenNames.size ? clip.tracks.filter(isFrozen) : [];
-        const liveClip = frozenTracks.length
-          ? new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.filter((t) => !isFrozen(t)))
-          : clip;
-        if (liveClip.tracks.length) {
-          const action = sceneMixer!.clipAction(liveClip);
-          action.setLoop(THREE.LoopRepeat, Infinity);
-          action.time = (idx * 0.43) % Math.max(0.1, clip.duration);
-          action.play();
-        }
-        if (frozenTracks.length) {
-          const hold = sceneMixer!.clipAction(new THREE.AnimationClip(`${clip.name}#still`, clip.duration, frozenTracks));
-          hold.play();
-          hold.paused = true;
-        }
-      });
+      sceneMixer = bindSceneAnimationsFast(glbRoot, gltf.animations, frozenNames);
     }
   } else {
     // Custom MOD scene without an exported Unity GLB: full Three.js Native terrain + skirt + prefabs
@@ -850,11 +1396,16 @@ export async function composeNativeScene(
 
   // Bake full static solid surface height field (terrain + rocks + cliffs + buildings + static batches)
   // so snow/rain/hail particles & decals collide with rock mountains instead of clipping through them.
-  terrainHeightField = buildSceneSurfaceHeightField(root, {
-    terrainMesh,
-    baseTerrainGrid,
-    isWorldMap: sceneDef.isWorldMap,
-  });
+  // Skip in editor when scene has no weather active to keep large-scene loading snappy.
+  const needsSurfaceHeightField =
+    !opts.isEditor || Boolean(sceneDef.atmosphere?.particleMode && sceneDef.atmosphere.particleMode !== 'none');
+  if (needsSurfaceHeightField) {
+    terrainHeightField = buildSceneSurfaceHeightField(root, {
+      terrainMesh,
+      baseTerrainGrid,
+      isWorldMap: sceneDef.isWorldMap,
+    });
+  }
 
   // The node index is complete once the scene is composed, so lookups can be cached. Each one
   // otherwise scans every node, and a visibility refresh does dozens of them: on 光明顶 a story
@@ -895,6 +1446,8 @@ export async function composeNativeScene(
     matAnims,
     meta,
     dispose() {
+      unregisterLiveSource?.();
+      unregisterLiveSource = null;
       sceneMixer?.stopAllAction();
       matAnims.clear();
       waterSystem.clear();

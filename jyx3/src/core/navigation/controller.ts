@@ -26,6 +26,7 @@ export interface ControlSettings {
   stickSize: number;
   leftHanded: boolean;
   reducedMotion: boolean;
+  defaultRun: boolean;
 }
 export const defaultControls: ControlSettings = {
   scheme: 'auto',
@@ -34,6 +35,7 @@ export const defaultControls: ControlSettings = {
   stickSize: 100,
   leftHanded: false,
   reducedMotion: false,
+  defaultRun: false,
 };
 
 const between = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(n, hi));
@@ -45,6 +47,7 @@ export function readControls(data: Partial<ControlSettings> | null): ControlSett
     swapAB: data?.swapAB === true,
     leftHanded: data?.leftHanded === true,
     reducedMotion: data?.reducedMotion === true,
+    defaultRun: data?.defaultRun === true,
     stickSize: Number.isFinite(data?.stickSize)
       ? between(data!.stickSize!, 75, 135)
       : defaultControls.stickSize,

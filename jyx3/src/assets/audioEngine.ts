@@ -184,6 +184,7 @@ class WuxiaAudioEngine {
   }> = [];
   private fadeTimer: number | null = null;
   private previewEl: HTMLAudioElement | null = null;
+  private voiceEl: HTMLAudioElement | null = null;
   private savedMuted = false;
   private muted = false;
   private bgmVolume = DEFAULT_BGM_VOLUME;
@@ -857,6 +858,64 @@ class WuxiaAudioEngine {
     } else {
       fire();
     }
+  }
+
+  /** Stops the active single-channel voice track (if any). */
+  public stopVoice(): void {
+    if (!this.voiceEl) return;
+    try {
+      this.voiceEl.pause();
+      this.voiceEl.src = '';
+    } catch {
+      // ignore
+    }
+    this.voiceEl = null;
+  }
+
+  /**
+   * Plays a single-channel voice clip (supports `pack://`, `assets/...`, and URLs).
+   * Replaces any previously playing voice track and does not impose the 15s short-SFX cap.
+   */
+  public playVoice(relPath: string | undefined, opts: { volume?: number } = {}): void {
+    this.stopVoice();
+    if (!relPath || this.muted || typeof window === 'undefined') return;
+    const raw = relPath.trim();
+    if (!raw) return;
+    const volMul = Math.max(0, Math.min(1.5, opts.volume ?? 1));
+
+    const start = (url: string) => {
+      if (this.muted || !url || isLocalModAssetPath(url)) return;
+      this.stopVoice();
+      const audio = new Audio(url);
+      audio.volume = Math.max(0, Math.min(1, this.sfxVolume * volMul));
+      this.voiceEl = audio;
+      audio.onended = () => {
+        if (this.voiceEl === audio) this.voiceEl = null;
+      };
+      audio.onerror = () => {
+        if (this.voiceEl === audio) this.voiceEl = null;
+      };
+      void audio.play().catch(() => {
+        if (this.voiceEl === audio) this.voiceEl = null;
+      });
+    };
+
+    if (isLocalModAssetPath(raw)) {
+      const syncUrl = resolveModAssetUrlSync(raw);
+      if (syncUrl && !isLocalModAssetPath(syncUrl)) {
+        start(syncUrl);
+      } else {
+        void resolveModAssetUrlAsync(raw).then((resolved) => {
+          if (resolved && !isLocalModAssetPath(resolved)) start(resolved);
+        });
+      }
+      return;
+    }
+    if (/^(https?:|blob:|data:|jyx3mod:|\/)/i.test(raw)) {
+      start(withBasePath(raw));
+      return;
+    }
+    start(withBasePath(`/assets/${raw.replace(/^\/+/, '')}`));
   }
 
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {

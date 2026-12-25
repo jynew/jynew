@@ -87,11 +87,19 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
         battleUi.mode === 'skill' &&
         Boolean(options?.skill) &&
         !isSingleTargetSkill(options!.skill!, options!.effectLevel ?? 1),
+      targetTeam:
+        options && unit && battleUi.mode !== 'move'
+          ? options.support
+            ? unit.team
+            : unit.team === 'player'
+              ? 'enemy'
+              : 'player'
+          : undefined,
       route: preview?.path,
       danger,
       reducedMotion: reduced || systemReduced,
     }),
-    [options, preview, battleUi, danger, reduced, systemReduced]
+    [options, preview, battleUi, unit, danger, reduced, systemReduced]
   );
 
   useEffect(() => {
@@ -139,7 +147,7 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
     const st = useGameStore.getState();
     if (st.battle !== battle || st.battleUi !== battleUi) return;
     if (selecting) st.setBattleMode({ mode: 'menu' });
-    else if (unit.hasMoved) st.performBattleUndoMove();
+    else if (unit.hasMoved && unit.turnStartPos) st.performBattleUndoMove();
   };
   const confirm = (at?: GridCoord) => {
     const coord = at ?? preview?.valid;

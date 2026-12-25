@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
 import { withBasePath } from '../platform/basePath';
+import {
+  isMediaPackUri,
+  resolveMediaPackUriAsync,
+  resolveMediaPackUriSync,
+} from '../platform/mediaPacks';
 
 export type SyncModAssetResolver = (rawUrl: string) => string;
 export type AsyncModAssetResolver = (rawUrl: string) => Promise<string>;
@@ -37,18 +42,23 @@ export function getRuntimeAssetContextVersion(): number {
 export function isLocalModAssetPath(raw: string | undefined | null): boolean {
   if (!raw) return false;
   const trimmed = raw.trim();
+  if (isMediaPackUri(trimmed)) return true;
   if (!trimmed || /^(https?:|blob:|data:|jyx3mod:|\/)/i.test(trimmed)) return false;
   const norm = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
   return norm.startsWith('assets/');
 }
 
 export function resolveModAssetUrlSync(rawUrl: string): string {
-  if (!rawUrl || !isLocalModAssetPath(rawUrl) || !syncResolver) return rawUrl;
+  if (!rawUrl) return rawUrl;
+  if (isMediaPackUri(rawUrl)) return resolveMediaPackUriSync(rawUrl);
+  if (!isLocalModAssetPath(rawUrl) || !syncResolver) return rawUrl;
   return syncResolver(rawUrl);
 }
 
 export async function resolveModAssetUrlAsync(rawUrl: string): Promise<string> {
-  if (!rawUrl || !isLocalModAssetPath(rawUrl) || !asyncResolver) return rawUrl;
+  if (!rawUrl) return rawUrl;
+  if (isMediaPackUri(rawUrl)) return resolveMediaPackUriAsync(rawUrl);
+  if (!isLocalModAssetPath(rawUrl) || !asyncResolver) return rawUrl;
   return asyncResolver(rawUrl);
 }
 
@@ -101,7 +111,10 @@ export function useResolvedAsset(rawUrl: string | undefined): { url: string; pen
   if (syncUrl && !isLocalModAssetPath(syncUrl)) return { url: appendRev(withBasePath(syncUrl)), pending: false };
   if (!isLocalModAssetPath(input)) return { url: appendRev(withBasePath(syncUrl || input)), pending: false };
   if (asyncResolved && asyncResolved.raw === input && asyncResolved.ver === version) {
+    if (isMediaPackUri(asyncResolved.url)) return { url: '', pending: false };
     return { url: appendRev(withBasePath(asyncResolved.url)), pending: false };
   }
-  return { url: appendRev(withBasePath(syncUrl || input)), pending: true };
+  const fallback = syncUrl || input;
+  if (isMediaPackUri(fallback)) return { url: '', pending: true };
+  return { url: appendRev(withBasePath(fallback)), pending: true };
 }

@@ -648,6 +648,7 @@ export interface CoreHookMap {
       toSceneId: string;
       source: TeleportSource;
       fromIsWorldMap?: boolean;
+      toIsWorldMap?: boolean;
       force?: boolean;
       isDebug?: boolean;
     },

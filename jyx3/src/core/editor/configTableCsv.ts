@@ -55,6 +55,8 @@ export interface CsvColumnMappingInfo {
   rawHeader: string;
   matchedKey: string | null;
   matchedLabel?: string;
+  /** True when the header cell is blank or prefixed with `#` / `//` (developer comment column, ignored on JSON import). */
+  isCommentColumn?: boolean;
 }
 
 export interface ParsedTableImportPreview<T extends { id: string } = { id: string }> {
@@ -66,6 +68,8 @@ export interface ParsedTableImportPreview<T extends { id: string } = { id: strin
   columnMappings: CsvColumnMappingInfo[];
   matchedColumnKeys: string[];
   unmatchedHeaders: string[];
+  /** Number of developer comment columns (blank header or `#`/`//` prefix) silently skipped. */
+  commentColumnCount?: number;
   totalSourceRows: number;
   validRows: T[];
   /** Rows keyed by ID with ONLY the columns explicitly present in CSV (used in merge mode). */
@@ -598,6 +602,43 @@ function buildRowsWithOptionalExtraJson(
   return { exportCols, exportRows };
 }
 
+export function isCommentColumnHeader(rawHeader: string): boolean {
+  const trimmed = rawHeader.trim();
+  return trimmed === '' || trimmed.startsWith('#') || trimmed.startsWith('//');
+}
+
+export function isCommentDataRow(cells: ReadonlyArray<string>, idColIdx: number): boolean {
+  const rawId = (cells[idColIdx] ?? '').trim();
+  return rawId.startsWith('#') || rawId.startsWith('//');
+}
+
+/**
+ * Builds header + row value matrices for any built-in config table (`characters`, `skills`,
+ * `items`, `battles`, `shops`), preserving native numbers/booleans for Excel export.
+ */
+export function exportBuiltinTableToMatrix(
+  tableKey: BuiltinConfigTableKey,
+  mod: ModPackage
+): {
+  headers: string[];
+  rows: Array<Array<string | number | boolean>>;
+} {
+  const spec = BUILTIN_TABLE_CSV_SPECS[tableKey];
+  const rawRows = mod[tableKey] as unknown as Array<Record<string, unknown>>;
+  const { exportCols, exportRows } = buildRowsWithOptionalExtraJson(spec.columns, rawRows);
+  const headers = exportCols.map((c) => `${c.label} (${c.key})`);
+  const rows = exportRows.map((row) =>
+    exportCols.map((c) => {
+      const val = row[c.key];
+      if (val === undefined || val === null) return '';
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (typeof val === 'boolean') return val;
+      return serializeCsvCellValue(val, c.kind);
+    })
+  );
+  return { headers, rows };
+}
+
 /**
  * Exports any built-in config table (`characters`, `skills`, `items`, `battles`, `shops`)
  * to lossless UTF-8 BOM CSV text.
@@ -632,6 +673,31 @@ export function getCustomTableCsvColumns(table: CustomTableDef): CsvColumnSpec[]
     });
   }
   return cols;
+}
+
+/**
+ * Builds header + row value matrices for a user-defined CustomTableDef (used by Excel export).
+ */
+export function exportCustomTableToMatrix(table: CustomTableDef): {
+  headers: string[];
+  rows: Array<Array<string | number | boolean>>;
+} {
+  const cols = getCustomTableCsvColumns(table);
+  const { exportCols, exportRows } = buildRowsWithOptionalExtraJson(
+    cols,
+    table.rows as unknown as Array<Record<string, unknown>>
+  );
+  const headers = exportCols.map((c) => `${c.label} (${c.key})`);
+  const rows = exportRows.map((row) =>
+    exportCols.map((c) => {
+      const val = row[c.key];
+      if (val === undefined || val === null) return '';
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (typeof val === 'boolean') return val;
+      return serializeCsvCellValue(val, c.kind);
+    })
+  );
+  return { headers, rows };
 }
 
 /**
@@ -686,12 +752,13 @@ function getRefOptionsForBuiltin(mod: ModPackage): Record<string, Array<{ value:
 }
 
 /**
- * Parses CSV text against a built-in table (`characters`, `skills`, `items`, `battles`, `shops`)
- * and produces a validated preview with exact added/updated/skipped metrics.
+ * Parses a 2D string matrix (from CSV or Excel .xlsx) against a built-in table (`characters`,
+ * `skills`, `items`, `battles`, `shops`), automatically ignoring developer comment columns
+ * (blank header cell or `#`/`//` prefix) and comment rows.
  */
-export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
+export function parseBuiltinTableMatrixImport<K extends BuiltinConfigTableKey>(
   tableKey: K,
-  csvText: string,
+  matrix: ReadonlyArray<ReadonlyArray<string>>,
   mod: ModPackage,
   sourceFileName = `${tableKey}.csv`
 ): ParsedTableImportPreview<ModPackage[K][number]> {
@@ -702,7 +769,6 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
   const existingById = new Map<string, ModPackage[K][number]>(existingRows.map((r) => [r.id, r]));
   const refOpts = getRefOptionsForBuiltin(mod);
 
-  const matrix = parseCsvText(csvText);
   const warnings: string[] = [];
   const errors: string[] = [];
 
@@ -717,6 +783,7 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
       columnMappings: [],
       matchedColumnKeys: [],
       unmatchedHeaders: [],
+      commentColumnCount: 0,
       totalSourceRows: 0,
       validRows: [],
       partialUpdatesById: {},
@@ -731,16 +798,22 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
     };
   }
 
-  const headers = matrix[0];
+  const headers = [...matrix[0]];
   const columnMappings: CsvColumnMappingInfo[] = [];
   const matchedCols: Array<{
     idx: number;
     spec: CsvColumnSpec | { key: typeof EXTRA_JSON_COL_KEY; label: string; kind: 'json' };
   }> = [];
   const unmatchedHeaders: string[] = [];
+  let commentColumnCount = 0;
   const seenKeys = new Set<string>();
 
   headers.forEach((rawHeader, idx) => {
+    if (isCommentColumnHeader(rawHeader)) {
+      commentColumnCount += 1;
+      columnMappings.push({ headerIndex: idx, rawHeader, matchedKey: null, isCommentColumn: true });
+      return;
+    }
     const resolved = resolveHeaderColumnKey(rawHeader, spec.columns);
     if (!resolved) {
       columnMappings.push({ headerIndex: idx, rawHeader, matchedKey: null });
@@ -779,9 +852,13 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
     for (let rIdx = 0; rIdx < dataRows.length; rIdx++) {
       const cells = dataRows[rIdx];
       if (cells.every((c) => c.trim() === '')) continue;
+      if (isCommentDataRow(cells, idCol.idx)) continue;
       const lineNum = rIdx + 2;
       const rawId = (cells[idCol.idx] ?? '').trim();
       if (!rawId) {
+        // Ignore rows that only contain developer notes in comment columns
+        const hasRealData = matchedCols.some((mc) => (cells[mc.idx] ?? '').trim() !== '');
+        if (!hasRealData) continue;
         skippedCount += 1;
         warnings.push(tr('第 {lineNum} 行缺少 ID，已跳过', { lineNum }));
         continue;
@@ -887,6 +964,7 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
     columnMappings,
     matchedColumnKeys: Array.from(seenKeys),
     unmatchedHeaders,
+    commentColumnCount,
     totalSourceRows: dataRows.filter((r) => !r.every((c) => c.trim() === '')).length,
     validRows,
     partialUpdatesById,
@@ -902,17 +980,30 @@ export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
 }
 
 /**
- * Parses CSV text against an existing user-defined CustomTableDef.
+ * Parses CSV text against a built-in table (`characters`, `skills`, `items`, `battles`, `shops`)
+ * and produces a validated preview with exact added/updated/skipped metrics.
  */
-export function parseCustomTableCsvImport(
-  table: CustomTableDef,
+export function parseBuiltinTableCsvImport<K extends BuiltinConfigTableKey>(
+  tableKey: K,
   csvText: string,
+  mod: ModPackage,
+  sourceFileName = `${tableKey}.csv`
+): ParsedTableImportPreview<ModPackage[K][number]> {
+  return parseBuiltinTableMatrixImport(tableKey, parseCsvText(csvText), mod, sourceFileName);
+}
+
+/**
+ * Parses a 2D string matrix (from CSV or Excel .xlsx) against an existing CustomTableDef,
+ * ignoring blank-header or `#`/`//`-prefixed developer comment columns.
+ */
+export function parseCustomTableMatrixImport(
+  table: CustomTableDef,
+  matrix: ReadonlyArray<ReadonlyArray<string>>,
   sourceFileName = `${table.id}.csv`
 ): ParsedTableImportPreview<CustomTableRow> {
   const cols = getCustomTableCsvColumns(table);
   const existingById = new Map<string, CustomTableRow>(table.rows.map((r) => [r.id, r]));
 
-  const matrix = parseCsvText(csvText);
   const warnings: string[] = [];
   const errors: string[] = [];
 
@@ -927,6 +1018,7 @@ export function parseCustomTableCsvImport(
       columnMappings: [],
       matchedColumnKeys: [],
       unmatchedHeaders: [],
+      commentColumnCount: 0,
       totalSourceRows: 0,
       validRows: [],
       partialUpdatesById: {},
@@ -941,16 +1033,22 @@ export function parseCustomTableCsvImport(
     };
   }
 
-  const headers = matrix[0];
+  const headers = [...matrix[0]];
   const columnMappings: CsvColumnMappingInfo[] = [];
   const matchedCols: Array<{
     idx: number;
     spec: CsvColumnSpec | { key: typeof EXTRA_JSON_COL_KEY; label: string; kind: 'json' };
   }> = [];
   const unmatchedHeaders: string[] = [];
+  let commentColumnCount = 0;
   const seenKeys = new Set<string>();
 
   headers.forEach((rawHeader, idx) => {
+    if (isCommentColumnHeader(rawHeader)) {
+      commentColumnCount += 1;
+      columnMappings.push({ headerIndex: idx, rawHeader, matchedKey: null, isCommentColumn: true });
+      return;
+    }
     const resolved = resolveHeaderColumnKey(rawHeader, cols);
     if (!resolved) {
       columnMappings.push({ headerIndex: idx, rawHeader, matchedKey: null });
@@ -986,9 +1084,12 @@ export function parseCustomTableCsvImport(
     for (let rIdx = 0; rIdx < dataRows.length; rIdx++) {
       const cells = dataRows[rIdx];
       if (cells.every((c) => c.trim() === '')) continue;
+      if (isCommentDataRow(cells, idCol.idx)) continue;
       const lineNum = rIdx + 2;
       const rawId = (cells[idCol.idx] ?? '').trim();
       if (!rawId) {
+        const hasRealData = matchedCols.some((mc) => (cells[mc.idx] ?? '').trim() !== '');
+        if (!hasRealData) continue;
         skippedCount += 1;
         warnings.push(tr('第 {lineNum} 行缺少行 ID，已跳过', { lineNum }));
         continue;
@@ -1065,6 +1166,7 @@ export function parseCustomTableCsvImport(
     columnMappings,
     matchedColumnKeys: Array.from(seenKeys),
     unmatchedHeaders,
+    commentColumnCount,
     totalSourceRows: dataRows.filter((r) => !r.every((c) => c.trim() === '')).length,
     validRows,
     partialUpdatesById,
@@ -1077,6 +1179,17 @@ export function parseCustomTableCsvImport(
     warnings,
     errors,
   };
+}
+
+/**
+ * Parses CSV text against an existing user-defined CustomTableDef.
+ */
+export function parseCustomTableCsvImport(
+  table: CustomTableDef,
+  csvText: string,
+  sourceFileName = `${table.id}.csv`
+): ParsedTableImportPreview<CustomTableRow> {
+  return parseCustomTableMatrixImport(table, parseCsvText(csvText), sourceFileName);
 }
 
 /**
@@ -1217,28 +1330,29 @@ function inferFieldTypeFromValues(values: string[]): CustomFieldType {
 }
 
 /**
- * Infers a brand-new CustomTableDef from an arbitrary CSV file when importing
- * an unknown CSV table into a project.
+ * Infers a brand-new CustomTableDef from an arbitrary 2D matrix (CSV or Excel .xlsx),
+ * skipping blank-header or `#`/`//`-prefixed developer comment columns.
  */
-export function inferCustomTableFromCsv(
+export function inferCustomTableFromMatrix(
   fileName: string,
-  csvText: string,
+  matrix: ReadonlyArray<ReadonlyArray<string>>,
   existingCustomIds: ReadonlySet<string>
-): { table: CustomTableDef; warnings: string[]; errors: string[] } {
+): { table: CustomTableDef; commentColumnCount: number; warnings: string[]; errors: string[] } {
   const warnings: string[] = [];
   const errors: string[] = [];
-  const baseName = fileName.replace(/^.*\//, '').replace(/\.csv$/i, '').trim() || 'custom_table';
+  const baseName =
+    fileName.replace(/^.*\//, '').replace(/\.(csv|xlsx)$/i, '').trim() || 'custom_table';
   let tableId = sanitizeInferredId(baseName, 'custom_table');
   let seq = 2;
   while (existingCustomIds.has(tableId)) {
     tableId = `${sanitizeInferredId(baseName, 'custom_table')}_${seq++}`;
   }
 
-  const matrix = parseCsvText(csvText);
   if (matrix.length === 0) {
     errors.push(tr('文件「{fileName}」为空', { fileName }));
     return {
       table: { id: tableId, name: baseName, icon: 'database', fields: [], rows: [] },
+      commentColumnCount: 0,
       warnings,
       errors,
     };
@@ -1248,12 +1362,16 @@ export function inferCustomTableFromCsv(
   const dataRows = matrix.slice(1).filter((r) => !r.every((c) => c.trim() === ''));
 
   let idColIdx = -1;
+  let commentColumnCount = 0;
   const colDefs: Array<{ idx: number; key: string; label: string }> = [];
   const usedKeys = new Set<string>();
 
   headers.forEach((raw, idx) => {
+    if (isCommentColumnHeader(raw)) {
+      commentColumnCount += 1;
+      return;
+    }
     const trimmed = raw.trim();
-    if (!trimmed) return;
     const paren = trimmed.match(/^(.*?)\s*[（(]\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*[）)]\s*$/);
     const label = paren ? paren[1].trim() || paren[2] : trimmed;
     const rawKey = paren ? paren[2] : trimmed;
@@ -1284,8 +1402,11 @@ export function inferCustomTableFromCsv(
     warnings.push(tr('未检测到 ID 列，已自动按行号生成行 ID（{tableId}_1, ...）', { tableId }));
   }
 
+  const activeRows =
+    idColIdx >= 0 ? dataRows.filter((r) => !isCommentDataRow(r, idColIdx)) : dataRows;
+
   const fields: CustomFieldDef[] = colDefs.map((cd) => {
-    const sampleVals = dataRows.map((r) => r[cd.idx] ?? '');
+    const sampleVals = activeRows.map((r) => r[cd.idx] ?? '');
     const inferredType = inferFieldTypeFromValues(sampleVals);
     return {
       key: cd.key,
@@ -1297,9 +1418,13 @@ export function inferCustomTableFromCsv(
 
   const rows: CustomTableRow[] = [];
   const usedRowIds = new Set<string>();
-  dataRows.forEach((cells, rIdx) => {
+  activeRows.forEach((cells, rIdx) => {
     let id = idColIdx >= 0 ? (cells[idColIdx] ?? '').trim() : '';
-    if (!id) id = `${tableId}_${rIdx + 1}`;
+    if (!id) {
+      const hasData = colDefs.some((cd) => (cells[cd.idx] ?? '').trim() !== '');
+      if (!hasData) return;
+      id = `${tableId}_${rIdx + 1}`;
+    }
     while (usedRowIds.has(id)) {
       id = `${id}_${rIdx + 1}`;
     }
@@ -1323,11 +1448,25 @@ export function inferCustomTableFromCsv(
       id: tableId,
       name: baseName,
       icon: 'database',
-      description: tr('从 CSV 文件「{fileName}」导入生成的自定义数据表', { fileName }),
+      description: tr('从表格文件「{fileName}」导入生成的自定义数据表', { fileName }),
       fields,
       rows,
     },
+    commentColumnCount,
     warnings,
     errors,
   };
+}
+
+/**
+ * Infers a brand-new CustomTableDef from an arbitrary CSV file when importing
+ * an unknown CSV table into a project.
+ */
+export function inferCustomTableFromCsv(
+  fileName: string,
+  csvText: string,
+  existingCustomIds: ReadonlySet<string>
+): { table: CustomTableDef; warnings: string[]; errors: string[] } {
+  const res = inferCustomTableFromMatrix(fileName, parseCsvText(csvText), existingCustomIds);
+  return { table: res.table, warnings: res.warnings, errors: res.errors };
 }

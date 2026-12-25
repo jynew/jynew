@@ -225,12 +225,21 @@ export function normalizeModSettingEntries(raw: unknown): ModSettingEntry[] {
     if (!item || typeof item !== 'object') continue;
     const id = typeof item.id === 'string' ? item.id.trim() : '';
     const label = typeof item.label === 'string' ? item.label : '';
-    const type = item.type === 'select' ? 'select' : item.type === 'toggle' ? 'toggle' : null;
+    const type =
+      item.type === 'select'
+        ? 'select'
+        : item.type === 'toggle'
+          ? 'toggle'
+          : item.type === 'action'
+            ? 'action'
+            : null;
     if (!id || !label || !type || seen.has(id)) continue;
     const options = toLuaArray<Record<string, unknown>>(item.options)
       .filter((o) => o && isSettingValue(o.value) && typeof o.label === 'string')
       .map((o) => ({ value: o.value as ModSettingValue, label: String(o.label) }));
     if (type === 'select' && options.length === 0) continue;
+    const actionApi = typeof item.actionApi === 'string' ? item.actionApi.trim() : '';
+    if (type === 'action' && !actionApi) continue;
     seen.add(id);
     out.push({
       id,
@@ -239,6 +248,11 @@ export function normalizeModSettingEntries(raw: unknown): ModSettingEntry[] {
       options: type === 'select' ? options : undefined,
       default: isSettingValue(item.default) ? item.default : undefined,
       hint: typeof item.hint === 'string' ? item.hint : undefined,
+      actionApi: type === 'action' ? actionApi : undefined,
+      actionArgs: type === 'action' && Array.isArray(item.actionArgs) ? toLuaArray<unknown>(item.actionArgs) : undefined,
+      actionLabel: type === 'action' && typeof item.actionLabel === 'string' ? item.actionLabel : undefined,
+      disabled: item.disabled === true ? true : undefined,
+      badge: typeof item.badge === 'string' && item.badge.trim() ? item.badge.trim() : undefined,
     });
   }
   return out;

@@ -748,7 +748,7 @@ export function BattleHUD({
                 {tMod(a.label)}
               </button>
             ))}
-            {u.hasMoved && (
+            {u.hasMoved && Boolean(u.turnStartPos) && (
               <button onClick={t.cancel}>
                 <Undo2 />
                 {tr('撤销')}<span>{tr('移动')}</span>

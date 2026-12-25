@@ -904,35 +904,62 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 
 export function openLocalProjectDirInExplorer(
   rawProjectPath: string,
-  archivedReadOnlyDir?: string
+  archivedReadOnlyDir?: string,
+  subPath?: string
 ): { openedDir: string } {
   const absPath = path.resolve(rawProjectPath);
   if (!fs.existsSync(absPath)) {
     throw new Error(`工程目录不存在: ${absPath}`);
   }
   const stat = fs.statSync(absPath);
-  const targetDir = stat.isFile() ? path.dirname(absPath) : absPath;
-  if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
-    throw new Error(`目标不是有效目录: ${targetDir}`);
+  const baseDir = stat.isFile() ? path.dirname(absPath) : absPath;
+  if (!fs.existsSync(baseDir) || !fs.statSync(baseDir).isDirectory()) {
+    throw new Error(`目标不是有效目录: ${baseDir}`);
   }
-  assertSafeProjectTargetDir(targetDir, archivedReadOnlyDir);
+  assertSafeProjectTargetDir(baseDir, archivedReadOnlyDir);
+
+  let targetPath = baseDir;
+  let revealFile = false;
+  if (subPath && subPath.trim()) {
+    const cleanRel = subPath
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '')
+      .split('/')
+      .filter((s) => s && s !== '.');
+    if (cleanRel.some((s) => s === '..')) {
+      throw new Error(`非法子路径: ${subPath}`);
+    }
+    let resolved = path.resolve(baseDir, ...cleanRel);
+    while (!fs.existsSync(resolved) && resolved !== baseDir) {
+      const parent = path.dirname(resolved);
+      if (parent === resolved) break;
+      resolved = parent;
+    }
+    if (fs.existsSync(resolved)) {
+      targetPath = resolved;
+      revealFile = fs.statSync(resolved).isFile();
+    }
+  }
 
   if (process.platform === 'win32') {
-    const child = spawn('explorer.exe', [targetDir], {
+    const args = revealFile ? [`/select,${targetPath}`] : [targetPath];
+    const child = spawn('explorer.exe', args, {
       detached: true,
       stdio: 'ignore',
       shell: false,
     });
     child.unref();
   } else if (process.platform === 'darwin') {
-    const child = spawn('open', [targetDir], {
+    const args = revealFile ? ['-R', targetPath] : [targetPath];
+    const child = spawn('open', args, {
       detached: true,
       stdio: 'ignore',
       shell: false,
     });
     child.unref();
   } else {
-    const child = spawn('xdg-open', [targetDir], {
+    const dir = revealFile ? path.dirname(targetPath) : targetPath;
+    const child = spawn('xdg-open', [dir], {
       detached: true,
       stdio: 'ignore',
       shell: false,
@@ -940,7 +967,39 @@ export function openLocalProjectDirInExplorer(
     child.unref();
   }
 
-  return { openedDir: targetDir };
+  return { openedDir: targetPath };
+}
+
+function validateSafeProjectExcelRelPath(relPath: string): string {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!norm.startsWith('excel/') || !norm.toLowerCase().endsWith('.xlsx')) {
+    throw new Error(`非法 Excel 路径（须位于 excel/*.xlsx）: ${relPath}`);
+  }
+  const segs = norm.split('/');
+  if (segs.some((s) => !s || s === '.' || s === '..')) {
+    throw new Error(`非法 Excel 路径段: ${relPath}`);
+  }
+  return norm;
+}
+
+function listProjectExcelFilesOnDisk(projectPath: string): string[] {
+  const root = path.resolve(projectPath);
+  const excelDir = path.join(root, 'excel');
+  if (!fs.existsSync(excelDir) || !fs.statSync(excelDir).isDirectory()) return [];
+  const results: string[] = [];
+  const walk = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (ent.name.startsWith('~$') || ent.name.startsWith('.')) continue;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(full);
+      } else if (ent.name.toLowerCase().endsWith('.xlsx')) {
+        results.push(path.relative(root, full).replace(/\\/g, '/'));
+      }
+    }
+  };
+  walk(excelDir);
+  return results.sort();
 }
 
 export function createLocalWorkspaceMiddleware(projectRoot: string) {
@@ -1256,12 +1315,53 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
 
       if (rawUrl === '/__jyx3_fs__/open-in-explorer') {
         const projectPath = String(body.projectPath ?? '').trim();
+        const subPath = body.subPath ? String(body.subPath).trim() : undefined;
         if (!projectPath) {
           sendJson(res, 400, { ok: false, error: '缺少 projectPath 参数' });
           return;
         }
-        const result = openLocalProjectDirInExplorer(projectPath, archivedJyx2Dir);
+        const result = openLocalProjectDirInExplorer(projectPath, archivedJyx2Dir, subPath);
         sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (rawUrl === '/__jyx3_fs__/list-project-excel') {
+        const projectPath = String(body.projectPath ?? '').trim();
+        if (!projectPath) {
+          sendJson(res, 400, { ok: false, error: '缺少 projectPath 参数' });
+          return;
+        }
+        const files = listProjectExcelFilesOnDisk(projectPath);
+        sendJson(res, 200, { ok: true, files });
+        return;
+      }
+
+      if (rawUrl === '/__jyx3_fs__/read-project-excel') {
+        const projectPath = String(body.projectPath ?? '').trim();
+        const relPath = validateSafeProjectExcelRelPath(String(body.relPath ?? ''));
+        if (!projectPath) {
+          sendJson(res, 400, { ok: false, error: '缺少 projectPath 参数' });
+          return;
+        }
+        const full = path.resolve(projectPath, relPath);
+        const buf = fs.readFileSync(full);
+        sendJson(res, 200, { ok: true, base64: buf.toString('base64') });
+        return;
+      }
+
+      if (rawUrl === '/__jyx3_fs__/write-project-excel') {
+        const projectPath = String(body.projectPath ?? '').trim();
+        const relPath = validateSafeProjectExcelRelPath(String(body.relPath ?? ''));
+        const base64 = String(body.base64 ?? '');
+        if (!projectPath) {
+          sendJson(res, 400, { ok: false, error: '缺少 projectPath 参数' });
+          return;
+        }
+        assertSafeProjectTargetDir(path.resolve(projectPath), archivedJyx2Dir);
+        const full = path.resolve(projectPath, relPath);
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, Buffer.from(base64, 'base64'));
+        sendJson(res, 200, { ok: true, writtenPath: full });
         return;
       }
 

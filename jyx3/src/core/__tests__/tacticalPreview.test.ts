@@ -227,11 +227,17 @@ describe('snapTargetCell (cursor sticks to the natural target)', () => {
     expect(snapTargetCell(state, me as never, 'skill', opts(false), pos(2, 2))).toEqual(pos(3, 3));
     expect(snapTargetCell(state, me as never, 'skill', opts(false), pos(4, 3))).toEqual(pos(3, 3));
   });
-  it('snaps heal / support skills onto allies, items onto anyone, poison onto enemies', () => {
-    expect(snapTargetCell(state, me as never, 'heal', opts(false), pos(4, 4))).toEqual(pos(5, 5));
+  it('snaps heal / support skills onto allies, hidden-weapon items & poison onto enemies only (Row 240)', () => {
+    expect(snapTargetCell(state, me as never, 'heal', opts(true), pos(4, 4))).toEqual(pos(5, 5));
+    expect(snapTargetCell(state, me as never, 'depoison', opts(true), pos(4, 4))).toEqual(pos(5, 5));
     expect(snapTargetCell(state, me as never, 'skill', opts(true), pos(4, 4))).toEqual(pos(5, 5));
     expect(snapTargetCell(state, me as never, 'use_poison', opts(false), pos(4, 4))).toEqual(pos(3, 3));
     expect(snapTargetCell(state, me as never, 'item', opts(false), pos(2, 3))).toEqual(pos(3, 3));
+    // Wrong-team unit cell must NEVER be snapped onto
+    expect(snapTargetCell(state, me as never, 'item', opts(false), pos(5, 5))).toBeNull();
+    expect(snapTargetCell(state, me as never, 'use_poison', opts(false), pos(5, 5))).toBeNull();
+    expect(snapTargetCell(state, me as never, 'heal', opts(true), pos(3, 3))).toBeNull();
+    expect(snapTargetCell(state, me as never, 'depoison', opts(true), pos(3, 3))).toBeNull();
   });
   it('keeps a castable cell with no target nearby, and never snaps movement', () => {
     expect(snapTargetCell(state, me as never, 'skill', opts(false), pos(9, 9))).toBeNull();

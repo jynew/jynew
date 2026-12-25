@@ -5,10 +5,13 @@ import {
   Copy,
   Edit3,
   Eye,
+  Film,
+  Filter,
   FolderPlus,
   Image as ImageIcon,
   Layers,
   Music,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -17,6 +20,12 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import {
+  countAssetsByExtension,
+  filterAndRankAssets,
+  isVideoAssetExt,
+  normalizeAssetExtension,
+} from '../../core/editor/assetSearch';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
 import {
   audioEngine,
@@ -81,6 +90,7 @@ type TypeFilterKey =
   | 'portrait'
   | 'icon'
   | 'audio'
+  | 'video'
   | 'ui';
 
 const TYPE_FILTER_TABS: Array<{ key: TypeFilterKey; label: string }> = [
@@ -91,6 +101,7 @@ const TYPE_FILTER_TABS: Array<{ key: TypeFilterKey; label: string }> = [
   { key: 'portrait', label: '角色立绘' },
   { key: 'icon', label: '道具图标' },
   { key: 'audio', label: '音乐/音效' },
+  { key: 'video', label: '视频动画' },
   { key: 'ui', label: '界面/贴图' },
 ];
 
@@ -163,6 +174,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
   const [originFilter, setOriginFilter] = useState<'all' | 'local' | 'builtin'>('all');
   const [collectionFilter, setCollectionFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<TypeFilterKey>('all');
+  const [extFilter, setExtFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [pageLimit, setPageLimit] = useState(48);
 
@@ -197,16 +209,19 @@ export const ModAssetsOverviewPanel: React.FC = () => {
 
     // 1. Local project assets
     for (const entry of mod.assets ?? []) {
+      const ext = normalizeAssetExtension(entry.format, entry.path);
       const isModel = isModelAssetFormat(entry.format);
       const isImg = isImageAssetFormat(entry.format);
       const isAudio = isAudioAssetFormat(entry.format);
+      const isVideo = entry.category === 'video' || isVideoAssetExt(ext);
       const previewKind: InspectableAsset['previewKind'] = isModel
         ? 'model'
         : isAudio
           ? 'audio'
           : 'image';
       let typeBucket: UnifiedAssetCardItem['typeBucket'] = 'ui';
-      if (isModel && entry.category === 'character') typeBucket = 'character_model';
+      if (isVideo) typeBucket = 'video';
+      else if (isModel && entry.category === 'character') typeBucket = 'character_model';
       else if (isModel && entry.category === 'vfx') typeBucket = 'vfx_prefab';
       else if (isModel) typeBucket = 'scene_model';
       else if (entry.category === 'portrait') typeBucket = 'portrait';
@@ -224,7 +239,7 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         modelPreset: entry.category === 'character' ? 'character' : 'prop',
         url: entry.path,
         category: entry.category,
-        format: entry.format,
+        format: ext,
         collection: getLocalAssetCollection(entry.collection),
         tags: entry.tags,
         sizeBytes: entry.sizeBytes,
@@ -399,40 +414,75 @@ export const ModAssetsOverviewPanel: React.FC = () => {
   );
   const builtinCount = unifiedItems.length - localCount;
 
-  const baseFilteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return unifiedItems.filter((item) => {
-      if (originFilter !== 'all' && item.origin !== originFilter) return false;
-      if (collectionFilter !== 'ALL' && item.collection !== collectionFilter) return false;
-      if (q) {
-        const hay = `${item.name} ${item.subtitle ?? ''} ${item.collection} ${(item.tags ?? []).join(' ')} ${item.vfxPrefabId ?? ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [unifiedItems, originFilter, collectionFilter, searchQuery]);
+  const baseFilteredItems = useMemo(
+    () =>
+      filterAndRankAssets(unifiedItems, {
+        query: searchQuery,
+        originFilter,
+        collectionFilter,
+        typeFilter: 'all',
+        extFilter: 'all',
+      }),
+    [unifiedItems, originFilter, collectionFilter, searchQuery]
+  );
 
   const countsByType = useMemo(() => {
     const map: Record<TypeFilterKey, number> = {
-      all: baseFilteredItems.length,
+      all: 0,
       character_model: 0,
       scene_model: 0,
       vfx_prefab: 0,
       portrait: 0,
       icon: 0,
       audio: 0,
+      video: 0,
       ui: 0,
     };
-    for (const item of baseFilteredItems) {
+    const extScoped =
+      extFilter === 'all'
+        ? baseFilteredItems
+        : baseFilteredItems.filter(
+            (item) => normalizeAssetExtension(item.format, item.url) === extFilter
+          );
+    map.all = extScoped.length;
+    for (const item of extScoped) {
       map[item.typeBucket] = (map[item.typeBucket] ?? 0) + 1;
     }
     return map;
-  }, [baseFilteredItems]);
+  }, [baseFilteredItems, extFilter]);
 
-  const filteredItems = useMemo(() => {
+  const typeScopedItems = useMemo(() => {
     if (typeFilter === 'all') return baseFilteredItems;
     return baseFilteredItems.filter((item) => item.typeBucket === typeFilter);
   }, [baseFilteredItems, typeFilter]);
+
+  const extensionStats = useMemo(
+    () => countAssetsByExtension(typeScopedItems),
+    [typeScopedItems]
+  );
+
+  const filteredItems = useMemo(() => {
+    if (extFilter === 'all') return typeScopedItems;
+    return typeScopedItems.filter(
+      (item) => normalizeAssetExtension(item.format, item.url) === extFilter
+    );
+  }, [typeScopedItems, extFilter]);
+
+  const hasActiveFilters =
+    originFilter !== 'all' ||
+    collectionFilter !== 'ALL' ||
+    typeFilter !== 'all' ||
+    extFilter !== 'all' ||
+    searchQuery.trim().length > 0;
+
+  const resetAllFilters = () => {
+    setOriginFilter('all');
+    setCollectionFilter('ALL');
+    setTypeFilter('all');
+    setExtFilter('all');
+    setSearchQuery('');
+    setPageLimit(48);
+  };
 
   const visibleItems = filteredItems.slice(0, pageLimit);
 
@@ -780,40 +830,112 @@ export const ModAssetsOverviewPanel: React.FC = () => {
         )}
       </div>
 
-      {/* Type Tabs + Search */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1">
-          {TYPE_FILTER_TABS.map((tab) => (
+      {/* Type Tabs + Fuzzy Search */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1" data-testid="asset-type-filters">
+            {TYPE_FILTER_TABS.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                data-testid={`asset-type-tab-${tab.key}`}
+                onClick={() => {
+                  setTypeFilter(tab.key);
+                  setPageLimit(48);
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] transition ${
+                  typeFilter === tab.key
+                    ? 'border-amber-500/70 bg-amber-500/20 font-semibold text-amber-200'
+                    : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                {tr(tab.label)} ({countsByType[tab.key]})
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <div className="relative min-w-[240px]">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" />
+              <input
+                aria-label={tr('搜索资产')}
+                data-testid="asset-fuzzy-search-input"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPageLimit(48);
+                }}
+                placeholder={tr('模糊查找文件名、.后缀、标签、集合…')}
+                className="w-full rounded-lg border border-stone-800 bg-stone-950 py-1 pr-7 pl-8 text-xs text-stone-100 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  title={tr('清除搜索')}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-stone-500 hover:text-stone-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                data-testid="asset-reset-filters-btn"
+                onClick={resetAllFilters}
+                title={tr('重置全部筛选')}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-300 hover:border-amber-500/60 hover:text-amber-200"
+              >
+                <RotateCcw className="h-3 w-3" /> {tr('重置')}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Dynamic Extension / Suffix Filter Chips */}
+        {extensionStats.length > 0 && (
+          <div
+            data-testid="asset-ext-filters"
+            className="flex flex-wrap items-center gap-1.5 rounded-lg border border-stone-800/80 bg-stone-950/60 px-2.5 py-1.5"
+          >
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-stone-400">
+              <Filter className="h-3 w-3 text-amber-400/80" /> {tr('后缀筛选：')}
+            </span>
             <button
-              key={tab.key}
               type="button"
+              data-testid="asset-ext-chip-all"
               onClick={() => {
-                setTypeFilter(tab.key);
+                setExtFilter('all');
                 setPageLimit(48);
               }}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] transition ${
-                typeFilter === tab.key
+              className={`rounded-md border px-2 py-0.5 font-mono text-[10px] transition ${
+                extFilter === 'all'
                   ? 'border-amber-500/70 bg-amber-500/20 font-semibold text-amber-200'
-                  : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+                  : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
               }`}
             >
-              {tr(tab.label)} ({countsByType[tab.key]})
+              {tr('全部后缀')} ({typeScopedItems.length})
             </button>
-          ))}
-        </div>
-        <div className="relative min-w-[200px]">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" />
-          <input
-            aria-label={tr('搜索资产')}
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPageLimit(48);
-            }}
-            placeholder={tr('搜索名称、特效ID、标签、集合...')}
-            className="w-full rounded-lg border border-stone-800 bg-stone-950 py-1 pr-2.5 pl-8 text-xs text-stone-100 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
-          />
-        </div>
+            {extensionStats.map(({ ext, count }) => (
+              <button
+                key={ext}
+                type="button"
+                data-testid={`asset-ext-chip-${ext}`}
+                onClick={() => {
+                  setExtFilter((prev) => (prev === ext ? 'all' : ext));
+                  setPageLimit(48);
+                }}
+                className={`rounded-md border px-2 py-0.5 font-mono text-[10px] transition ${
+                  extFilter === ext
+                    ? 'border-sky-400/80 bg-sky-500/20 font-semibold text-sky-200'
+                    : 'border-stone-800 bg-stone-900 text-stone-400 hover:border-stone-600 hover:text-stone-200'
+                }`}
+              >
+                .{ext} ({count})
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Asset Grid */}
@@ -855,6 +977,11 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                       className="h-full w-full rounded-none border-0"
                       alt={item.name}
                     />
+                  ) : item.typeBucket === 'video' ? (
+                    <div className="flex flex-col items-center gap-1 text-fuchsia-300">
+                      <Film className="h-7 w-7" />
+                      <span className="text-[10px] uppercase">{item.format}</span>
+                    </div>
                   ) : item.previewKind === 'image' ? (
                     <ResolvedAssetImg path={item.url} alt={item.name} />
                   ) : (
@@ -896,6 +1023,8 @@ export const ModAssetsOverviewPanel: React.FC = () => {
                         <Box className="h-3 w-3 shrink-0 text-amber-400" />
                       ) : item.previewKind === 'vfx_prefab' ? (
                         <Sparkles className="h-3 w-3 shrink-0 text-emerald-400" />
+                      ) : item.typeBucket === 'video' ? (
+                        <Film className="h-3 w-3 shrink-0 text-fuchsia-400" />
                       ) : item.previewKind === 'image' ? (
                         <ImageIcon className="h-3 w-3 shrink-0 text-sky-400" />
                       ) : (

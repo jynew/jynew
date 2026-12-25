@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { useResolvedAsset, useResolvedAssetUrl } from '../../assets/assetResolver';
 import { audioEngine } from '../../assets/audioEngine';
 import {
   toLuaArray,
@@ -208,6 +208,105 @@ const PanelBackdropImage: React.FC<{ src?: string; fit?: string; opacity?: numbe
         opacity: typeof opacity === 'number' ? Math.min(1, Math.max(0, opacity)) : 1,
       }}
     />
+  );
+};
+
+const PanelImageStage: React.FC<{
+  widget: Extract<CustomPanelWidget, { kind: 'image' }>;
+  theme: CustomPanelTheme;
+}> = ({ widget, theme }) => {
+  const { url: resolved, pending } = useResolvedAsset(widget.src);
+  const [zoomed, setZoomed] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const zoomable = widget.zoomable !== false;
+  const maxHeight = Math.max(120, Math.min(900, Number(widget.maxHeight) || 440));
+  const sideLines = toLuaArray<string>(widget.sideLines);
+  const hasSide = Boolean(widget.sideTitle || sideLines.length > 0);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [resolved]);
+
+  useEffect(() => {
+    if (!zoomed) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setZoomed(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [zoomed]);
+
+  return (
+    <div
+      className={`cp-image-stage ${hasSide ? 'cp-image-stage--split' : ''}`}
+      data-testid="custom-panel-image-widget"
+    >
+      <div className="cp-image-frame">
+        {resolved && !failed ? (
+          <img
+            src={resolved}
+            alt={widget.alt ? tMod(widget.alt) : ''}
+            className={`cp-image-el ${zoomable ? 'cp-image-el--zoomable' : ''}`}
+            style={{
+              maxHeight: `${maxHeight}px`,
+              objectFit: widget.fit === 'cover' ? 'cover' : 'contain',
+            }}
+            onClick={() => {
+              if (zoomable) setZoomed(true);
+            }}
+            onError={() => setFailed(true)}
+            draggable={false}
+          />
+        ) : pending ? (
+          <div className="cp-image-missing">{tr('载入中...')}</div>
+        ) : (
+          <div className="cp-image-missing">
+            {tr('图片未能加载（请检查数据包是否包含该编号的图片文件）')}
+          </div>
+        )}
+        {widget.caption && (
+          <div className="cp-image-caption">{renderPanelRichText(widget.caption, theme)}</div>
+        )}
+      </div>
+      {hasSide && (
+        <div className="cp-image-side">
+          {widget.sideTitle && (
+            <div className="cp-image-side-title">{renderPanelRichText(widget.sideTitle, theme)}</div>
+          )}
+          {sideLines.map((ln, i) => (
+            <p key={i} className="cp-image-side-line">
+              {renderPanelRichText(ln, theme)}
+            </p>
+          ))}
+        </div>
+      )}
+      {zoomed && resolved && !failed && (
+        <div
+          className="cp-image-lightbox"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setZoomed(false)}
+        >
+          <img
+            src={resolved}
+            alt={widget.alt ? tMod(widget.alt) : ''}
+            className="cp-image-lightbox-img"
+            draggable={false}
+          />
+          <button
+            type="button"
+            className="cp-image-lightbox-close"
+            onClick={() => setZoomed(false)}
+            aria-label={tr('关闭大图预览')}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -1134,6 +1233,10 @@ export const CustomModPanelModal: React.FC = () => {
           })}
         </div>
       );
+    }
+
+    if (w.kind === 'image') {
+      return <PanelImageStage key={`w_img_${idx}`} widget={w} theme={theme} />;
     }
 
     if (w.kind === 'layer') {

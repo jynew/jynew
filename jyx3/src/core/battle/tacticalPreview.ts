@@ -55,7 +55,14 @@ export function targetOptions(
   const skill = ui.mode === 'skill' ? mod.skills.find((s) => s.id === ui.selectedSkillId) : undefined;
   const level = unit.role.skills.find((s) => s.skillId === skill?.id)?.level ?? 1;
   const effectLevel = skill ? effective(unit, skill, level) : level;
-  const support = skill ? isSupport(skill) : ui.mode === 'heal' || ui.mode === 'depoison';
+  const itemDef = ui.mode === 'item' && ui.selectedItemId ? mod.items.find((i) => i.id === ui.selectedItemId) : undefined;
+  const support = skill
+    ? isSupport(skill)
+    : ui.mode === 'heal' || ui.mode === 'depoison'
+      ? true
+      : ui.mode === 'item'
+        ? Boolean(itemDef && itemDef.type !== 'hidden_weapon')
+        : false;
   let centers: GridCoord[] = [];
   if (ui.mode === 'move' && !unit.hasMoved)
     centers = [origin, ...getReachableCells(state, unit.unitId, mod, hooks)];
@@ -177,10 +184,16 @@ export function snapTargetCell(
   if (mode === 'skill' && options.skill && !isSingleTargetSkill(options.skill, options.effectLevel ?? 1)) {
     return castable ? coord : null;
   }
-  const wantAlly = mode === 'heal' || mode === 'depoison' ? true : mode === 'use_poison' ? false : mode === 'item' ? null : options.support;
+  const wantAlly =
+    mode === 'heal' || mode === 'depoison'
+      ? true
+      : mode === 'use_poison'
+        ? false
+        : options.support;
+  const unitAtCoord = state.units.find((u) => u.alive && u.col === coord.col && u.row === coord.row);
   const fits = (c: GridCoord) => {
     const target = state.units.find((u) => u.alive && u.col === c.col && u.row === c.row);
-    return !!target && (wantAlly === null || (target.team === unit.team) === wantAlly);
+    return !!target && (target.team === unit.team) === wantAlly;
   };
   if (castable && fits(coord)) return coord;
   let best: GridCoord | null = null;
@@ -195,7 +208,12 @@ export function snapTargetCell(
       bestDist = dist;
     }
   }
-  return best ?? (castable ? coord : null);
+  if (best) return best;
+  // Never snap onto a cell occupied by a wrong-team unit (e.g. ally under poison/hidden weapon, or enemy under heal/depoison).
+  if (unitAtCoord && (unitAtCoord.team === unit.team) !== wantAlly) {
+    return null;
+  }
+  return castable ? coord : null;
 }
 
 export interface Forecast {

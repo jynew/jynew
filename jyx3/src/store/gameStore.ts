@@ -60,6 +60,17 @@ import type {
 } from '../core/extensions/coreHookTypes';
 import type { TeleportSource } from '../sdk/hooks';
 import { copyTextToClipboard } from '../platform/clipboard';
+import { createAiFetch } from '../platform/aiHttp';
+import { isTauriRuntime } from '../platform/storage';
+import {
+  hasModMediaPack,
+  importModMediaPack,
+  listModMediaPackFiles,
+  listModMediaPacks,
+  openExternalUrlNative,
+  removeModMediaPack,
+  setActiveMediaPackModId,
+} from '../platform/mediaPacks';
 import {
   computeScriptsContentHash,
   parseEventTriggerRef,
@@ -1291,6 +1302,8 @@ function createModExtensionHostAdapter(
     openShop: (shopId) => get().openShopById(shopId),
     openBag: (opts) => get().openBag(opts),
     copyText: (text) => copyTextToClipboard(text),
+    openExternalUrl: (url) => openExternalUrlNative(url),
+    netFetch: isTauriRuntime() ? (createAiFetch(20_000) as unknown as typeof fetch) : undefined,
     runEvent: async (eventId, opts) => {
       if (!get().runtime || !eventId) return false;
       const ctx = opts?.useItemId ? { useItemId: opts.useItemId } : {};
@@ -1328,6 +1341,19 @@ function createModExtensionHostAdapter(
     playAudioSynth: (steps, volume) => {
       audioEngine.playSynth(steps, volume);
     },
+    playAudioVoice: (path, opts) => {
+      audioEngine.playVoice(path, opts);
+    },
+    stopAudioVoice: () => {
+      audioEngine.stopVoice();
+    },
+
+    // Optional external media packs (`jyx3.mediaPacks.*`)
+    mediaPackList: () => listModMediaPacks(get().activeMod.meta.id),
+    mediaPackHas: (packId) => hasModMediaPack(get().activeMod.meta.id, packId),
+    mediaPackListFiles: (packId) => listModMediaPackFiles(get().activeMod.meta.id, packId),
+    mediaPackImport: (packId, opts) => importModMediaPack(get().activeMod.meta.id, packId, opts),
+    mediaPackRemove: (packId) => removeModMediaPack(get().activeMod.meta.id, packId),
   };
 }
 
@@ -1341,6 +1367,7 @@ async function ensureModExtensionRuntime(
   opts?: { force?: boolean; onlyIfCoreScripts?: boolean; onReady?: (rt: TsModRuntime) => void }
 ): Promise<TsModRuntime | null> {
   const mod = get().activeMod;
+  setActiveMediaPackModId(mod.meta.id);
   const hasEntry = resolveModEntryScriptKey(mod) !== null;
   if (opts?.onlyIfCoreScripts && !hasEntry) {
     if (opts.force) {
@@ -3042,6 +3069,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const prevScene = activeMod.scenes.find((s) => s.id === runtime.sceneId);
     const prevSceneId = runtime.sceneId;
     const source: TeleportSource = opts?.source ?? (force ? 'debug' : 'portal');
+    const rawTargetScene = activeMod.scenes.find((s) => s.id === sceneId);
     let resolvedTargetId = sceneId;
     if (hooks?.hasHook('game.onBeforeTeleport')) {
       const res = hooks.invokeHookSync(
@@ -3051,6 +3079,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           toSceneId: sceneId,
           source,
           fromIsWorldMap: Boolean(prevScene?.isWorldMap),
+          toIsWorldMap: Boolean(rawTargetScene?.isWorldMap),
           force,
           isDebug: source === 'debug',
         },
@@ -3325,6 +3354,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return;
       }
       const hooks = state.modExtensionRuntime;
+      const rawPortalTarget = state.activeMod.scenes.find((s) => s.id === portal.targetSceneId);
       let targetSceneId = portal.targetSceneId;
       if (hooks?.hasHook('game.onBeforeTeleport')) {
         const tpRes = hooks.invokeHookSync(
@@ -3334,6 +3364,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             toSceneId: portal.targetSceneId,
             source: 'portal',
             fromIsWorldMap: Boolean(scene.isWorldMap),
+            toIsWorldMap: Boolean(rawPortalTarget?.isWorldMap),
             isDebug: false,
           },
           () => ({ allow: true, targetSceneId: portal.targetSceneId })
@@ -6103,7 +6134,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         get().battleUi.mode !== 'animating'
       ) {
         let curBattle = battle;
-        if (active.hasMoved) {
+        if (active.hasMoved && active.turnStartPos) {
           const rev = revertMove(battle, active.unitId);
           if (rev.ok) {
             curBattle = rev.state;
@@ -6197,7 +6228,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const { battle, battleUi } = get();
     if (!battle || battle.status !== 'ongoing' || battleUi.mode !== 'menu') return false;
     const active = getActiveUnit(battle);
-    if (!active || active.team !== 'player' || !active.hasMoved || active.hasActed) return false;
+    if (!active || active.team !== 'player' || !active.hasMoved || !active.turnStartPos || active.hasActed) return false;
     const res = revertMove(battle, active.unitId);
     if (!res.ok) return false;
     audioEngine.playSfx('click');

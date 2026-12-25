@@ -101,9 +101,10 @@ const vertexShader = /* glsl */ `
     vec2 p = position.xz * scale;
     vec2 pr = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
     vec3 refAxis = abs(surfN.z) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
-    vec3 tX = normalize(cross(refAxis, surfN));
-    vec3 tZ = cross(surfN, tX);
-    float lift = isRipple ? 0.05 : 0.052;
+    // Keep right-handed frame with tZ x tX = +surfN so PlaneGeometry(-PI/2 X) front face points along +surfN.
+    vec3 tX = normalize(cross(surfN, refAxis));
+    vec3 tZ = cross(tX, surfN);
+    float lift = isRipple ? 0.05 : mix(0.052, 0.085, clamp(1.0 - surfN.y, 0.0, 1.0));
     vec3 world = vec3(wxz.x, hC, wxz.y) + surfN * lift + tX * pr.x + tZ * pr.y;
     if (uHasGround > 0.5) {
       float localG = sampleGroundY(world.xz);

@@ -1065,7 +1065,22 @@ export class SceneEditorController {
     groundPlane: THREE.Plane
   ): { x: number; y: number; z: number } | null {
     if (pickableFloor) {
-      const hits = raycaster.intersectObject(pickableFloor, true);
+      const candidates: THREE.Object3D[] = [];
+      pickableFloor.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (
+          !m.isMesh ||
+          (m as THREE.SkinnedMesh).isSkinnedMesh ||
+          m.userData?.isJyx2Outline ||
+          m.userData?.isJyx2GhostDepth ||
+          m.userData?.isJyx2Lightbeam ||
+          m.userData?.isShadowsOnly
+        ) {
+          return;
+        }
+        candidates.push(m);
+      });
+      const hits = raycaster.intersectObjects(candidates, false);
       if (hits.length > 0) {
         return this.snapPlacementPoint(hits[0].point);
       }
@@ -1508,7 +1523,34 @@ export class SceneEditorController {
     }
 
     if (opts?.glbRoot) {
-      const glbHits = raycaster.intersectObject(opts.glbRoot, true);
+      const glbTargets: THREE.Object3D[] = [];
+      opts.glbRoot.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (
+          !m.isMesh ||
+          m.userData?.isJyx2Outline ||
+          m.userData?.isJyx2GhostDepth ||
+          m.userData?.isJyx2Lightbeam ||
+          m.userData?.isShadowsOnly
+        ) {
+          return;
+        }
+        // Skip non-entity SkinnedMeshes in massive scenes to prevent CPU bone-skinning raycast stalls.
+        if ((m as THREE.SkinnedMesh).isSkinnedMesh && !opts.allowSceneNodePicking) {
+          let cur: THREE.Object3D | null = m;
+          let hasRef = false;
+          while (cur && cur !== opts.glbRoot) {
+            if (cur.userData?.jyx3EntityRef) {
+              hasRef = true;
+              break;
+            }
+            cur = cur.parent;
+          }
+          if (!hasRef) return;
+        }
+        glbTargets.push(m);
+      });
+      const glbHits = raycaster.intersectObjects(glbTargets, false);
       for (const h of glbHits) {
         if (
           !isVisibleHierarchy(h.object) ||

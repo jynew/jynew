@@ -2106,6 +2106,8 @@ export function deferTurnWait(
           ...u,
           isWaiting: true,
           hasDeferred: true,
+          turnStartPos: undefined,
+          turnStartFacingRotY: undefined,
         }
       : u
   );
@@ -2693,15 +2695,90 @@ function executeSkillImpl(
           target.role.hp = Math.max(0, target.role.hp - hpDamage);
           popups.push({ id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text: res.popupText || `-${hpDamage}`, tone: res.popupTone || 'damage', ...popupStyle(res.popupColor, res.popupScale) });
         }
+        const hurtOverride = finiteInt(res.hurt);
+        const hurtAdd = hurtOverride !== undefined ? Math.max(0, hurtOverride) : Math.floor(hpDamage / 10);
+        if (hurtAdd > 0) {
+          target.role.hurt = Math.max(0, Math.min(getModRules().attrCaps.hurt, target.role.hurt + hurtAdd));
+        }
+        let poisonInflicted = 0;
+        const poisonOverride = finiteInt(res.poison);
+        if (poisonOverride !== undefined) {
+          poisonInflicted = Math.max(0, poisonOverride);
+        } else {
+          const addPoison = effectiveLevel * skill.poisonPower + casterEff.attackPoison;
+          const antiCap = getModRules().attrCaps.antiPoison;
+          if (addPoison > 0 && target.role.antiPoison <= addPoison && target.role.antiPoison <= Math.floor(antiCap * 0.9)) {
+            poisonInflicted = Math.min(getModRules().attrCaps.poison, Math.max(0, Math.floor(addPoison / 15)));
+          }
+        }
+        if (poisonInflicted > 0) {
+          target.role.poison = Math.min(getModRules().attrCaps.poison, target.role.poison + poisonInflicted);
+          caster.expGot = (caster.expGot ?? 0) + 1;
+          popups.push({
+            id: `pp_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+            col: target.col,
+            row: target.row,
+            text: t('中毒+{poisonInflicted}', { poisonInflicted }),
+            tone: 'poison',
+          });
+        }
         if (res.extraPopups) {
           popups.push(...normalizePopupsFromHook(res.extraPopups, `xp_${target.unitId}`, { col: target.col, row: target.row }));
+        }
+        const reflectDmg = typeof res.reflectDamage === 'number' && res.reflectDamage > 0 ? Math.floor(res.reflectDamage) : 0;
+        if (reflectDmg > 0 && caster.alive) {
+          caster.role.hp = Math.max(1, caster.role.hp - reflectDmg);
+          popups.push({
+            id: `ref_${Date.now()}_${caster.unitId}`,
+            col: caster.col,
+            row: caster.row,
+            text: t('反弹-{reflectDamage}', { reflectDamage: reflectDmg }),
+            tone: 'hurt',
+          });
+        }
+        const lifesteal = typeof res.lifestealHp === 'number' && res.lifestealHp > 0 ? Math.floor(res.lifestealHp) : 0;
+        if (lifesteal > 0 && caster.alive) {
+          caster.role.hp = Math.min(casterEff.maxHp, caster.role.hp + lifesteal);
+          popups.push({
+            id: `ls_${Date.now()}_${caster.unitId}`,
+            col: caster.col,
+            row: caster.row,
+            text: t('吸血+{lifestealHp}', { lifestealHp: lifesteal }),
+            tone: 'heal',
+          });
+        }
+        for (const r of res.redirect ?? []) {
+          const other = units.find((u) => u.unitId === String(r?.unitId) && u.alive);
+          const amount = finiteInt(r?.damage);
+          if (!other || amount === undefined || amount <= 0) continue;
+          other.role.hp = Math.max(0, other.role.hp - amount);
+          popups.push({
+            id: `rd_${Date.now()}_${other.unitId}`,
+            col: other.col,
+            row: other.row,
+            text: r.popupText ? String(r.popupText) : `-${amount}`,
+            tone: 'damage',
+          });
+          if (other.role.hp <= 0) {
+            other.alive = false;
+            killedUnitIds.add(other.unitId);
+            logs.push(t('{name} 力竭倒地！', { name: tMod(other.role.name) }));
+            runWithBattle(hooks, workingState, () => {
+              hooks.emitHookSync('battle.onUnitDeath', { state: workingState, unit: other, killer: caster });
+            });
+          }
+        }
+        for (const id of res.endUnitTurn ?? []) {
+          const u = units.find((x) => x.unitId === String(id));
+          if (u) u.tags = { ...(u.tags ?? {}), [SKIP_NEXT_TURN_TAG]: true };
         }
         hitUnitIds.add(target.unitId);
         logs.push(
           t('{name} 施展【{name2}】，吸取 {name3} {drained} 点内力！', { name: tMod(caster.role.name), name2: tMod(skill.name), name3: tMod(target.role.name), drained: realDrain })
         );
         if (res.logs) logs.push(...toLuaArray<string>(res.logs).map(String));
-        if (target.role.hp <= 0 && target.alive) {
+        const killedDrain = target.role.hp <= 0 && target.alive;
+        if (killedDrain) {
           target.alive = false;
           caster.expGot = (caster.expGot ?? 0) + target.role.level * 10;
           killedUnitIds.add(target.unitId);
@@ -2709,6 +2786,43 @@ function executeSkillImpl(
           runWithBattle(hooks, workingState, () => {
             hooks.emitHookSync('battle.onUnitDeath', { state: workingState, unit: target, killer: caster });
           });
+        }
+        if (hooks.hasHook('battle.afterSkillHit')) {
+          const preHitSnap = units.map(cloneUnit);
+          const afterHit = runWithBattle(hooks, workingState, () =>
+            hooks.invokeHookSync(
+              'battle.afterSkillHit',
+              {
+                state: workingState,
+                caster,
+                target,
+                skill,
+                skillLevel: effectiveLevel,
+                damage: hpDamage,
+                killed: killedDrain,
+                isExtraCast,
+              },
+              () => ({})
+            )
+          ) as { state?: BattleState; popups?: unknown; logs?: unknown } | null;
+          if (afterHit && typeof afterHit === 'object') {
+            if (afterHit.state?.units) {
+              units = normalizeUnitsFromHook(afterHit.state.units, workingState.units, preHitSnap);
+              workingState.units = units;
+              caster = units.find((u) => u.unitId === unitId) ?? caster;
+            }
+            if (afterHit.popups) {
+              popups.push(
+                ...normalizePopupsFromHook(afterHit.popups, `ah_${target.unitId}`, {
+                  col: target.col,
+                  row: target.row,
+                })
+              );
+            }
+            if (afterHit.logs) {
+              logs.push(...toLuaArray<string>(afterHit.logs).map(String));
+            }
+          }
         }
         continue;
       }
@@ -2738,6 +2852,29 @@ function executeSkillImpl(
             row: caster.row,
             text: t('内力+{deltaMp}', { deltaMp }),
             tone: 'mp',
+          });
+        }
+      }
+      const drainAddPoison = effectiveLevel * skill.poisonPower + casterEff.attackPoison;
+      const drainAntiCap = getModRules().attrCaps.antiPoison;
+      if (
+        drainAddPoison > 0 &&
+        target.role.antiPoison <= drainAddPoison &&
+        target.role.antiPoison <= Math.floor(drainAntiCap * 0.9)
+      ) {
+        const poisonInflicted = Math.min(
+          getModRules().attrCaps.poison,
+          Math.max(0, Math.floor(drainAddPoison / 15))
+        );
+        if (poisonInflicted > 0) {
+          target.role.poison = Math.min(getModRules().attrCaps.poison, target.role.poison + poisonInflicted);
+          caster.expGot = (caster.expGot ?? 0) + 1;
+          popups.push({
+            id: `pp_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+            col: target.col,
+            row: target.row,
+            text: t('中毒+{poisonInflicted}', { poisonInflicted }),
+            tone: 'poison',
           });
         }
       }
@@ -4056,9 +4193,9 @@ function advanceTurnImpl(
   } else {
     if (!nextFront.isWaiting) {
       nextFront.hasMoved = false;
-      nextFront.turnStartPos = undefined;
-      nextFront.turnStartFacingRotY = undefined;
     }
+    nextFront.turnStartPos = undefined;
+    nextFront.turnStartFacingRotY = undefined;
     nextFront.isWaiting = false;
   }
 

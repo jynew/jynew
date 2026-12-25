@@ -100,9 +100,26 @@ function ModSettingsPanel() {
     });
   }, [capturing, modId]);
 
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+
   const change = (id: string, value: ModSettingValue) => {
     modExtensionRuntime?.applySettingChange(id, value);
     setRev((r) => r + 1);
+  };
+
+  const runAction = async (entry: (typeof entries)[number]) => {
+    if (!entry.actionApi || !modExtensionRuntime || busyActionId) return;
+    setBusyActionId(entry.id);
+    try {
+      await modExtensionRuntime.callCustomApi(entry.actionApi, entry.actionArgs ?? []);
+    } catch (err) {
+      useGameStore
+        .getState()
+        .pushToast(t('操作失败：{msg}', { msg: (err as Error)?.message ?? String(err) }), 'warn');
+    } finally {
+      setBusyActionId(null);
+      setRev((r) => r + 1);
+    }
   };
 
   return (
@@ -110,18 +127,35 @@ function ModSettingsPanel() {
       {entries.length > 0 && <h3>{t('作品设置')}</h3>}
       {entries.map((entry) => {
         const value = sdk?.game.getSetting(entry.id);
+        const rowLabel = entry.badge
+          ? `${tMod(entry.label)} · ${tMod(entry.badge)}`
+          : tMod(entry.label);
         return (
           <div key={entry.id} data-testid={`mod-setting-${entry.id}`}>
-            <Row label={tMod(entry.label)}>
-              {entry.type === 'toggle'
+            <Row label={rowLabel}>
+              {entry.type === 'action' ? (
+                <button
+                  type="button"
+                  disabled={entry.disabled || busyActionId === entry.id}
+                  onClick={() => void runAction(entry)}
+                >
+                  {tMod(entry.actionLabel ?? entry.label)}
+                </button>
+              ) : entry.type === 'toggle'
                 ? [true, false].map((on) => (
-                    <button key={String(on)} aria-pressed={value === on} onClick={() => change(entry.id, on)}>
+                    <button
+                      key={String(on)}
+                      disabled={entry.disabled}
+                      aria-pressed={value === on}
+                      onClick={() => change(entry.id, on)}
+                    >
                       {on ? t('开') : t('关')}
                     </button>
                   ))
                 : (entry.options ?? []).map((opt) => (
                     <button
                       key={String(opt.value)}
+                      disabled={entry.disabled}
                       aria-pressed={value === opt.value}
                       onClick={() => change(entry.id, opt.value)}
                     >
@@ -470,6 +504,19 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
               {t(help[prefs.scheme])}
               {prefs.scheme === 'auto' && <span>{t('当前使用{device}', { device: getSchemeName(device) })}</span>}
             </p>
+            <h3>{t('移动方式')}</h3>
+            <Row label={t('默认移动方式')}>
+              {[false, true].map((run) => (
+                <button
+                  key={String(run)}
+                  aria-pressed={prefs.defaultRun === run}
+                  onClick={() => setPrefs({ defaultRun: run })}
+                >
+                  {run ? t('跑步') : t('走路')}
+                </button>
+              ))}
+            </Row>
+            <p className="config-help">{t('按住 Shift 或手柄 L3 可临时切换跑步/走路状态。')}</p>
             <h3>
               {t('手柄')}{' '}
               <small>

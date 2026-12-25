@@ -24,11 +24,12 @@ const LS_RECENT_PROJECT_PATHS_KEY = 'jyx3_recent_project_paths_v1';
 const LS_HIDDEN_PROJECT_PATHS_KEY = 'jyx3_hidden_project_paths_v1';
 
 const IDB_NAME = 'jyx3_workspace_db_v1';
-const IDB_VERSION = 2;
+const IDB_VERSION = 3;
 const STORE_CUSTOM_MODS = 'custom_mods';
 const STORE_FS_HANDLES = 'fs_handles';
 const STORE_PROJECT_META = 'project_meta';
 const STORE_MOD_ASSETS = 'mod_assets';
+const STORE_AI_TASKS = 'ai_tasks';
 
 export interface StoredModAssetBlob {
   key: string;
@@ -71,6 +72,9 @@ function openWorkspaceDb(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains(STORE_MOD_ASSETS)) {
           db.createObjectStore(STORE_MOD_ASSETS);
+        }
+        if (!db.objectStoreNames.contains(STORE_AI_TASKS)) {
+          db.createObjectStore(STORE_AI_TASKS);
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -622,6 +626,56 @@ export function removeHiddenLocalProjectPath(projectPath: string): void {
   const key = normalizeTrackedPathKey(projectPath);
   const next = listHiddenLocalProjectPaths().filter((p) => normalizeTrackedPathKey(p) !== key);
   saveHiddenLocalProjectPaths(next);
+}
+
+const aiTasksMemoryFallback = new Map<string, unknown>();
+
+export async function listStoredAiTasks<T>(): Promise<T[]> {
+  if (!hasIndexedDb()) {
+    return Array.from(aiTasksMemoryFallback.values()) as T[];
+  }
+  return idbGetAll<T>(STORE_AI_TASKS);
+}
+
+export async function getStoredAiTask<T>(id: string): Promise<T | undefined> {
+  if (!hasIndexedDb()) {
+    return aiTasksMemoryFallback.get(id) as T | undefined;
+  }
+  return idbGet<T>(STORE_AI_TASKS, id);
+}
+
+export async function saveStoredAiTask<T>(id: string, record: T): Promise<boolean> {
+  if (!hasIndexedDb()) {
+    aiTasksMemoryFallback.set(id, structuredClone(record));
+    return true;
+  }
+  return idbPut(STORE_AI_TASKS, id, record);
+}
+
+export async function deleteStoredAiTask(id: string): Promise<boolean> {
+  if (!hasIndexedDb()) {
+    return aiTasksMemoryFallback.delete(id);
+  }
+  return idbDelete(STORE_AI_TASKS, id);
+}
+
+export async function clearStoredAiTasks(): Promise<boolean> {
+  if (!hasIndexedDb()) {
+    aiTasksMemoryFallback.clear();
+    return true;
+  }
+  const db = await openWorkspaceDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_AI_TASKS, 'readwrite');
+      const req = tx.objectStore(STORE_AI_TASKS).clear();
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
 }
 
 export function downloadBlobFile(filename: string, blob: Blob): void {

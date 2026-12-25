@@ -2464,6 +2464,10 @@ export class WuxiaEngine {
     this.battleStage.setBattleCameraFollow(enabled);
   }
 
+  public setDefaultRun(enabled: boolean): void {
+    this.player.setDefaultRun(enabled);
+  }
+
   public setBattleCameraFixed(fixed: boolean): void {
     this.battleStage.setBattleCameraFixed(fixed);
   }
@@ -3103,6 +3107,8 @@ export class WuxiaEngine {
         node.userData?.isJyx2GhostDepth ||
         node.userData?.isJyx2Lightbeam ||
         node.userData?.isShadowsOnly ||
+        (node as THREE.Bone).isBone ||
+        node.userData?._jyx3StaticBatch ||
         node.userData?.jyx3EntityRef
       ) {
         return;
@@ -3176,6 +3182,8 @@ export class WuxiaEngine {
         node.userData?.isJyx2GhostDepth ||
         node.userData?.isJyx2Lightbeam ||
         node.userData?.isShadowsOnly ||
+        (node as THREE.Bone).isBone ||
+        node.userData?._jyx3StaticBatch ||
         node.userData?.jyx3EntityRef
       ) {
         return;
@@ -3228,6 +3236,8 @@ export class WuxiaEngine {
 
     const buildNode = (node: THREE.Object3D, parentFolder: string, depth: number): SceneGlbHierarchyNode | null => {
       if (
+        (node as THREE.Bone).isBone ||
+        node.userData?._jyx3StaticBatch ||
         node.userData?.isJyx2Outline ||
         node.userData?.isJyx2GhostDepth ||
         node.userData?.isJyx2Lightbeam ||
@@ -4311,7 +4321,34 @@ export class WuxiaEngine {
         };
       }
     } else if (this.composedScene?.glbRoot) {
-      entityHits = this.raycaster.intersectObject(this.composedScene.glbRoot, true);
+      // Pre-filter visible raycast targets to avoid triggering Three.js CPU SkinnedMesh
+      // boundingSphere recomputation across thousands of non-interactive background meshes.
+      const clickTargets: THREE.Object3D[] = [];
+      this.composedScene.glbRoot.traverseVisible((obj) => {
+        const m = obj as THREE.Mesh;
+        if (
+          !m.isMesh ||
+          m.userData?.isJyx2Outline ||
+          m.userData?.isJyx2GhostDepth ||
+          m.userData?.isShadowsOnly
+        ) {
+          return;
+        }
+        if ((m as THREE.SkinnedMesh).isSkinnedMesh) {
+          let cur: THREE.Object3D | null = m;
+          let hasRef = false;
+          while (cur && cur !== this.composedScene?.glbRoot) {
+            if (cur.userData?.jyx3EntityRef || cur.userData?.jyx3EntityRefs) {
+              hasRef = true;
+              break;
+            }
+            cur = cur.parent;
+          }
+          if (!hasRef) return;
+        }
+        clickTargets.push(m);
+      });
+      entityHits = this.raycaster.intersectObjects(clickTargets, false);
       let fallbackCutoutRef: { kind: 'npc' | 'chest' | 'portal' | 'trigger'; id: string } | null = null;
       const resolveHitActiveRef = (
         obj: THREE.Object3D,
@@ -4467,26 +4504,28 @@ export class WuxiaEngine {
     this.raycaster.setFromCamera(this.pointer, this.core.camera);
     const floorTarget = this.composedScene?.root ?? this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh;
     if (floorTarget) {
-      const hits = this.raycaster.intersectObject(floorTarget, true);
+      const floorMeshes: THREE.Object3D[] = [];
+      floorTarget.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (
+          !m.isMesh ||
+          (m as THREE.SkinnedMesh).isSkinnedMesh ||
+          m.userData?.isJyx2Outline ||
+          m.userData?.isJyx2Lightbeam ||
+          m.userData?.isJyx2GhostDepth ||
+          m.userData?.isShadowsOnly
+        ) {
+          return;
+        }
+        const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+        if (mat && mat.transparent && !mat.depthWrite) return;
+        floorMeshes.push(m);
+      });
+      const hits = this.raycaster.intersectObjects(floorMeshes, false);
       if (this.currentSceneDef?.isWorldMap) {
         const ground = hits.find(hit => hit.object === this.composedScene?.terrainMesh);
         const entrance = ground && worldCaveTarget(ground);
         if (entrance) return entrance;
-      }
-      for (const hit of hits) {
-        const obj = hit.object as THREE.Mesh;
-        if (
-          !this.isHierarchyVisible(obj) ||
-          obj.userData?.isJyx2Outline ||
-          obj.userData?.isJyx2Lightbeam ||
-          obj.userData?.isJyx2GhostDepth ||
-          obj.userData?.isShadowsOnly
-        ) {
-          continue;
-        }
-        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-        if (mat && mat.transparent && !mat.depthWrite) continue;
-        return hit.point.clone();
       }
       if (hits.length > 0) return hits[0].point.clone();
     }
@@ -4872,35 +4911,52 @@ export class WuxiaEngine {
 
         const existingOutline = mesh.userData?._jyx2OutlineMesh as THREE.Mesh | undefined;
         if (existingOutline && existingOutline.material instanceof THREE.MeshBasicMaterial) {
-          const outMat = existingOutline.material;
-          const prevColor = outMat.color.clone();
-          const prevTone = outMat.toneMapped;
+          const origMat = existingOutline.material;
           const prevVisible = existingOutline.visible;
           const prevNdc = Number(
-            outMat.userData._targetOutlineNDC ?? outMat.userData._baseOutlineNDC ?? 0.002
+            origMat.userData._targetOutlineNDC ?? origMat.userData._baseOutlineNDC ?? 0.002
           );
           const hlNdc = Math.max(prevNdc * 2.6, 0.0048);
 
-          existingOutline.visible = true;
-          outMat.userData.interacting = true;
-          outMat.visible = true;
-          outMat.color.setHex(0xff2418);
-          outMat.toneMapped = false;
-          outMat.userData._targetOutlineNDC = hlNdc;
-          const uNdc = outMat.userData._uOutlineNDC as { value: number } | undefined;
-          if (uNdc) uNdc.value = hlNdc;
+          if (origMat.userData?._sharedOutlineMaterial) {
+            const hlMat = createOutlineMaterial('#ff2418', hlNdc);
+            hlMat.toneMapped = false;
+            hlMat.userData.interacting = true;
+            hlMat.userData.isCharacterOutline = origMat.userData.isCharacterOutline;
+            existingOutline.material = hlMat;
+            existingOutline.visible = true;
+            this.highlightedOutlineTargets.push({ mat: hlMat, baseNdc: hlNdc });
+            this.highlightedRestore.push(() => {
+              existingOutline.material = origMat;
+              existingOutline.visible = mesh.visible ? prevVisible : false;
+              hlMat.dispose();
+            });
+          } else {
+            const outMat = origMat;
+            const prevColor = outMat.color.clone();
+            const prevTone = outMat.toneMapped;
 
-          this.highlightedOutlineTargets.push({ mat: outMat, baseNdc: hlNdc });
-          this.highlightedRestore.push(() => {
-            existingOutline.visible = mesh.visible ? prevVisible : false;
-            outMat.userData.interacting = false;
-            applyOutlineQuality(outMat, this.core.getQuality());
-            outMat.color.copy(prevColor);
-            outMat.toneMapped = prevTone;
-            outMat.userData._targetOutlineNDC = prevNdc;
-            const uRestore = outMat.userData._uOutlineNDC as { value: number } | undefined;
-            if (uRestore) uRestore.value = prevNdc;
-          });
+            existingOutline.visible = true;
+            outMat.userData.interacting = true;
+            outMat.visible = true;
+            outMat.color.setHex(0xff2418);
+            outMat.toneMapped = false;
+            outMat.userData._targetOutlineNDC = hlNdc;
+            const uNdc = outMat.userData._uOutlineNDC as { value: number } | undefined;
+            if (uNdc) uNdc.value = hlNdc;
+
+            this.highlightedOutlineTargets.push({ mat: outMat, baseNdc: hlNdc });
+            this.highlightedRestore.push(() => {
+              existingOutline.visible = mesh.visible ? prevVisible : false;
+              outMat.userData.interacting = false;
+              applyOutlineQuality(outMat, this.core.getQuality());
+              outMat.color.copy(prevColor);
+              outMat.toneMapped = prevTone;
+              outMat.userData._targetOutlineNDC = prevNdc;
+              const uRestore = outMat.userData._uOutlineNDC as { value: number } | undefined;
+              if (uRestore) uRestore.value = prevNdc;
+            });
+          }
         } else if (
           mesh.parent &&
           mesh.geometry &&
@@ -4990,7 +5046,25 @@ export class WuxiaEngine {
 
     const ray = new THREE.Raycaster(origin, diff.normalize(), 0.2, dist - 0.35);
     const rootTarget = this.composedScene.root ?? this.composedScene.glbRoot;
-    const hits = ray.intersectObject(rootTarget, true);
+    const wallCandidates: THREE.Object3D[] = [];
+    rootTarget.traverseVisible((o) => {
+      const m = o as THREE.Mesh;
+      if (
+        !m.isMesh ||
+        (m as THREE.SkinnedMesh).isSkinnedMesh ||
+        m.userData?.isJyx2Outline ||
+        m.userData?.isJyx2GhostDepth ||
+        m.userData?.isJyx2Lightbeam ||
+        m.userData?.isShadowsOnly ||
+        m.userData?.isLandscapeDetail ||
+        m.userData?.isNativeWater ||
+        m.name === 'TerrainBackdrop'
+      ) {
+        return;
+      }
+      wallCandidates.push(m);
+    });
+    const hits = ray.intersectObjects(wallCandidates, false);
     for (const h of hits) {
       const m = h.object as THREE.Mesh;
       if (
@@ -5211,6 +5285,9 @@ export class WuxiaEngine {
       if (!this.isHierarchyVisible(body)) continue;
       body.getWorldPosition(wp);
       const dist = Math.hypot(wp.x - this.player.pos.x, wp.z - this.player.pos.z);
+      // Only register nearby character body colliders so scenes with 400+ background soldiers
+      // don't push hundreds of far-away capsules into NavMesh pathfinding every tick.
+      if (dist > 22) continue;
       // Never drop an already-active collider just because the player walked right up to its rim
       // (~0.60m). Only defer newly appearing colliders when they actually overlap the player.
       if (!this.activeCharacterColliderUuids.has(body.uuid) && dist < COLLISION_RADIUS - 0.03) continue;

@@ -88,6 +88,27 @@ const prefabSourceSceneCache = new Map<
   string,
   Promise<{ root: THREE.Object3D } & IndexedGlbNodes>
 >();
+const liveSceneSourceCache = new Map<
+  string,
+  { root: THREE.Object3D } & IndexedGlbNodes
+>();
+
+/**
+ * Registers an already-loaded live scene GLB root so `#node=` prefab thumbnails
+ * and placements reuse it without downloading & parsing the entire scene GLB a second time.
+ */
+export function registerLivePrefabSourceScene(
+  baseUrl: string,
+  source: { root: THREE.Object3D } & IndexedGlbNodes
+): () => void {
+  if (!baseUrl) return () => {};
+  liveSceneSourceCache.set(baseUrl, source);
+  return () => {
+    if (liveSceneSourceCache.get(baseUrl) === source) {
+      liveSceneSourceCache.delete(baseUrl);
+    }
+  };
+}
 const modelCache = new Map<string, Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }>>();
 const skyboxCache = new Map<string, THREE.CubeTexture>();
 const texCache = new Map<string, THREE.Texture>();
@@ -405,6 +426,11 @@ export function parseNodeFragmentUrl(url: string): { baseUrl: string; nodePath: 
 async function getIndexedPrefabSourceScene(
   baseUrl: string
 ): Promise<{ root: THREE.Object3D } & IndexedGlbNodes> {
+  const live = liveSceneSourceCache.get(baseUrl);
+  if (live) {
+    live.root.updateMatrixWorld(true);
+    return live;
+  }
   let cached = prefabSourceSceneCache.get(baseUrl);
   if (!cached) {
     if (prefabSourceSceneCache.size >= 6) {
@@ -434,6 +460,19 @@ function buildNormalizedPrefabFromSourceNode(sourceNode: THREE.Object3D): THREE.
   sourceNode.matrixWorld.decompose(wPos, wQuat, wScale);
 
   const clone = SkeletonUtils.clone(sourceNode);
+  const toStrip: THREE.Object3D[] = [];
+  clone.traverse((child) => {
+    if (
+      child.userData?._jyx3StaticBatch ||
+      child.userData?.isJyx2Outline ||
+      child.userData?.isJyx2GhostDepth
+    ) {
+      toStrip.push(child);
+    }
+  });
+  for (const s of toStrip) {
+    s.parent?.remove(s);
+  }
   clone.position.set(0, 0, 0);
   clone.quaternion.copy(wQuat);
   clone.scale.copy(wScale);

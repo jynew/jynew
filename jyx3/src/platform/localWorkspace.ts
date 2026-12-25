@@ -3186,7 +3186,8 @@ export function canOpenLocalProjectDirectory(binding: LocalProjectBinding | null
 }
 
 export async function openDiskPathInExplorer(
-  projectPath: string
+  projectPath: string,
+  subPath?: string
 ): Promise<{ ok: boolean; path?: string; error?: string }> {
   const clean = projectPath.trim();
   if (!clean) {
@@ -3197,6 +3198,7 @@ export async function openDiskPathInExplorer(
     if (caps.runtimeKind === 'tauri') {
       const openedDir = await tauriInvoke<string>('open_project_dir_in_explorer', {
         projectPath: clean,
+        ...(subPath ? { subPath } : {}),
       });
       return { ok: true, path: openedDir };
     }
@@ -3204,7 +3206,7 @@ export async function openDiskPathInExplorer(
       const res = await fetchFsBridge<{ ok: boolean; openedDir?: string; error?: string }>(
         '/open-in-explorer',
         'POST',
-        { projectPath: clean }
+        { projectPath: clean, ...(subPath ? { subPath } : {}) }
       );
       if (!res.ok) {
         return { ok: false, error: res.error || t('打开本地目录失败') };
@@ -3221,13 +3223,14 @@ export async function openDiskPathInExplorer(
 }
 
 export async function openLocalProjectDirectory(
-  binding: LocalProjectBinding | null
+  binding: LocalProjectBinding | null,
+  subPath?: string
 ): Promise<{ ok: boolean; path?: string; error?: string }> {
   if (!binding) {
     return { ok: false, error: t('当前工程尚未绑定本地磁盘目录，请先保存为本地工程') };
   }
   if (binding.backend === 'disk-path') {
-    return openDiskPathInExplorer(binding.projectPath);
+    return openDiskPathInExplorer(binding.projectPath, subPath);
   }
   if (binding.backend === 'fs-handle') {
     return {
@@ -3239,4 +3242,179 @@ export async function openLocalProjectDirectory(
     ok: false,
     error: t('当前工程保存在浏览器本地数据库（IndexedDB）中，无本地磁盘目录'),
   };
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export function supportsProjectExcelDirectory(binding: LocalProjectBinding | null): boolean {
+  return Boolean(binding && (binding.backend === 'disk-path' || binding.backend === 'fs-handle'));
+}
+
+export async function writeProjectExcelFiles(
+  binding: LocalProjectBinding,
+  files: ReadonlyArray<{ relPath: string; bytes: Uint8Array }>
+): Promise<{ ok: boolean; writtenCount: number; targetDir?: string; error?: string }> {
+  try {
+    if (binding.backend === 'disk-path') {
+      const caps = await detectLocalWorkspaceCapabilities();
+      if (caps.runtimeKind === 'tauri') {
+        for (const f of files) {
+          await tauriInvoke<string>('write_mod_project_excel_file', {
+            projectPath: binding.projectPath,
+            relPath: f.relPath,
+            data: Array.from(f.bytes),
+          });
+        }
+        return { ok: true, writtenCount: files.length, targetDir: `${binding.projectPath}/excel` };
+      }
+      if (caps.runtimeKind === 'vite-dev') {
+        for (const f of files) {
+          const res = await fetchFsBridge<{ ok: boolean; error?: string }>(
+            '/write-project-excel',
+            'POST',
+            {
+              projectPath: binding.projectPath,
+              relPath: f.relPath,
+              base64: uint8ToBase64(f.bytes),
+            }
+          );
+          if (!res.ok) throw new Error(res.error || t('写入 Excel 文件失败'));
+        }
+        return { ok: true, writtenCount: files.length, targetDir: `${binding.projectPath}/excel` };
+      }
+    }
+
+    if (binding.backend === 'fs-handle') {
+      const rootHandle = await getDirectoryHandle(binding.handleKey);
+      if (!rootHandle) return { ok: false, writtenCount: 0, error: t('找不到本地目录句柄') };
+      const granted = await ensureDirHandlePermission(rootHandle, 'readwrite', true);
+      if (!granted) return { ok: false, writtenCount: 0, error: t('未获得该本地文件夹的写入权限') };
+      const targetHandle = binding.relativePath
+        ? await getSubDirHandle(rootHandle, binding.relativePath, true)
+        : rootHandle;
+      for (const f of files) {
+        const parts = f.relPath.replace(/\\/g, '/').split('/').filter(Boolean);
+        const fname = parts.pop();
+        if (!fname) continue;
+        const dir = parts.length > 0 ? await getSubDirHandle(targetHandle, parts.join('/'), true) : targetHandle;
+        const fh = await dir.getFileHandle(fname, { create: true });
+        const writable = await fh.createWritable();
+        await writable.write(f.bytes as unknown as BufferSource);
+        await writable.close();
+      }
+      return { ok: true, writtenCount: files.length, targetDir: `${binding.dirName}/excel` };
+    }
+
+    return { ok: false, writtenCount: 0, error: t('当前工程未绑定本地目录') };
+  } catch (err) {
+    return {
+      ok: false,
+      writtenCount: 0,
+      error: (err as Error).message || t('导出 Excel 文件失败'),
+    };
+  }
+}
+
+export async function readProjectExcelFiles(
+  binding: LocalProjectBinding
+): Promise<{
+  ok: boolean;
+  files: Array<{ name: string; bytes: Uint8Array }>;
+  error?: string;
+}> {
+  try {
+    if (binding.backend === 'disk-path') {
+      const caps = await detectLocalWorkspaceCapabilities();
+      if (caps.runtimeKind === 'tauri') {
+        const relPaths = await tauriInvoke<string[]>('list_mod_project_excel_files', {
+          projectPath: binding.projectPath,
+        });
+        const files: Array<{ name: string; bytes: Uint8Array }> = [];
+        for (const relPath of relPaths) {
+          const arr = await tauriInvoke<number[]>('read_mod_project_excel_file', {
+            projectPath: binding.projectPath,
+            relPath,
+          });
+          files.push({ name: relPath, bytes: new Uint8Array(arr) });
+        }
+        return { ok: true, files };
+      }
+      if (caps.runtimeKind === 'vite-dev') {
+        const listed = await fetchFsBridge<{ ok: boolean; files?: string[]; error?: string }>(
+          '/list-project-excel',
+          'POST',
+          { projectPath: binding.projectPath }
+        );
+        if (!listed.ok) throw new Error(listed.error || t('扫描 excel 目录失败'));
+        const files: Array<{ name: string; bytes: Uint8Array }> = [];
+        for (const relPath of listed.files ?? []) {
+          const read = await fetchFsBridge<{ ok: boolean; base64?: string; error?: string }>(
+            '/read-project-excel',
+            'POST',
+            { projectPath: binding.projectPath, relPath }
+          );
+          if (!read.ok || !read.base64) throw new Error(read.error || t('读取 Excel 文件失败'));
+          files.push({ name: relPath, bytes: base64ToUint8(read.base64) });
+        }
+        return { ok: true, files };
+      }
+    }
+
+    if (binding.backend === 'fs-handle') {
+      const rootHandle = await getDirectoryHandle(binding.handleKey);
+      if (!rootHandle) return { ok: false, files: [], error: t('找不到本地目录句柄') };
+      const granted = await ensureDirHandlePermission(rootHandle, 'read', true);
+      if (!granted) return { ok: false, files: [], error: t('未获得该本地文件夹的读取权限') };
+      const targetHandle = binding.relativePath
+        ? await getSubDirHandle(rootHandle, binding.relativePath, false)
+        : rootHandle;
+      let excelHandle: FileSystemDirectoryHandle;
+      try {
+        excelHandle = await targetHandle.getDirectoryHandle('excel');
+      } catch {
+        return { ok: true, files: [] };
+      }
+      const files: Array<{ name: string; bytes: Uint8Array }> = [];
+      const walkHandle = async (dir: FileSystemDirectoryHandle, prefix: string) => {
+        const h = dir as FsHandleExt;
+        for await (const ent of h.values()) {
+          if (ent.name.startsWith('~$') || ent.name.startsWith('.')) continue;
+          const rel = `${prefix}/${ent.name}`;
+          if (ent.kind === 'directory') {
+            await walkHandle(ent as FileSystemDirectoryHandle, rel);
+          } else if (ent.name.toLowerCase().endsWith('.xlsx')) {
+            const file = await (ent as FileSystemFileHandle).getFile();
+            files.push({ name: rel, bytes: new Uint8Array(await file.arrayBuffer()) });
+          }
+        }
+      };
+      await walkHandle(excelHandle, 'excel');
+      files.sort((a, b) => a.name.localeCompare(b.name));
+      return { ok: true, files };
+    }
+
+    return { ok: false, files: [], error: t('当前工程未绑定本地目录') };
+  } catch (err) {
+    return {
+      ok: false,
+      files: [],
+      error: (err as Error).message || t('读取工程 Excel 文件失败'),
+    };
+  }
 }

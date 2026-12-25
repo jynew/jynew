@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import type { ModPackage } from '../schema/modSchema';
 /**
  * Pure TypeScript VS Code-style project explorer tree & multi-tab / split-pane
  * workspace state manager for TypeScript MOD scripts (`scripts/*.ts`).
@@ -555,4 +556,204 @@ export function getActiveScriptKey(state: ScriptWorkspaceState): string | null {
 
 export function listAllOpenScriptKeys(state: ScriptWorkspaceState): string[] {
   return Array.from(new Set([...state.primaryTabs, ...state.secondaryTabs]));
+}
+
+/**
+ * Normalizes and validates a logical TypeScript script key (e.g. `rules/combat`, `events/intro`).
+ * Strips optional leading `scripts/` prefix and trailing `.ts` extension.
+ */
+export function validateScriptKey(
+  rawInput: string,
+  existingKeys: ReadonlySet<string> | ReadonlyArray<string>,
+  ignoreKey?: string
+): { ok: true; key: string } | { ok: false; error: string } {
+  const existing = existingKeys instanceof Set ? existingKeys : new Set(existingKeys);
+  const cleaned = rawInput
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^scripts\//i, '')
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\.ts$/i, '');
+
+  if (!cleaned) {
+    return { ok: false, error: t('脚本名称不能为空') };
+  }
+  if (/[<>:"|?*\u0000-\u001f]/.test(cleaned)) {
+    return { ok: false, error: t('脚本路径包含非法字符（不可包含 < > : " | ? *）') };
+  }
+  const segments = cleaned.split('/');
+  for (const seg of segments) {
+    const s = seg.trim();
+    if (!s || s === '.' || s === '..') {
+      return { ok: false, error: t('脚本路径包含无效目录段（不允许空段、. 或 ..）') };
+    }
+  }
+  const normalized = segments.map((s) => s.trim()).join('/');
+  if (normalized !== ignoreKey && existing.has(normalized)) {
+    return { ok: false, error: t('脚本「{key}.ts」已存在', { key: normalized }) };
+  }
+  return { ok: true, key: normalized };
+}
+
+/** Lists all existing logical folder paths (sorted, excluding empty root) from script keys + extra folders. */
+export function listScriptFolders(
+  scriptKeys: ReadonlyArray<string>,
+  extraFolders: ReadonlyArray<string> = []
+): string[] {
+  const folders = new Set<string>();
+  const addAncestors = (folderPath: string) => {
+    const norm = normalizeScriptFolderPath(folderPath);
+    if (!norm) return;
+    const parts = norm.split('/');
+    let acc = '';
+    for (const p of parts) {
+      acc = acc ? `${acc}/${p}` : p;
+      folders.add(acc);
+    }
+  };
+  for (const k of scriptKeys) {
+    addAncestors(getScriptDirname(k));
+  }
+  for (const f of extraFolders) {
+    addAncestors(f);
+  }
+  return Array.from(folders).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN', { numeric: true }));
+}
+
+function rewriteTriggerScriptRef(rawRef: string | undefined, oldKey: string, newKey: string): string | undefined {
+  if (!rawRef) return rawRef;
+  const trimmed = rawRef.trim();
+  if (!trimmed) return rawRef;
+  const prefixMatch = /^(ts:|script:)/i.exec(trimmed);
+  const prefix = prefixMatch ? prefixMatch[1] : '';
+  const rest = prefix ? trimmed.slice(prefix.length) : trimmed;
+  const hashIdx = rest.indexOf('#');
+  const keyPart = (hashIdx >= 0 ? rest.slice(0, hashIdx) : rest)
+    .replace(/\\/g, '/')
+    .replace(/^scripts\//i, '')
+    .replace(/\.ts$/i, '');
+  const hashSuffix = hashIdx >= 0 ? rest.slice(hashIdx) : '';
+  if (keyPart === oldKey) {
+    return `${prefix}${newKey}${hashSuffix}`;
+  }
+  return rawRef;
+}
+
+/**
+ * Renames or moves a single TypeScript script inside a mutable `ModPackage` draft and
+ * updates `entryScript` plus scene/entity trigger references pointing to the old key.
+ */
+export function renameScriptInMod(
+  draft: ModPackage,
+  oldKey: string,
+  newKey: string
+): { ok: true; updatedRefs: number } | { ok: false; error: string } {
+  const scripts = draft.scripts ?? {};
+  if (scripts[oldKey] === undefined) {
+    return { ok: false, error: t('未找到源脚本「{key}」', { key: oldKey }) };
+  }
+  if (oldKey === newKey) {
+    return { ok: true, updatedRefs: 0 };
+  }
+  if (scripts[newKey] !== undefined) {
+    return { ok: false, error: t('目标脚本「{key}.ts」已存在', { key: newKey }) };
+  }
+  const nextScripts: Record<string, string> = {};
+  for (const [k, v] of Object.entries(scripts)) {
+    nextScripts[k === oldKey ? newKey : k] = v;
+  }
+  draft.scripts = nextScripts;
+
+  let updatedRefs = 0;
+  if (draft.entryScript === oldKey) {
+    draft.entryScript = newKey;
+    updatedRefs++;
+  }
+  const patchRef = <T extends object, K extends keyof T>(obj: T, field: K) => {
+    const prev = obj[field];
+    if (typeof prev !== 'string') return;
+    const next = rewriteTriggerScriptRef(prev, oldKey, newKey);
+    if (next !== prev) {
+      (obj as Record<string, unknown>)[field as string] = next;
+      updatedRefs++;
+    }
+  };
+  for (const sc of draft.scenes) {
+    for (const npc of sc.npcs) {
+      patchRef(npc, 'eventId');
+      patchRef(npc, 'useItemEventId');
+      patchRef(npc, 'enterEventId');
+    }
+    for (const ch of sc.chests) patchRef(ch, 'eventId');
+    for (const tr of sc.triggers) patchRef(tr, 'eventId');
+  }
+  for (const ch of draft.characters) {
+    patchRef(ch, 'leaveEventId');
+  }
+  return { ok: true, updatedRefs };
+}
+
+/**
+ * Renames or moves all scripts under `oldFolder` to `newFolder` (empty string = root).
+ */
+export function renameScriptFolderInMod(
+  draft: ModPackage,
+  oldFolder: string,
+  newFolder: string
+): { ok: true; renamedMap: Array<{ from: string; to: string }>; updatedRefs: number } | { ok: false; error: string } {
+  const srcFolder = normalizeScriptFolderPath(oldFolder);
+  const dstFolder = normalizeScriptFolderPath(newFolder);
+  if (!srcFolder) {
+    return { ok: false, error: t('无法重命名根目录') };
+  }
+  if (srcFolder === dstFolder) {
+    return { ok: true, renamedMap: [], updatedRefs: 0 };
+  }
+  if (dstFolder.startsWith(`${srcFolder}/`)) {
+    return { ok: false, error: t('不能将文件夹移动到自身子目录中') };
+  }
+  const scripts = draft.scripts ?? {};
+  const prefix = `${srcFolder}/`;
+  const targets = Object.keys(scripts).filter((k) => k.startsWith(prefix));
+  const pairs: Array<{ from: string; to: string }> = [];
+  const movingSet = new Set(targets);
+  for (const from of targets) {
+    const rel = from.slice(prefix.length);
+    const to = dstFolder ? `${dstFolder}/${rel}` : rel;
+    if (!movingSet.has(to) && scripts[to] !== undefined) {
+      return { ok: false, error: t('目标位置已存在同名脚本「{key}.ts」', { key: to }) };
+    }
+    pairs.push({ from, to });
+  }
+  let updatedRefs = 0;
+  for (const pair of pairs) {
+    const res = renameScriptInMod(draft, pair.from, pair.to);
+    if (!res.ok) return res;
+    updatedRefs += res.updatedRefs;
+  }
+  return { ok: true, renamedMap: pairs, updatedRefs };
+}
+
+/**
+ * Deletes all scripts inside `folderPath` from `draft.scripts`.
+ */
+export function deleteScriptFolderInMod(
+  draft: ModPackage,
+  folderPath: string
+): { deletedKeys: string[] } {
+  const norm = normalizeScriptFolderPath(folderPath);
+  if (!norm || !draft.scripts) return { deletedKeys: [] };
+  const prefix = `${norm}/`;
+  const deletedKeys: string[] = [];
+  const nextScripts: Record<string, string> = {};
+  for (const [k, v] of Object.entries(draft.scripts)) {
+    if (k.startsWith(prefix)) {
+      deletedKeys.push(k);
+      if (draft.entryScript === k) draft.entryScript = undefined;
+    } else {
+      nextScripts[k] = v;
+    }
+  }
+  draft.scripts = nextScripts;
+  return { deletedKeys };
 }

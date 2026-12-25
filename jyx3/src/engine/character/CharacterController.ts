@@ -182,7 +182,12 @@ export class CharacterController {
 
   private keysPressed = new Set<string>();
   private virtualInput = { x: 0, y: 0 };
+  private defaultRun = false;
   private bigMapIdleTimer = 0;
+
+  public setDefaultRun(enabled: boolean): void {
+    this.defaultRun = enabled;
+  }
   private playingBigMapIdle = false;
   private cutsceneAnim: CharacterClipKey | null = null;
   private cutsceneQueue: CutsceneAnimStep[] = [];
@@ -749,7 +754,8 @@ export class CharacterController {
       if (this.keysPressed.has('d') || this.keysPressed.has('arrowright')) moveX += 1;
     }
 
-    const sprinting = !ignoreManualInput && (this.keysPressed.has('shift') || this.analogSprint);
+    const sprintHeld = !ignoreManualInput && (this.keysPressed.has('shift') || this.analogSprint);
+    const sprinting = this.isScriptedAutoWalk ? false : this.defaultRun !== sprintHeld;
     const speed = this.baseSpeed * (sprinting ? 1.42 : 1.0);
     const startX = this.pos.x, startZ = this.pos.z;
     let moving = false;

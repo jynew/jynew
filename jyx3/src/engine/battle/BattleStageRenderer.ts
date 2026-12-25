@@ -413,11 +413,17 @@ export class BattleStageRenderer {
     const tileCoord =
       tileHits.length > 0 ? ((tileHits[0].object.userData.battleCell as GridCoord) ?? null) : null;
 
+    const castSet = new Set(this.overlay.castable.map((c) => gridKey(c.col, c.row)));
+    const reachSet = new Set(this.overlay.reachable.map((c) => gridKey(c.col, c.row)));
+    const filterTeam =
+      castSet.size > 0 && !this.overlay.preferTilePick ? this.overlay.targetTeam : undefined;
+
     let unitCoord: GridCoord | null = null;
     let bestUnitDistSq = Infinity;
     const halfR = Math.max(0.38, (this.state?.grid.cellSize ?? 1.2) * 0.42);
     for (const entry of this.units.values()) {
       if (!entry.alive || !entry.rig.group.visible) continue;
+      if (filterTeam && entry.team !== filterTeam) continue;
       const p = entry.rig.group.position;
       this.unitPickBox.min.set(p.x - halfR, p.y, p.z - halfR);
       this.unitPickBox.max.set(p.x + halfR, p.y + 1.95, p.z + halfR);
@@ -429,9 +435,6 @@ export class BattleStageRenderer {
         unitCoord = { col: entry.col, row: entry.row };
       }
     }
-
-    const castSet = new Set(this.overlay.castable.map((c) => gridKey(c.col, c.row)));
-    const reachSet = new Set(this.overlay.reachable.map((c) => gridKey(c.col, c.row)));
 
     if (castSet.size > 0) {
       if (this.overlay.preferTilePick) {

@@ -478,13 +478,23 @@ export type ModSettingValue = string | number | boolean;
 export interface ModSettingEntry {
   id: string;
   label: string;
-  type: 'toggle' | 'select';
+  type: 'toggle' | 'select' | 'action';
   /** Choices for `select`. */
   options?: Array<{ value: ModSettingValue; label: string }>;
   /** Value used until the player changes it. */
   default?: ModSettingValue;
   /** Note shown under the row. */
   hint?: string;
+  /** Custom API invoked when `type === 'action'`. */
+  actionApi?: string;
+  /** Arguments forwarded to `actionApi`. */
+  actionArgs?: unknown[];
+  /** Button label when `type === 'action'` (defaults to `label`). */
+  actionLabel?: string;
+  /** When true, the setting controls are disabled (e.g. optional pack not yet imported). */
+  disabled?: boolean;
+  /** Short status badge displayed beside the row label. */
+  badge?: string;
 }
 
 /** Where a MOD hotkey works: exploration, tactical battle, the party sheet, the bag, or all of them. */
@@ -871,6 +881,22 @@ export type CustomPanelWidget =
       /** MOD image or URL behind the items. */
       background?: string;
       items: CustomPanelLayerItem[];
+    }
+  | {
+      kind: 'image';
+      /** MOD-local `assets/...`, optional media pack `pack://<packId>/<relPath>`, or URL. */
+      src: string;
+      alt?: string;
+      caption?: string;
+      /** Max image height in CSS pixels (default 420). */
+      maxHeight?: number;
+      fit?: 'contain' | 'cover';
+      /** Allow click-to-zoom fullscreen lightbox preview (default `true`). */
+      zoomable?: boolean;
+      /** Optional companion commentary heading displayed alongside the image. */
+      sideTitle?: string;
+      /** Optional companion commentary lines (supports `<color=#...>` rich text). */
+      sideLines?: string[];
     };
 
 export interface CustomPanelTab {
@@ -1112,6 +1138,8 @@ export interface ModExtensionHostAdapter {
   openBag?: (opts?: ModOpenBagOptions) => void;
   /** Copies text to the system clipboard. */
   copyText?: (text: string) => Promise<boolean>;
+  /** Opens an allowlisted `http://` / `https://` URL in the OS browser. */
+  openExternalUrl?: (url: string) => Promise<boolean>;
   /** `fetch` used by `sdk.net.request` (tests inject a fake; default: the global `fetch`). */
   netFetch?: typeof fetch;
   /** Native Steamworks lobby transport. Absent in Web and non-Steam runtimes. */
@@ -1128,6 +1156,18 @@ export interface ModExtensionHostAdapter {
   playAudioWave?: (waveId: number) => void;
   playAudioBgm?: (track: string) => void;
   playAudioSynth?: (steps: ModAudioSynthStep[], volume?: number) => void;
+  playAudioVoice?: (path: string, opts?: { volume?: number }) => void;
+  stopAudioVoice?: () => void;
+
+  // Optional external media packs (`jyx3.mediaPacks.*`)
+  mediaPackList?: () => Promise<import('../../platform/mediaPacks').ModMediaPackInfo[]>;
+  mediaPackHas?: (packId: string) => Promise<boolean>;
+  mediaPackListFiles?: (packId: string) => Promise<string[]>;
+  mediaPackImport?: (
+    packId: string,
+    opts?: { mode?: 'zip' | 'folder'; label?: string }
+  ) => Promise<import('../../platform/mediaPacks').ModMediaPackImportResult>;
+  mediaPackRemove?: (packId: string) => Promise<boolean>;
 }
 
 export interface BattleCoverHookCtx {

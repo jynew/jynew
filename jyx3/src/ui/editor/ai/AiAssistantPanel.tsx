@@ -1,24 +1,31 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Eye,
   EyeOff,
   FileText,
+  History,
   Image as ImageIcon,
   KeyRound,
   Layers,
   ListRestart,
   Loader2,
+  MessageSquarePlus,
   Paperclip,
+  Pencil,
   PlugZap,
+  Search,
   Send,
   Settings2,
   Sparkles,
   Square,
+  Star,
   Trash2,
   Wrench,
   X,
@@ -32,6 +39,11 @@ import {
   type AiAttachment,
 } from '../../../core/ai/aiChatProvider';
 import { AI_EDITOR_SKILLS, getAiEditorSkillById } from '../../../core/ai/aiSkills';
+import {
+  filterAndGroupAiTasks,
+  formatAiTaskTime,
+  type AiTaskSummary,
+} from '../../../core/ai/aiTaskHistory';
 import { t as tr } from '../../../core/i18n';
 import { createAiFetch } from '../../../platform/aiHttp';
 import {
@@ -452,17 +464,326 @@ const SettingsSection: React.FC = () => {
   );
 };
 
+const TaskHistoryDrawer: React.FC = () => {
+  const tasks = useAiAssistantStore((s) => s.tasks);
+  const activeTaskId = useAiAssistantStore((s) => s.activeTaskId);
+  const selectTask = useAiAssistantStore((s) => s.selectTask);
+  const deleteTask = useAiAssistantStore((s) => s.deleteTask);
+  const toggleStarTask = useAiAssistantStore((s) => s.toggleStarTask);
+  const renameTask = useAiAssistantStore((s) => s.renameTask);
+  const newTask = useAiAssistantStore((s) => s.newTask);
+  const clearAllTasks = useAiAssistantStore((s) => s.clearAllTasks);
+  const setHistoryOpen = useAiAssistantStore((s) => s.setHistoryOpen);
+  const currentModId = useEditorStore((s) => s.mod.meta.id);
+
+  const [query, setQuery] = useState('');
+  const [starredOnly, setStarredOnly] = useState(false);
+  const [currentModOnly, setCurrentModOnly] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const grouped = useMemo(
+    () =>
+      filterAndGroupAiTasks(tasks, {
+        query,
+        starredOnly,
+        modId: currentModOnly ? currentModId : null,
+      }),
+    [tasks, query, starredOnly, currentModOnly, currentModId]
+  );
+
+  const totalMatched = grouped.today.length + grouped.earlier.length;
+
+  const commitRename = (id: string) => {
+    const clean = renameDraft.trim();
+    if (clean) void renameTask(id, clean);
+    setRenamingId(null);
+  };
+
+  const renderCard = (task: AiTaskSummary) => {
+    const isActive = task.id === activeTaskId;
+    const isRenaming = renamingId === task.id;
+    const totalTokens = task.usage.inputTokens + task.usage.outputTokens;
+    return (
+      <div
+        key={task.id}
+        data-testid={`ai-task-item-${task.id}`}
+        onClick={() => {
+          if (!isRenaming) void selectTask(task.id);
+        }}
+        className={`group cursor-pointer rounded-lg border px-2.5 py-2 transition ${
+          isActive
+            ? 'border-amber-500/70 bg-amber-500/12'
+            : 'border-stone-800 bg-stone-900/75 hover:border-stone-700 hover:bg-stone-900'
+        }`}
+      >
+        <div className="flex items-start gap-1.5">
+          {isRenaming ? (
+            <div
+              className="flex flex-1 items-center gap-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <input
+                value={renameDraft}
+                autoFocus
+                onChange={(e) => setRenameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitRename(task.id);
+                  if (e.key === 'Escape') setRenamingId(null);
+                }}
+                className="min-w-0 flex-1 rounded border border-amber-500/70 bg-stone-950 px-1.5 py-0.5 text-[11px] text-stone-100 outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => commitRename(task.id)}
+                className="rounded bg-amber-500 p-0.5 text-stone-950 hover:bg-amber-400"
+                title={tr('确认')}
+              >
+                <Check className="h-3 w-3" />
+              </button>
+            </div>
+          ) : (
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[11px] font-semibold text-stone-100">
+                  {task.title}
+                </span>
+                {isActive && (
+                  <span className="shrink-0 rounded bg-amber-500/25 px-1 py-0.2 text-[9px] text-amber-200">
+                    {tr('当前')}
+                  </span>
+                )}
+              </div>
+              {task.preview && (
+                <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-stone-400">
+                  {task.preview}
+                </p>
+              )}
+            </div>
+          )}
+
+          {!isRenaming && (
+            <div
+              className="flex shrink-0 items-center gap-0.5 opacity-80 transition group-hover:opacity-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => void toggleStarTask(task.id)}
+                title={task.starred ? tr('取消收藏') : tr('收藏任务')}
+                className={`rounded p-1 hover:bg-stone-800 ${
+                  task.starred ? 'text-amber-400' : 'text-stone-500 hover:text-stone-200'
+                }`}
+              >
+                <Star className={`h-3 w-3 ${task.starred ? 'fill-current' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRenamingId(task.id);
+                  setRenameDraft(task.title);
+                }}
+                title={tr('重命名任务')}
+                className="rounded p-1 text-stone-500 hover:bg-stone-800 hover:text-stone-200"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                data-testid={`ai-task-delete-${task.id}`}
+                onClick={() => void deleteTask(task.id)}
+                title={tr('删除任务')}
+                className="rounded p-1 text-stone-500 hover:bg-rose-950/70 hover:text-rose-300"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-1.5 flex items-center justify-between text-[10px] text-stone-500">
+          <span className="flex items-center gap-1">
+            <Clock className="h-2.5 w-2.5" />
+            {formatAiTaskTime(task.updatedAt)}
+            <span>·</span>
+            <span>{tr('{count} 条对话', { count: task.messageCount })}</span>
+            {task.changeCount > 0 && (
+              <>
+                <span>·</span>
+                <span className="text-emerald-400/90">
+                  {tr('{count} 次修改', { count: task.changeCount })}
+                </span>
+              </>
+            )}
+          </span>
+          {totalTokens > 0 && (
+            <span className="font-mono text-[9px] text-stone-600">{totalTokens} tok</span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      data-testid="ai-history-drawer"
+      className="flex min-h-0 flex-1 flex-col bg-stone-950"
+    >
+      <div className="space-y-2 border-b border-stone-800 bg-stone-900/70 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-stone-200">
+            {tr('历史任务')} ({tasks.length})
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={newTask}
+              className="flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+            >
+              <MessageSquarePlus className="h-3 w-3" />
+              {tr('新建任务')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(false)}
+              className="rounded border border-stone-700 px-1.5 py-0.5 text-[10px] text-stone-400 hover:text-stone-100"
+            >
+              {tr('返回对话')}
+            </button>
+          </div>
+        </div>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-stone-500" />
+          <input
+            data-testid="ai-history-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={tr('模糊搜索任务标题或内容…')}
+            className="w-full rounded border border-stone-700 bg-stone-950 py-1 pr-6 pl-7 text-[11px] text-stone-100 placeholder:text-stone-500 outline-none focus:border-amber-500/70"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              className="absolute top-1/2 right-1.5 -translate-y-1/2 text-stone-500 hover:text-stone-200"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setStarredOnly((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 transition ${
+                starredOnly
+                  ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                  : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              <Star className="h-2.5 w-2.5" /> {tr('仅收藏')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrentModOnly((v) => !v)}
+              className={`rounded border px-1.5 py-0.5 transition ${
+                currentModOnly
+                  ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
+                  : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              {tr('当前 MOD')}
+            </button>
+          </div>
+          {tasks.length > 0 && (
+            confirmClear ? (
+              <span className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void clearAllTasks();
+                    setConfirmClear(false);
+                  }}
+                  className="rounded bg-rose-600 px-1.5 py-0.5 text-white hover:bg-rose-500"
+                >
+                  {tr('确认清空全部')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="text-stone-400 hover:text-stone-200"
+                >
+                  {tr('取消')}
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClear(true)}
+                className="text-stone-500 hover:text-rose-300"
+              >
+                {tr('清空全部')}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 space-y-3 overflow-y-auto p-2.5">
+        {totalMatched === 0 ? (
+          <div className="py-10 text-center text-[11px] text-stone-500">
+            {tasks.length === 0
+              ? tr('暂无本地保存的历史任务，发送首条消息后会自动保存，可随时回溯继续。')
+              : tr('没有匹配的历史任务')}
+          </div>
+        ) : (
+          <>
+            {grouped.today.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="px-1 text-[10px] font-semibold tracking-wider text-stone-500 uppercase">
+                  {tr('今天')} ({grouped.today.length})
+                </div>
+                {grouped.today.map(renderCard)}
+              </div>
+            )}
+            {grouped.earlier.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="px-1 text-[10px] font-semibold tracking-wider text-stone-500 uppercase">
+                  {tr('更早')} ({grouped.earlier.length})
+                </div>
+                {grouped.earlier.map(renderCard)}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const AiAssistantPanel: React.FC = () => {
   useLocale();
   const entries = useAiAssistantStore((s) => s.entries);
   const running = useAiAssistantStore((s) => s.running);
   const settings = useAiAssistantStore((s) => s.settings);
   const settingsOpen = useAiAssistantStore((s) => s.settingsOpen);
+  const historyOpen = useAiAssistantStore((s) => s.historyOpen);
   const activeSkillId = useAiAssistantStore((s) => s.activeSkillId);
+  const activeTaskId = useAiAssistantStore((s) => s.activeTaskId);
+  const activeTaskTitle = useAiAssistantStore((s) => s.activeTaskTitle);
+  const tasks = useAiAssistantStore((s) => s.tasks);
   const usage = useAiAssistantStore((s) => s.usage);
   const setSettingsOpen = useAiAssistantStore((s) => s.setSettingsOpen);
+  const setHistoryOpen = useAiAssistantStore((s) => s.setHistoryOpen);
   const setActiveSkillId = useAiAssistantStore((s) => s.setActiveSkillId);
   const setOpen = useAiAssistantStore((s) => s.setOpen);
+  const loadTasks = useAiAssistantStore((s) => s.loadTasks);
+  const newTask = useAiAssistantStore((s) => s.newTask);
+  const deleteTask = useAiAssistantStore((s) => s.deleteTask);
   const send = useAiAssistantStore((s) => s.send);
   const stop = useAiAssistantStore((s) => s.stop);
   const clearConversation = useAiAssistantStore((s) => s.clearConversation);
@@ -480,7 +801,8 @@ export const AiAssistantPanel: React.FC = () => {
   const needsKey = !settings.apiKey.trim() && !isLocalOpenAiPreset(settings.presetId);
 
   useEffect(() => {
-    if (needsKey) setSettingsOpen(true);
+    void loadTasks();
+    if (needsKey && !useAiAssistantStore.getState().historyOpen) setSettingsOpen(true);
     // only on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -572,12 +894,33 @@ export const AiAssistantPanel: React.FC = () => {
         }
       }}
     >
-      <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-stone-800 bg-[#1a1714] px-2.5 text-[12px]">
-        <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-        <span className="font-semibold text-stone-100">{tr('AI 助手')}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-stone-500" title={settings.model}>
-          {settings.model}
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stone-800 bg-[#1a1714] px-2 text-[12px]">
+        <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+        <span className="shrink-0 font-semibold text-stone-100">{tr('AI 助手')}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-stone-500" title={activeTaskTitle || settings.model}>
+          {activeTaskTitle || settings.model}
         </span>
+        <button
+          type="button"
+          onClick={newTask}
+          title={tr('新建隔离对话任务')}
+          data-testid="ai-new-task-btn"
+          className="rounded p-1 text-amber-300 transition hover:bg-stone-800 hover:text-amber-200"
+        >
+          <MessageSquarePlus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setHistoryOpen(!historyOpen)}
+          title={tr('历史任务记录')}
+          data-testid="ai-history-toggle"
+          className={`flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] transition hover:bg-stone-800 ${
+            historyOpen ? 'bg-stone-800 text-amber-300' : 'text-stone-400 hover:text-stone-100'
+          }`}
+        >
+          <History className="h-3.5 w-3.5" />
+          {tasks.length > 0 && <span className="font-mono text-[9px]">{tasks.length}</span>}
+        </button>
         <button
           type="button"
           onClick={() => setSkillsOpen((v) => !v)}
@@ -600,10 +943,11 @@ export const AiAssistantPanel: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={clearConversation}
-          disabled={entries.length === 0}
-          title={tr('清空对话')}
-          className="rounded p-1 text-stone-400 transition hover:bg-stone-800 hover:text-stone-100 disabled:opacity-30"
+          onClick={() => (activeTaskId ? void deleteTask(activeTaskId) : clearConversation())}
+          disabled={entries.length === 0 && !activeTaskId}
+          title={tr('删除当前任务')}
+          data-testid="ai-delete-current-task-btn"
+          className="rounded p-1 text-stone-400 transition hover:bg-stone-800 hover:text-rose-300 disabled:opacity-30"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
@@ -618,6 +962,11 @@ export const AiAssistantPanel: React.FC = () => {
       </div>
 
       {settingsOpen && <SettingsSection />}
+
+      {historyOpen ? (
+        <TaskHistoryDrawer />
+      ) : (
+        <>
 
       {skillsOpen && (
         <div
@@ -884,6 +1233,8 @@ export const AiAssistantPanel: React.FC = () => {
           </div>
         )}
       </div>
+        </>
+      )}
     </aside>
   );
 };

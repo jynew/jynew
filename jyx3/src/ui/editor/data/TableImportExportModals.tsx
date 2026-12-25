@@ -33,6 +33,10 @@ import {
   type ProjectConfigImportPlan,
   type ProjectTableImportItem,
 } from '../../../core/editor/configTableBundle';
+import {
+  exportSingleTableToXlsx,
+  parseSingleTableExcelImport,
+} from '../../../core/editor/configTableExcel';
 import { decodeTextBytes } from '../../../core/editor/zipArchive';
 import type { CustomTableDef, ModPackage } from '../../../core/schema/modSchema';
 import { saveExportedBlob, saveExportedJson } from '../../../platform/storage';
@@ -74,13 +78,18 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
     setReadError(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const csvText = decodeTextBytes(bytes);
-      const parsed: ParsedTableImportPreview = customTable
-        ? parseCustomTableCsvImport(customTable, csvText, file.name)
-        : parseBuiltinTableCsvImport(tableKey as BuiltinConfigTableKey, csvText, mod, file.name);
+      const isXlsx = file.name.toLowerCase().endsWith('.xlsx');
+      const parsed: ParsedTableImportPreview = isXlsx
+        ? await parseSingleTableExcelImport(tableKey, bytes, mod, file.name, customTable)
+        : (() => {
+            const csvText = decodeTextBytes(bytes);
+            return customTable
+              ? parseCustomTableCsvImport(customTable, csvText, file.name)
+              : parseBuiltinTableCsvImport(tableKey as BuiltinConfigTableKey, csvText, mod, file.name);
+          })();
       setPreview(parsed);
     } catch (err) {
-      setReadError(tr('读取 CSV 文件失败：{message}', { message: (err as Error).message }));
+      setReadError(tr('读取表格文件失败：{message}', { message: (err as Error).message }));
       setPreview(null);
     }
   };
@@ -94,6 +103,20 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
       await saveExportedBlob(
         `${mod.meta.id}_${id}.csv`,
         new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+      );
+    } catch (err) {
+      setReadError(tr('导出失败：{message}', { message: (err as Error).message || String(err) }));
+    }
+  };
+
+  const handleDownloadXlsxTemplate = async () => {
+    try {
+      const { filename, bytes } = exportSingleTableToXlsx(tableKey, mod);
+      await saveExportedBlob(
+        `${mod.meta.id}_${filename}`,
+        new Blob([bytes as unknown as BlobPart], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        })
       );
     } catch (err) {
       setReadError(tr('导出失败：{message}', { message: (err as Error).message || String(err) }));
@@ -135,9 +158,9 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
               <FileSpreadsheet className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-stone-100">{tr('导入 CSV 到「')}{tableLabel}」</h3>
+              <h3 className="text-sm font-bold text-stone-100">{tr('导入 CSV / Excel 到「')}{tableLabel}」</h3>
               <p className="text-[11px] text-stone-400">
-                {tr('支持 Excel / WPS 导出的 UTF-8 与 GBK 编码 CSV；导入后支持 Ctrl+Z 一键撤销')}
+                {tr('支持 Excel (.xlsx) 与 UTF-8 / GBK CSV；表头为空或 # 开头的备注列自动忽略，支持 Ctrl+Z 撤销')}
               </p>
             </div>
           </div>
@@ -156,7 +179,7 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
             ref={fileInputRef}
             data-testid="single-csv-file-input"
             type="file"
-            accept=".csv,text/csv"
+            accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -186,10 +209,10 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
           >
             <Upload className="mb-2 h-6 w-6 text-amber-400/90" />
             <div className="text-xs font-semibold text-stone-200">
-              {preview ? tr('已载入：{sourceFileName}', { sourceFileName: preview.sourceFileName }) : tr('拖拽 .csv 文件到此，或点击选择文件')}
+              {preview ? tr('已载入：{sourceFileName}', { sourceFileName: preview.sourceFileName }) : tr('拖拽 .xlsx / .csv 文件到此，或点击选择文件')}
             </div>
             <p className="mt-1 text-[11px] text-stone-500">
-              {tr('表头支持「中文名 (字段key)」、纯字段 key（如 id / name / attack）或中文列名自动匹配')}
+              {tr('表头支持「中文名 (字段key)」、纯字段 key（如 id / name / attack）或中文列名自动匹配；表头为空的备注列不导入 JSON')}
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               <button
@@ -198,7 +221,14 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                 className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-stone-950 hover:bg-amber-400"
               >
                 <Upload className="h-3.5 w-3.5" />
-                {preview ? tr('重新选择 CSV') : tr('选择 CSV 文件')}
+                {preview ? tr('重新选择文件') : tr('选择 Excel / CSV 文件')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadXlsxTemplate()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-3 py-1.5 text-[11px] text-emerald-200 hover:border-emerald-500"
+              >
+                <Download className="h-3.5 w-3.5" /> {tr('导出 Excel (.xlsx)')}
               </button>
               <button
                 type="button"
@@ -318,11 +348,18 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
               <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-3">
                 <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-stone-300">
                   <span>{tr('列映射识别（已匹配')} {preview.matchedColumnKeys.length} {tr('列）')}</span>
-                  {preview.unmatchedHeaders.length > 0 && (
-                    <span className="text-amber-300">
-                      {tr('忽略')} {preview.unmatchedHeaders.length} {tr('个未识别列')}
-                    </span>
-                  )}
+                  <span className="flex items-center gap-2">
+                    {(preview.commentColumnCount ?? 0) > 0 && (
+                      <span className="text-sky-300">
+                        {tr('跳过 {count} 个备注列', { count: preview.commentColumnCount ?? 0 })}
+                      </span>
+                    )}
+                    {preview.unmatchedHeaders.length > 0 && (
+                      <span className="text-amber-300">
+                        {tr('忽略')} {preview.unmatchedHeaders.length} {tr('个未识别列')}
+                      </span>
+                    )}
+                  </span>
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {preview.columnMappings.map((m) => (
@@ -331,10 +368,16 @@ export const SingleTableCsvImportModal: React.FC<SingleTableCsvImportModalProps>
                       className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
                         m.matchedKey
                           ? 'border-emerald-700/45 bg-emerald-950/40 text-emerald-200'
-                          : 'border-stone-700 bg-stone-900 text-stone-500 line-through'
+                          : m.isCommentColumn
+                            ? 'border-sky-800/50 bg-sky-950/35 text-sky-300/80'
+                            : 'border-stone-700 bg-stone-900 text-stone-500 line-through'
                       }`}
                     >
-                      {m.matchedKey ? `${m.matchedLabel ?? m.matchedKey} (${m.matchedKey})` : m.rawHeader}
+                      {m.matchedKey
+                        ? `${m.matchedLabel ?? m.matchedKey} (${m.matchedKey})`
+                        : m.isCommentColumn
+                          ? tr('备注列 #{idx}', { idx: m.headerIndex + 1 })
+                          : m.rawHeader}
                     </span>
                   ))}
                 </div>

@@ -2113,6 +2113,34 @@ pub async fn pick_export_file_path(
     Ok(Some(clean))
 }
 
+pub(crate) async fn pick_folder_path(
+    app: &AppHandle,
+    title: &str,
+) -> Result<Option<String>, String> {
+    let hwnd = main_window_hwnd(app);
+    let t = title.to_string();
+    run_on_sta_thread(move || native_pick_folder_dialog(hwnd, &t)).await
+}
+
+pub(crate) async fn pick_zip_file_path(
+    app: &AppHandle,
+    title: &str,
+) -> Result<Option<String>, String> {
+    let hwnd = main_window_hwnd(app);
+    let t = title.to_string();
+    run_on_sta_thread(move || {
+        native_open_file_dialog(
+            hwnd,
+            &t,
+            &[
+                ("ZIP Archive (*.zip)", "*.zip"),
+                ("All Files (*.*)", "*.*"),
+            ],
+        )
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn save_exported_file(
     app: AppHandle,

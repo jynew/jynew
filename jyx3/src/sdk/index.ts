@@ -295,6 +295,11 @@ export interface Jyx3UiSdk {
   /** Copies text to the system clipboard; resolves `false` when the platform refuses. */
   copyText: (text: string) => Promise<boolean>;
   /**
+   * Opens an `http://` or `https://` URL in the user's browser. The URL must match a prefix
+   * declared in `mod.manifest.json` → `network.allow`. Returns `false` if blocked or refused.
+   */
+  openExternalUrl: (url: string) => Promise<boolean>;
+  /**
    * Runs a story event from non-story code (custom APIs, hooks' follow-ups, hotkeys), e.g.
    * `'lua:951'`, `'events/leave_hufei'`, a scene trigger id or `'api:Name'`. The event gets a full
    * story context (dialogue, choices, battles). Inside a custom API call it runs within that call;
@@ -411,6 +416,40 @@ export interface SceneWeatherOptions {
   tint?: string;
 }
 
+export interface ModMediaPackInfo {
+  packId: string;
+  label?: string;
+  fileCount: number;
+  totalBytes: number;
+  importedAt: string;
+}
+
+export interface ModMediaPackImportResult {
+  ok: boolean;
+  cancelled?: boolean;
+  info?: ModMediaPackInfo;
+  error?: string;
+}
+
+/** Optional external image/audio data packs (`jyx3.mediaPacks.*`). */
+export interface Jyx3MediaPacksSdk {
+  /** Lists all optional media packs currently imported for this MOD. */
+  list: () => Promise<ModMediaPackInfo[]>;
+  /** Returns `true` when `packId` is imported and contains at least one media file. */
+  has: (packId: string) => Promise<boolean>;
+  /** Lists relative file paths inside an imported pack (e.g. `["101.jpg", "voice/201.mp3"]`). */
+  listFiles: (packId: string) => Promise<string[]>;
+  /** Opens a file/folder picker to import a `.zip` archive or directory into `packId`. */
+  importPack: (
+    packId: string,
+    opts?: { mode?: 'zip' | 'folder'; label?: string }
+  ) => Promise<ModMediaPackImportResult>;
+  /** Removes a previously imported pack from local storage. */
+  removePack: (packId: string) => Promise<boolean>;
+  /** Builds a `pack://<packId>/<relPath>` URI usable in `image` widgets and `sdk.audio.playVoice`. */
+  uri: (packId: string, relPath: string) => string;
+}
+
 export interface Jyx3AudioSdk {
   /** Play a MOD-local audio file (`assets/audio/xxx.wav|mp3|ogg`), URL, or fallback synth cue. */
   playClip: (path: string, opts?: ModAudioClipOptions) => void;
@@ -422,6 +461,10 @@ export interface Jyx3AudioSdk {
   playBgm: (track: string) => void;
   /** Synthesize a custom declarative WebAudio tone/noise sequence (respects global SFX volume & mute). */
   playSynth: (steps: ModAudioSynthStep[], volume?: number) => void;
+  /** Play a single-channel voice track (supports `pack://`, `assets/...`, or URLs; replaces previous voice). */
+  playVoice: (path: string, opts?: { volume?: number }) => void;
+  /** Stop the currently playing voice track. */
+  stopVoice: () => void;
 }
 
 export interface Jyx3ApiRegistrySdk {
@@ -568,6 +611,7 @@ export interface Jyx3Sdk {
   readonly ui: Jyx3UiSdk;
   readonly audio: Jyx3AudioSdk;
   readonly media: Jyx3MediaSdk;
+  readonly mediaPacks: Jyx3MediaPacksSdk;
   readonly net: Jyx3NetSdk;
   readonly game: Jyx3GameSdk;
   readonly i18n: Jyx3I18nSdk;

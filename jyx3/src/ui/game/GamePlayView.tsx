@@ -408,6 +408,7 @@ export const GamePlayView: React.FC = () => {
     setActiveGameRenderer(renderer);
     renderer.setViewportMode(useGameStore.getState().viewportMode);
     renderer.setBattleCameraFollow(useGameStore.getState().battleCameraFollow);
+    renderer.setDefaultRun(useControls.getState().prefs.defaultRun);
     return () => {
       setActiveGameRenderer(null);
       renderer.dispose();
@@ -430,6 +431,10 @@ export const GamePlayView: React.FC = () => {
   useEffect(() => {
     rendererRef.current?.setBattleCameraFollow(battleCameraFollow);
   }, [battleCameraFollow]);
+  const defaultRun = useControls((s) => s.prefs.defaultRun);
+  useEffect(() => {
+    rendererRef.current?.setDefaultRun(defaultRun);
+  }, [defaultRun]);
   // A battle may pin its camera to the arena framing (`BattleDef.fixedCamera`).
   const battleFixedCamera = useGameStore((s) => Boolean(s.battle && s.activeBattleDef?.fixedCamera));
   useEffect(() => {

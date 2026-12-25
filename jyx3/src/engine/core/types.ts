@@ -70,6 +70,8 @@ export interface BattleGridOverlayState {
   support?: boolean;
   /** When `true` (e.g. AOE aiming), 3D ray picking prefers castable floor tiles over unit hitboxes. */
   preferTilePick?: boolean;
+  /** Restricts 3D unit-hitbox picking to allies or enemies for targeted actions (single-target skills, hidden weapons, poison, heal, depoison). */
+  targetTeam?: 'player' | 'enemy';
   reachable: GridCoord[];
   castable: GridCoord[];
   inaccessible?: GridCoord[];

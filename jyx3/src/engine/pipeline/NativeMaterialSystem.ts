@@ -175,8 +175,11 @@ function isBillboardMesh(mesh: THREE.Mesh): boolean {
   return rawMat?.userData?.jyx2Converted === 'billboard';
 }
 
+const NOOP_RAYCAST = (): void => {};
+
 function canBlockActor(mesh: THREE.Object3D): mesh is THREE.Mesh {
   if (!(mesh instanceof THREE.Mesh)) return false;
+  if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) return false;
   const ud = mesh.userData;
   if (ud?.isWorldRelief) return true;
   if (
@@ -1845,6 +1848,9 @@ export function applyNativeWuxiaMaterials(
     mesh.castShadow = meshCastShadow;
     mesh.receiveShadow = meshReceiveShadow;
     mesh.material = Array.isArray(mesh.material) ? nextList : (nextList[0] ?? mesh.material);
+    if (mesh.userData?.isShadowsOnly) {
+      mesh.raycast = NOOP_RAYCAST;
+    }
 
     if (ghostDepthSide !== null && mesh.geometry) {
       ghostDepthTargets.push({ mesh, side: ghostDepthSide });
@@ -1878,22 +1884,47 @@ export function applyNativeWuxiaMaterials(
     depthObj.receiveShadow = false;
     depthObj.renderOrder = 10;
     depthObj.visible = t.mesh.visible;
+    depthObj.raycast = NOOP_RAYCAST;
     depthObj.userData = { isJyx2GhostDepth: true, ghostDepthForUuid: t.mesh.uuid };
     t.mesh.userData._jyx2GhostDepthMesh = depthObj;
     parent.add(depthObj);
   }
+
+  // Share outline materials on large scenes (>64 outlined meshes) to avoid thousands of
+  // duplicate ShaderProgram compilations & uniform allocations (e.g. Scene 91 has 8,654).
+  // WuxiaEngine.highlightEntity swaps in a temporary clone when hovering shared outlines.
+  const shareOutlines = outlineTargets.length > 64;
+  const sharedOutlinePool = shareOutlines ? new Map<string, THREE.MeshBasicMaterial>() : null;
 
   for (const t of outlineTargets) {
     const parent = t.mesh.parent;
     if (!parent) continue;
     const skinned = t.mesh as THREE.SkinnedMesh;
     const isSkinned = Boolean(skinned.isSkinnedMesh && skinned.skeleton);
-    const mat = createOutlineMaterial(t.color, t.width);
     const surfaces = Array.isArray(t.mesh.material) ? t.mesh.material : [t.mesh.material];
-    mat.userData.isCharacterOutline = defaultShader === 'character' ||
+    const isCharOutline = defaultShader === 'character' ||
       surfaces.some(m => m.userData.jyx2Converted === 'character');
-    if (options.viewTarget && !isSkinned) {
-      protectActorView(mat, options.viewTarget, options.cutoutWeight, options.actorScale);
+    const needsViewProtect = Boolean(options.viewTarget && !isSkinned);
+    let mat: THREE.MeshBasicMaterial;
+    if (sharedOutlinePool) {
+      const key = `${t.color}|${t.width}|${isCharOutline ? 1 : 0}|${needsViewProtect ? 1 : 0}`;
+      let pooled = sharedOutlinePool.get(key);
+      if (!pooled) {
+        pooled = createOutlineMaterial(t.color, t.width);
+        pooled.userData.isCharacterOutline = isCharOutline;
+        pooled.userData._sharedOutlineMaterial = true;
+        if (needsViewProtect && options.viewTarget) {
+          protectActorView(pooled, options.viewTarget, options.cutoutWeight, options.actorScale);
+        }
+        sharedOutlinePool.set(key, pooled);
+      }
+      mat = pooled;
+    } else {
+      mat = createOutlineMaterial(t.color, t.width);
+      mat.userData.isCharacterOutline = isCharOutline;
+      if (needsViewProtect && options.viewTarget) {
+        protectActorView(mat, options.viewTarget, options.cutoutWeight, options.actorScale);
+      }
     }
     const outObj = isSkinned
       ? new THREE.SkinnedMesh(t.mesh.geometry, mat)
@@ -1908,6 +1939,7 @@ export function applyNativeWuxiaMaterials(
     outObj.castShadow = false;
     outObj.receiveShadow = false;
     outObj.visible = t.mesh.visible;
+    outObj.raycast = NOOP_RAYCAST;
     outObj.userData = { isJyx2Outline: true, outlineForUuid: t.mesh.uuid };
     t.mesh.userData._jyx2OutlineMesh = outObj;
     parent.add(outObj);

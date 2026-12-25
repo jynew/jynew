@@ -35,6 +35,7 @@ import type {
   SceneTheme,
   TerrainBounds,
 } from '../../core/schema/modSchema';
+import { deviceQuality } from '../../engine/core/graphicsQuality';
 import {
   SceneRenderer,
   type GraphicsQuality,
@@ -175,7 +176,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
   const [brushTriggerEventId, setBrushTriggerEventId] = useState('');
 
   const [atmosphereDefaults, setAtmosphereDefaults] = useState<Required<SceneAtmosphere>>();
-  const [previewQuality, setPreviewQuality] = useState<GraphicsQuality>('extreme');
+  const [previewQuality, setPreviewQuality] = useState<GraphicsQuality>(() => deviceQuality());
+  const lastNodeOverridesRef = useRef<unknown>(undefined);
 
   const {
     mod,
@@ -451,7 +453,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
           notifyInitialReady();
         }
       },
-    });
+    }, previewQuality);
     renderer.setMode('editor');
     rendererRef.current = renderer;
     registerEditorViewportCapturer(() => renderer.captureViewportDataUrl(1280));
@@ -505,7 +507,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     } else if (!renderer.isEditorDragging()) {
       renderer.syncEditorEntities(scene);
       setAtmosphereDefaults(renderer.getSceneAtmosphereDefaults());
-      if (scene.sceneGltfUrl) {
+      if (scene.sceneGltfUrl && lastNodeOverridesRef.current !== scene.sceneNodeOverrides) {
+        lastNodeOverridesRef.current = scene.sceneNodeOverrides;
         setGlbTree(renderer.getSceneHierarchyTree());
       }
     }

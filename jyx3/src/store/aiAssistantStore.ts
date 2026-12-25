@@ -13,11 +13,25 @@ import {
   type AiEditorAgentHost,
   type AiVfxPrefabSummary,
 } from '../core/ai/aiEditorAgent';
+import {
+  deriveAiTaskPreview,
+  deriveAiTaskTitle,
+  toAiTaskSummary,
+  type AiTaskRecord,
+  type AiTaskSummary,
+} from '../core/ai/aiTaskHistory';
 import { getLocale, t as tr } from '../core/i18n';
 import { validateMod } from '../core/mod/validateMod';
 import { loadBuiltinAssetCatalog } from '../assets/builtinCatalog';
 import { getCachedJyx2VfxCatalog, loadJyx2VfxCatalog, loadModVfxCatalog } from '../engine/battle/Jyx2VfxPlayer';
 import { createAiFetch } from '../platform/aiHttp';
+import {
+  clearStoredAiTasks,
+  deleteStoredAiTask,
+  getStoredAiTask,
+  listStoredAiTasks,
+  saveStoredAiTask,
+} from '../platform/storage';
 import { editorLog } from './editorConsoleStore';
 import { editorTargetKey, useEditorStore } from './editorStore';
 
@@ -44,7 +58,12 @@ interface AiAssistantState {
   open: boolean;
   settings: AiAssistantSettings;
   settingsOpen: boolean;
+  historyOpen: boolean;
   activeSkillId: string | null;
+  activeTaskId: string | null;
+  activeTaskTitle: string;
+  tasks: AiTaskSummary[];
+  tasksLoaded: boolean;
   history: AiChatMessage[];
   entries: AiChatEntry[];
   running: boolean;
@@ -52,9 +71,17 @@ interface AiAssistantState {
   setOpen: (open: boolean) => void;
   toggleOpen: () => void;
   setSettingsOpen: (open: boolean) => void;
+  setHistoryOpen: (open: boolean) => void;
   setActiveSkillId: (skillId: string | null) => void;
   updateSettings: (patch: Partial<AiAssistantSettings>) => void;
   applyPreset: (presetId: string) => void;
+  loadTasks: () => Promise<void>;
+  newTask: () => void;
+  selectTask: (taskId: string) => Promise<boolean>;
+  deleteTask: (taskId: string) => Promise<void>;
+  toggleStarTask: (taskId: string) => Promise<void>;
+  renameTask: (taskId: string, title: string) => Promise<void>;
+  clearAllTasks: () => Promise<void>;
   send: (text: string, attachments?: AiAttachment[]) => Promise<void>;
   stop: () => void;
   clearConversation: () => void;
@@ -352,132 +379,316 @@ export function isLocalOpenAiPreset(presetId: string): boolean {
   return presetId === 'custom' || presetId === 'ollama';
 }
 
-export const useAiAssistantStore = create<AiAssistantState>((set, get) => ({
-  open: false,
-  settings: loadSettings(),
-  settingsOpen: false,
-  activeSkillId: null,
-  history: [],
-  entries: [],
-  running: false,
-  usage: { inputTokens: 0, outputTokens: 0 },
+function upsertSummaryList(list: AiTaskSummary[], summary: AiTaskSummary): AiTaskSummary[] {
+  const rest = list.filter((t) => t.id !== summary.id);
+  return [summary, ...rest].sort((a, b) => b.updatedAt - a.updatedAt);
+}
 
-  setOpen: (open) => set({ open }),
-  toggleOpen: () => set((s) => ({ open: !s.open })),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
-  setActiveSkillId: (activeSkillId) => set({ activeSkillId }),
-
-  updateSettings: (patch) => {
-    const next = { ...get().settings, ...patch };
-    persistSettings(next);
-    set({ settings: next });
-  },
-
-  applyPreset: (presetId) => {
-    const preset = AI_PROVIDER_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    get().updateSettings({
-      presetId,
-      provider: preset.provider,
-      baseUrl: preset.baseUrl,
-      model: preset.model,
-    });
-  },
-
-  send: async (rawText, attachments = []) => {
-    const text = rawText.trim();
-    if ((!text && attachments.length === 0) || get().running) return;
-    const { settings, activeSkillId } = get();
-    // Local OpenAI-compatible servers (Ollama, LM Studio) usually need no key.
-    if (!settings.apiKey.trim() && (settings.provider === 'anthropic' || !isLocalOpenAiPreset(settings.presetId))) {
-      set((s) => ({ settingsOpen: true, entries: [...s.entries, { id: nextAiId(), kind: 'error', text: tr('请先填写 API Key') }] }));
-      return;
-    }
-
-    const userText = text || tr('请分析附带的内容');
-    const userMsg: AiChatMessage = {
-      role: 'user',
-      content: userText,
-      ...(attachments.length > 0 ? { attachments } : {}),
+export const useAiAssistantStore = create<AiAssistantState>((set, get) => {
+  const persistCurrentTask = async (
+    taskId: string,
+    opts?: { createdAt?: number; title?: string; starred?: boolean }
+  ): Promise<void> => {
+    const s = get();
+    const existing = s.tasks.find((t) => t.id === taskId);
+    const now = Date.now();
+    const modId = useEditorStore.getState().mod.meta.id || 'default';
+    const title =
+      opts?.title ??
+      (existing?.title && existing.title !== tr('新任务')
+        ? existing.title
+        : deriveAiTaskTitle(s.entries, tr('新任务')));
+    const record: AiTaskRecord<AiChatEntry> = {
+      id: taskId,
+      modId: existing?.modId || modId,
+      title,
+      preview: deriveAiTaskPreview(s.entries),
+      createdAt: opts?.createdAt ?? existing?.createdAt ?? now,
+      updatedAt: now,
+      starred: opts?.starred ?? existing?.starred ?? false,
+      activeSkillId: s.activeSkillId,
+      messageCount: s.entries.filter((e) => e.kind === 'user' || e.kind === 'assistant').length,
+      changeCount: s.entries.filter((e) => e.kind === 'change').length,
+      usage: { ...s.usage },
+      history: s.history,
+      entries: s.entries,
     };
-    const history = [...get().history, userMsg];
-    abortController = new AbortController();
-    set((s) => ({
-      history,
-      running: true,
-      entries: [
-        ...s.entries,
-        { id: nextAiId(), kind: 'user', text: userText, ...(attachments.length > 0 ? { attachments } : {}) },
-      ],
+    await saveStoredAiTask(taskId, record);
+    const summary = toAiTaskSummary(record);
+    set((cur) => ({
+      activeTaskTitle: cur.activeTaskId === taskId ? title : cur.activeTaskTitle,
+      tasks: upsertSummaryList(cur.tasks, summary),
     }));
+  };
 
-    try {
-      const result = await runAiEditorTurn({
-        settings,
-        host: createEditorHost(),
-        history,
-        activeSkillId: activeSkillId ?? undefined,
-        fetchImpl: createAiFetch(),
-        signal: abortController.signal,
-        onEvent: (ev) => {
-          if (ev.type === 'assistant') {
-            if (ev.text.trim()) {
-              set((s) => ({ entries: [...s.entries, { id: nextAiId(), kind: 'assistant', text: ev.text.trim() }] }));
-            }
-            return;
-          }
-          const toolEntry: AiChatEntry = {
-            id: nextAiId(),
-            kind: 'tool',
-            toolName: ev.call.name,
-            args: shortArgs(ev.call.arguments),
-            ok: !ev.result.isError,
-            output: ev.result.output.length > 4000 ? `${ev.result.output.slice(0, 4000)}…` : ev.result.output,
-          };
-          const extra: AiChatEntry[] = ev.result.change
-            ? [{ id: nextAiId(), kind: 'change', change: ev.result.change }]
-            : [];
-          set((s) => ({ entries: [...s.entries, toolEntry, ...extra] }));
-        },
+  return {
+    open: false,
+    settings: loadSettings(),
+    settingsOpen: false,
+    historyOpen: false,
+    activeSkillId: null,
+    activeTaskId: null,
+    activeTaskTitle: '',
+    tasks: [],
+    tasksLoaded: false,
+    history: [],
+    entries: [],
+    running: false,
+    usage: { inputTokens: 0, outputTokens: 0 },
+
+    setOpen: (open) => {
+      set({ open });
+      if (open && !get().tasksLoaded) {
+        void get().loadTasks();
+      }
+    },
+    toggleOpen: () => {
+      const next = !get().open;
+      set({ open: next });
+      if (next && !get().tasksLoaded) {
+        void get().loadTasks();
+      }
+    },
+    setSettingsOpen: (settingsOpen) =>
+      set((s) => ({ settingsOpen, historyOpen: settingsOpen ? false : s.historyOpen })),
+    setHistoryOpen: (historyOpen) => {
+      set((s) => ({ historyOpen, settingsOpen: historyOpen ? false : s.settingsOpen }));
+      if (historyOpen && !get().tasksLoaded) {
+        void get().loadTasks();
+      }
+    },
+    setActiveSkillId: (activeSkillId) => set({ activeSkillId }),
+
+    updateSettings: (patch) => {
+      const next = { ...get().settings, ...patch };
+      persistSettings(next);
+      set({ settings: next });
+    },
+
+    applyPreset: (presetId) => {
+      const preset = AI_PROVIDER_PRESETS.find((p) => p.id === presetId);
+      if (!preset) return;
+      get().updateSettings({
+        presetId,
+        provider: preset.provider,
+        baseUrl: preset.baseUrl,
+        model: preset.model,
       });
-      set((s) => ({
-        history: [...s.history, ...result.messages],
-        usage: {
-          inputTokens: s.usage.inputTokens + result.usage.inputTokens,
-          outputTokens: s.usage.outputTokens + result.usage.outputTokens,
-        },
-        entries: result.stoppedAtStepLimit
-          ? [...s.entries, { id: nextAiId(), kind: 'notice', text: tr('已达到单轮最多步骤数，回复「继续」可让 AI 接着做。') }]
-          : s.entries,
-      }));
-    } catch (err) {
-      const aborted = (err as Error)?.name === 'AbortError';
-      set((s) => ({
-        // Drop the unanswered user message so the next request stays well-formed.
-        history: s.history.slice(0, -1),
-        entries: [
-          ...s.entries,
-          aborted
-            ? { id: nextAiId(), kind: 'notice', text: tr('已停止') }
-            : {
-                id: nextAiId(),
-                kind: 'error',
-                text: tr('请求失败：{message}', { message: (err as Error)?.message ?? String(err) }),
-              },
-        ],
-      }));
-    } finally {
-      abortController = null;
-      set({ running: false });
-    }
-  },
+    },
 
-  stop: () => {
-    abortController?.abort();
-  },
+    loadTasks: async () => {
+      const raw = await listStoredAiTasks<AiTaskRecord<AiChatEntry>>();
+      const summaries = raw
+        .filter((r): r is AiTaskRecord<AiChatEntry> => Boolean(r && typeof r.id === 'string'))
+        .map((r) => toAiTaskSummary(r))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      set({ tasks: summaries, tasksLoaded: true });
+    },
 
-  clearConversation: () => {
-    abortController?.abort();
-    set({ history: [], entries: [], usage: { inputTokens: 0, outputTokens: 0 } });
-  },
-}));
+    newTask: () => {
+      abortController?.abort();
+      set({
+        activeTaskId: null,
+        activeTaskTitle: '',
+        historyOpen: false,
+        history: [],
+        entries: [],
+        running: false,
+        usage: { inputTokens: 0, outputTokens: 0 },
+      });
+    },
+
+    selectTask: async (taskId) => {
+      abortController?.abort();
+      const record = await getStoredAiTask<AiTaskRecord<AiChatEntry>>(taskId);
+      if (!record) return false;
+      set({
+        activeTaskId: record.id,
+        activeTaskTitle: record.title,
+        activeSkillId: record.activeSkillId ?? null,
+        history: Array.isArray(record.history) ? record.history : [],
+        entries: Array.isArray(record.entries) ? record.entries : [],
+        usage: record.usage ?? { inputTokens: 0, outputTokens: 0 },
+        running: false,
+        historyOpen: false,
+        settingsOpen: false,
+      });
+      return true;
+    },
+
+    deleteTask: async (taskId) => {
+      await deleteStoredAiTask(taskId);
+      const isCurrent = get().activeTaskId === taskId;
+      if (isCurrent) {
+        abortController?.abort();
+      }
+      set((s) => ({
+        tasks: s.tasks.filter((t) => t.id !== taskId),
+        ...(isCurrent
+          ? {
+              activeTaskId: null,
+              activeTaskTitle: '',
+              history: [],
+              entries: [],
+              running: false,
+              usage: { inputTokens: 0, outputTokens: 0 },
+            }
+          : {}),
+      }));
+    },
+
+    toggleStarTask: async (taskId) => {
+      const record = await getStoredAiTask<AiTaskRecord<AiChatEntry>>(taskId);
+      if (!record) return;
+      const nextStarred = !record.starred;
+      const updated: AiTaskRecord<AiChatEntry> = { ...record, starred: nextStarred };
+      await saveStoredAiTask(taskId, updated);
+      set((s) => ({
+        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, starred: nextStarred } : t)),
+      }));
+    },
+
+    renameTask: async (taskId, rawTitle) => {
+      const title = rawTitle.trim();
+      if (!title) return;
+      const record = await getStoredAiTask<AiTaskRecord<AiChatEntry>>(taskId);
+      if (!record) return;
+      const updated: AiTaskRecord<AiChatEntry> = { ...record, title };
+      await saveStoredAiTask(taskId, updated);
+      set((s) => ({
+        activeTaskTitle: s.activeTaskId === taskId ? title : s.activeTaskTitle,
+        tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, title } : t)),
+      }));
+    },
+
+    clearAllTasks: async () => {
+      abortController?.abort();
+      await clearStoredAiTasks();
+      set({
+        tasks: [],
+        activeTaskId: null,
+        activeTaskTitle: '',
+        history: [],
+        entries: [],
+        running: false,
+        usage: { inputTokens: 0, outputTokens: 0 },
+      });
+    },
+
+    send: async (rawText, attachments = []) => {
+      const text = rawText.trim();
+      if ((!text && attachments.length === 0) || get().running) return;
+      const { settings, activeSkillId } = get();
+      // Local OpenAI-compatible servers (Ollama, LM Studio) usually need no key.
+      if (!settings.apiKey.trim() && (settings.provider === 'anthropic' || !isLocalOpenAiPreset(settings.presetId))) {
+        set((s) => ({ settingsOpen: true, entries: [...s.entries, { id: nextAiId(), kind: 'error', text: tr('请先填写 API Key') }] }));
+        return;
+      }
+
+      const taskId = get().activeTaskId ?? nextAiId();
+      const isBrandNewTask = !get().activeTaskId;
+      const userText = text || tr('请分析附带的内容');
+      const userMsg: AiChatMessage = {
+        role: 'user',
+        content: userText,
+        ...(attachments.length > 0 ? { attachments } : {}),
+      };
+      const history = [...get().history, userMsg];
+      abortController = new AbortController();
+      const userEntry: AiChatEntry = {
+        id: nextAiId(),
+        kind: 'user',
+        text: userText,
+        ...(attachments.length > 0 ? { attachments } : {}),
+      };
+      set((s) => ({
+        activeTaskId: taskId,
+        activeTaskTitle: isBrandNewTask ? deriveAiTaskTitle([userEntry], tr('新任务')) : s.activeTaskTitle,
+        historyOpen: false,
+        history,
+        running: true,
+        entries: [...s.entries, userEntry],
+      }));
+      void persistCurrentTask(taskId);
+
+      try {
+        const result = await runAiEditorTurn({
+          settings,
+          host: createEditorHost(),
+          history,
+          activeSkillId: activeSkillId ?? undefined,
+          fetchImpl: createAiFetch(),
+          signal: abortController.signal,
+          onEvent: (ev) => {
+            if (get().activeTaskId !== taskId) return;
+            if (ev.type === 'assistant') {
+              if (ev.text.trim()) {
+                set((s) => ({ entries: [...s.entries, { id: nextAiId(), kind: 'assistant', text: ev.text.trim() }] }));
+              }
+              return;
+            }
+            const toolEntry: AiChatEntry = {
+              id: nextAiId(),
+              kind: 'tool',
+              toolName: ev.call.name,
+              args: shortArgs(ev.call.arguments),
+              ok: !ev.result.isError,
+              output: ev.result.output.length > 4000 ? `${ev.result.output.slice(0, 4000)}…` : ev.result.output,
+            };
+            const extra: AiChatEntry[] = ev.result.change
+              ? [{ id: nextAiId(), kind: 'change', change: ev.result.change }]
+              : [];
+            set((s) => ({ entries: [...s.entries, toolEntry, ...extra] }));
+          },
+        });
+        if (get().activeTaskId !== taskId) return;
+        set((s) => ({
+          history: [...s.history, ...result.messages],
+          usage: {
+            inputTokens: s.usage.inputTokens + result.usage.inputTokens,
+            outputTokens: s.usage.outputTokens + result.usage.outputTokens,
+          },
+          entries: result.stoppedAtStepLimit
+            ? [...s.entries, { id: nextAiId(), kind: 'notice', text: tr('已达到单轮最多步骤数，回复「继续」可让 AI 接着做。') }]
+            : s.entries,
+        }));
+      } catch (err) {
+        if (get().activeTaskId !== taskId) return;
+        const aborted = (err as Error)?.name === 'AbortError';
+        set((s) => ({
+          // Drop the unanswered user message so the next request stays well-formed.
+          history: s.history.slice(0, -1),
+          entries: [
+            ...s.entries,
+            aborted
+              ? { id: nextAiId(), kind: 'notice', text: tr('已停止') }
+              : {
+                  id: nextAiId(),
+                  kind: 'error',
+                  text: tr('请求失败：{message}', { message: (err as Error)?.message ?? String(err) }),
+                },
+          ],
+        }));
+      } finally {
+        abortController = null;
+        if (get().activeTaskId === taskId) {
+          set({ running: false });
+          void persistCurrentTask(taskId);
+        }
+      }
+    },
+
+    stop: () => {
+      abortController?.abort();
+    },
+
+    clearConversation: () => {
+      const id = get().activeTaskId;
+      if (id) {
+        void get().deleteTask(id);
+      } else {
+        get().newTask();
+      }
+    },
+  };
+});

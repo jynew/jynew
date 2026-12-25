@@ -2,6 +2,7 @@
 mod android_immersive;
 mod ai_http;
 mod display_mode;
+mod media_packs;
 mod mod_export;
 mod path_guard;
 mod steam_workshop;
@@ -38,7 +39,7 @@ struct AssetFileInfo {
     size_bytes: u64,
 }
 
-fn sanitize_id(raw: &str) -> Result<String, String> {
+pub(crate) fn sanitize_id(raw: &str) -> Result<String, String> {
     let cleaned: String = raw
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -564,7 +565,7 @@ async fn read_v1_save(path: String) -> Result<String, String> {
     .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
-fn is_safe_rel_path(rel: &str) -> bool {
+pub(crate) fn is_safe_rel_path(rel: &str) -> bool {
     if rel.is_empty() || rel.contains('\0') {
         return false;
     }
@@ -1054,32 +1055,163 @@ async fn delete_mod_project_dir(app: AppHandle, project_path: String) -> Result<
     .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
-fn open_dir_in_file_manager(dir: &Path) -> Result<String, String> {
-    if !dir.is_dir() {
-        return Err(format!("Target is not a directory: {}", dir.display()));
+fn open_path_in_file_manager(target: &Path, reveal_file: bool) -> Result<String, String> {
+    if !target.exists() {
+        return Err(format!("Target path does not exist: {}", target.display()));
     }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("explorer")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        if reveal_file && target.is_file() {
+            let arg = format!("/select,{}", target.display());
+            std::process::Command::new("explorer")
+                .arg(arg)
+                .spawn()
+                .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        } else {
+            let dir = if target.is_file() {
+                target.parent().unwrap_or(target)
+            } else {
+                target
+            };
+            std::process::Command::new("explorer")
+                .arg(dir)
+                .spawn()
+                .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        }
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
-            .arg(dir)
-            .spawn()
+        let mut cmd = std::process::Command::new("open");
+        if reveal_file && target.is_file() {
+            cmd.arg("-R").arg(target);
+        } else {
+            let dir = if target.is_file() {
+                target.parent().unwrap_or(target)
+            } else {
+                target
+            };
+            cmd.arg(dir);
+        }
+        cmd.spawn()
             .map_err(|e| format!("Failed to open Finder: {e}"))?;
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
+        let dir = if target.is_file() {
+            target.parent().unwrap_or(target)
+        } else {
+            target
+        };
         std::process::Command::new("xdg-open")
             .arg(dir)
             .spawn()
             .map_err(|e| format!("Failed to open file manager: {e}"))?;
     }
-    Ok(dir.to_string_lossy().to_string())
+    Ok(target.to_string_lossy().to_string())
+}
+
+fn open_dir_in_file_manager(dir: &Path) -> Result<String, String> {
+    if !dir.is_dir() {
+        return Err(format!("Target is not a directory: {}", dir.display()));
+    }
+    open_path_in_file_manager(dir, false)
+}
+
+fn validate_project_excel_rel_path(rel_path: &str) -> Result<PathBuf, String> {
+    let norm = rel_path.replace('\\', "/");
+    let trimmed = norm.trim_start_matches('/');
+    if !trimmed.starts_with("excel/") || !trimmed.to_ascii_lowercase().ends_with(".xlsx") {
+        return Err(format!("Invalid Excel relative path (must be excel/*.xlsx): {rel_path}"));
+    }
+    let mut out = PathBuf::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(format!("Unsafe path segment in Excel path: {rel_path}"));
+        }
+        out.push(seg);
+    }
+    Ok(out)
+}
+
+fn collect_excel_files_recursive(base: &Path, cur: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(cur) else {
+        return;
+    };
+    for ent in entries.flatten() {
+        let path = ent.path();
+        let name = ent.file_name().to_string_lossy().to_string();
+        if name.starts_with("~$") || name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_excel_files_recursive(base, &path, out);
+        } else if name.to_ascii_lowercase().ends_with(".xlsx") {
+            if let Ok(rel) = path.strip_prefix(base) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+}
+
+#[tauri::command]
+async fn list_mod_project_excel_files(
+    app: AppHandle,
+    project_path: String,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
+        let root = PathBuf::from(&project_path);
+        let excel_dir = root.join("excel");
+        if !excel_dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        collect_excel_files_recursive(&root, &excel_dir, &mut out);
+        out.sort();
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn read_mod_project_excel_file(
+    app: AppHandle,
+    project_path: String,
+    rel_path: String,
+) -> Result<Vec<u8>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Read, Purpose::ReadProject)?;
+        let rel = validate_project_excel_rel_path(&rel_path)?;
+        let full = PathBuf::from(&project_path).join(rel);
+        fs::read(&full).map_err(|e| format!("Failed to read {}: {e}", full.display()))
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
+}
+
+#[tauri::command]
+async fn write_mod_project_excel_file(
+    app: AppHandle,
+    project_path: String,
+    rel_path: String,
+    data: Vec<u8>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<PathGuard>();
+        guard.check(&project_path, Access::Write, Purpose::WriteProject)?;
+        let rel = validate_project_excel_rel_path(&rel_path)?;
+        let full = PathBuf::from(&project_path).join(rel);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create dir: {e}"))?;
+        }
+        fs::write(&full, &data).map_err(|e| format!("Failed to write {}: {e}", full.display()))?;
+        Ok(full.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("任务执行异常: {e}"))?
 }
 
 #[tauri::command]
@@ -1101,6 +1233,7 @@ fn exit_app(app: AppHandle) {
 async fn open_project_dir_in_explorer(
     app: AppHandle,
     project_path: String,
+    sub_path: Option<String>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let guard = app.state::<PathGuard>();
@@ -1109,14 +1242,35 @@ async fn open_project_dir_in_explorer(
         if !raw.exists() {
             return Err(format!("Project path does not exist: {}", raw.display()));
         }
-        let dir = if raw.is_file() {
+        let base_dir = if raw.is_file() {
             raw.parent()
                 .map(Path::to_path_buf)
                 .ok_or_else(|| format!("Unable to resolve parent directory: {}", raw.display()))?
         } else {
             raw
         };
-        open_dir_in_file_manager(&dir)
+        if let Some(sub) = sub_path.filter(|s| !s.trim().is_empty()) {
+            let mut safe_rel = PathBuf::new();
+            for seg in sub.replace('\\', "/").trim_start_matches('/').split('/') {
+                if seg.is_empty() || seg == "." {
+                    continue;
+                }
+                if seg == ".." {
+                    return Err(format!("Unsafe sub_path: {sub}"));
+                }
+                safe_rel.push(seg);
+            }
+            let mut target = base_dir.join(safe_rel);
+            while !target.exists() && target != base_dir {
+                if let Some(parent) = target.parent() {
+                    target = parent.to_path_buf();
+                } else {
+                    break;
+                }
+            }
+            return open_path_in_file_manager(&target, true);
+        }
+        open_dir_in_file_manager(&base_dir)
     })
     .await
     .map_err(|e| format!("任务执行异常: {e}"))?
@@ -1683,6 +1837,29 @@ fn resolve_mod_protocol_asset(
     let rel_decoded = percent_decode_utf8(encoded_rel).map_err(|_| 400u16)?;
     let norm = rel_decoded.replace('\\', "/");
     let rel_path = norm.trim_start_matches("./");
+
+    // Optional imported media pack assets (`pack~<modId>~<packId>/<relPath>`)
+    if let Some(pack_token) = token.strip_prefix("pack~") {
+        let (raw_mod_id, raw_pack_id) = pack_token.split_once('~').ok_or(400u16)?;
+        let safe_mod = sanitize_id(raw_mod_id).map_err(|_| 400u16)?;
+        let safe_pack = sanitize_id(raw_pack_id).map_err(|_| 400u16)?;
+        if !is_safe_rel_path(rel_path) {
+            return Err(400);
+        }
+        if let Some(data_dir) = app_data_dir {
+            let target = data_dir
+                .join("mod-media-packs")
+                .join(&safe_mod)
+                .join(&safe_pack)
+                .join(rel_path);
+            if target.is_file() {
+                let bytes = fs::read(&target).map_err(|_| 404u16)?;
+                return Ok((bytes, guess_asset_mime(rel_path)));
+            }
+        }
+        return Err(404);
+    }
+
     if !is_safe_asset_rel_path(rel_path) {
         return Err(400);
     }
@@ -1857,6 +2034,9 @@ pub fn run() {
             read_mod_project_asset,
             list_mod_project_assets,
             delete_mod_project_asset,
+            list_mod_project_excel_files,
+            read_mod_project_excel_file,
+            write_mod_project_excel_file,
             open_saves_dir,
             exit_app,
             open_project_dir_in_explorer,
@@ -1892,7 +2072,13 @@ pub fn run() {
             steam_workshop_delete_item,
             steam_open_url,
             ai_http::ai_http_request,
-            ai_http::ai_http_cancel
+            ai_http::ai_http_cancel,
+            media_packs::media_pack_list,
+            media_packs::media_pack_list_files,
+            media_packs::media_pack_import_folder,
+            media_packs::media_pack_import_zip,
+            media_packs::media_pack_remove,
+            media_packs::open_external_url
         ])
         .build(context)
         .expect("error while building JYX3 tauri application");
