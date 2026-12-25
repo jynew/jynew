@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="zh-CN" style="background-color:#f4efe4">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#f4efe4" />
+    <link rel="icon" type="image/svg+xml" href="/jynew/assets/seal-Q1Kb0Anq.svg" />
+    <title>《群侠传，启动！》</title>
+    <style data-jyx3-static="1">
+      html,body{margin:0;padding:0;width:100%;height:100%;background:#f4efe4;}
+      #jyx3-boot-splash{
+        position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;
+        overflow:hidden;background:linear-gradient(154deg,#f9f5eb,#ede5d4 70%,#e6dcc8);
+        color:#201f1c;font-family:'STSong','Songti SC','SimSun','Noto Serif CJK SC','Microsoft YaHei',serif;
+        transition:opacity .32s ease,visibility .32s ease;
+      }
+      #jyx3-boot-splash.is-ready{opacity:0;visibility:hidden;pointer-events:none;}
+      #jyx3-boot-bg{
+        position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;
+        opacity:0;transition:opacity .65s ease;user-select:none;pointer-events:none;
+      }
+      #jyx3-boot-bg.is-loaded{opacity:1;}
+      #jyx3-boot-veil{
+        position:absolute;inset:0;pointer-events:none;
+        background:
+          radial-gradient(ellipse at 50% 42%,rgba(250,247,239,.62) 0%,rgba(244,238,226,.78) 62%,rgba(235,227,212,.88) 100%),
+          linear-gradient(154deg,rgba(250,248,240,.65),rgba(246,243,235,.48) 72%,rgba(247,242,235,.58));
+      }
+      .jyx3-boot-card{
+        position:relative;z-index:2;width:min(460px,calc(100vw - 36px));
+        padding:30px 28px 26px;box-sizing:border-box;
+        background:rgba(252,249,241,.93);
+        border:1px solid rgba(94,68,38,.28);
+        box-shadow:0 18px 48px rgba(38,28,16,.14),inset 0 1px 0 rgba(255,255,255,.85);
+      }
+      .jyx3-boot-brand{display:flex;align-items:center;gap:14px;margin-bottom:20px;}
+      .jyx3-boot-seal{
+        flex:none;display:inline-flex;align-items:center;justify-content:center;
+        padding:6px 4px;writing-mode:vertical-rl;letter-spacing:.12em;
+        font-size:13px;font-weight:700;line-height:1.1;color:#fff6e5;
+        background:#a32e24;border:1px solid #f7b49b;transform:rotate(-3deg);
+        box-shadow:0 0 0 2px #a32e24,inset 0 0 5px #74251d;
+      }
+      .jyx3-boot-title{margin:0;font-size:clamp(22px,4.5vw,28px);font-weight:700;letter-spacing:.1em;color:#1e1b17;}
+      .jyx3-boot-sub{margin:4px 0 0;font-size:12.5px;letter-spacing:.14em;color:#6a5f52;font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif;}
+      .jyx3-boot-row{
+        display:flex;align-items:center;justify-content:space-between;gap:12px;
+        margin-bottom:8px;font-size:13px;color:#4a4136;
+        font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif;
+      }
+      #jyx3-boot-status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+      #jyx3-boot-pct{flex:none;font-variant-numeric:tabular-nums;font-weight:600;color:#8a2a21;}
+      .jyx3-boot-track{
+        position:relative;height:7px;width:100%;overflow:hidden;
+        background:rgba(70,51,32,.14);border:1px solid rgba(70,51,32,.16);
+      }
+      #jyx3-boot-bar{
+        height:100%;width:10%;
+        background:linear-gradient(90deg,#8d2920 0%,#b8432f 55%,#c98a3b 100%);
+        transition:width .24s ease-out;position:relative;
+      }
+      #jyx3-boot-bar::after{
+        content:'';position:absolute;inset:0;
+        background:linear-gradient(90deg,transparent,rgba(255,248,225,.45),transparent);
+        animation:jyx3-shimmer 1.6s linear infinite;
+      }
+      @keyframes jyx3-shimmer{0%{transform:translateX(-100%);}100%{transform:translateX(100%);}}
+      #jyx3-boot-hint{
+        margin:12px 0 0;min-height:18px;font-size:12px;line-height:1.5;color:#736657;
+        font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif;
+      }
+      #jyx3-boot-splash.is-error #jyx3-boot-status{color:#9e241b;font-weight:600;}
+      #jyx3-boot-splash.is-error #jyx3-boot-bar{background:#b43a2e;}
+      #jyx3-boot-actions{
+        display:none;flex-wrap:wrap;gap:10px;margin-top:16px;
+        font-family:system-ui,-apple-system,'Microsoft YaHei',sans-serif;
+      }
+      #jyx3-boot-actions.is-visible{display:flex;}
+      .jyx3-boot-btn{
+        flex:1 1 auto;min-height:38px;padding:0 16px;cursor:pointer;font-size:13px;font-weight:600;
+        border:1px solid rgba(70,51,32,.32);background:rgba(255,253,247,.9);color:#2a241c;
+        transition:background .15s,border-color .15s,transform .1s;
+      }
+      .jyx3-boot-btn:hover{background:#fff8eb;border-color:#9b3227;}
+      .jyx3-boot-btn:active{transform:scale(.98);}
+      .jyx3-boot-btn.is-primary{background:#a32e24;border-color:#8a221a;color:#fff8ec;}
+      .jyx3-boot-btn.is-primary:hover{background:#b8382d;}
+      @media (prefers-reduced-motion:reduce){
+        #jyx3-boot-bar::after{animation:none;}
+        #jyx3-boot-splash,#jyx3-boot-bg,#jyx3-boot-bar{transition:none;}
+      }
+    </style>
+    <link rel="modulepreload" crossorigin href="/jynew/assets/vendor-react-CFTFjHNb.js">
+    <link rel="modulepreload" crossorigin href="/jynew/assets/vendor-ui-3HDnbhfy.js">
+    <link rel="modulepreload" crossorigin href="/jynew/assets/vendor-scripting-DfHOaHf2.js">
+    <link rel="modulepreload" crossorigin href="/jynew/assets/vendor-three-CORGu3wV.js">
+    </head>
+  <body style="background-color:#f4efe4" class="bg-black text-stone-100 antialiased selection:bg-amber-500/30 selection:text-amber-100">
+    <div id="jyx3-boot-splash" role="status" aria-live="polite">
+      <img id="jyx3-boot-bg" src="/jynew/assets/ferry-6gIDnBNy.webp" alt="" decoding="async" fetchpriority="high" onload="this.classList.add('is-loaded')" />
+      <div id="jyx3-boot-veil" aria-hidden="true"></div>
+      <div class="jyx3-boot-card">
+        <div class="jyx3-boot-brand">
+          <span id="jyx3-boot-seal" class="jyx3-boot-seal">江湖</span>
+          <div>
+            <h1 id="jyx3-boot-title" class="jyx3-boot-title">《群侠传，启动！》</h1>
+            <p id="jyx3-boot-sub" class="jyx3-boot-sub">水墨江湖 · 开放武侠创作与游玩平台</p>
+          </div>
+        </div>
+        <div class="jyx3-boot-row">
+          <span id="jyx3-boot-status">正在连接服务器并加载核心资源…</span>
+          <span id="jyx3-boot-pct">10%</span>
+        </div>
+        <div class="jyx3-boot-track" aria-hidden="true">
+          <div id="jyx3-boot-bar"></div>
+        </div>
+        <p id="jyx3-boot-hint"></p>
+        <div id="jyx3-boot-actions">
+          <button id="jyx3-boot-retry" type="button" class="jyx3-boot-btn is-primary">重新连接</button>
+          <button id="jyx3-boot-reload" type="button" class="jyx3-boot-btn">强制刷新</button>
+        </div>
+      </div>
+    </div>
+    <script data-jyx3-static="1">
+      (function () {
+        var COPY = {
+          'zh-CN': {
+            seal: '江湖', title: '《群侠传，启动！》', sub: '水墨江湖 · 开放武侠创作与游玩平台',
+            loading: '正在加载核心资源…', styles: '正在加载界面样式…', scripts: '正在下载主程序模块…',
+            i18n: '正在初始化语言与本地存档…', mounting: '正在进入江湖…', ready: '已就绪',
+            slow: '当前网络访问静态站点较慢，仍在持续加载中，您也可点击下方按钮重试。',
+            retrying: '网络波动，正在自动重连（第 {n}/{m} 次）…',
+            offline: '当前网络已断开，恢复联网后将自动重连…',
+            failed: '核心资源加载失败或超时',
+            failedHint: '可能是 GitHub Pages 网络波动或浏览器 304 缓存异常，请点击「重新连接」或「强制刷新」。',
+            retryBtn: '重新连接', reloadBtn: '强制刷新'
+          },
+          'zh-TW': {
+            seal: '江湖', title: '《群俠傳，啟動！》', sub: '水墨江湖 · 開放武俠創作與遊玩平台',
+            loading: '正在載入核心資源…', styles: '正在載入介面樣式…', scripts: '正在下載主程式模組…',
+            i18n: '正在初始化語言與本地存檔…', mounting: '正在進入江湖…', ready: '已就緒',
+            slow: '目前網路連線較慢，仍在持續載入中，您也可點擊下方按鈕重試。',
+            retrying: '網路波動，正在自動重連（第 {n}/{m} 次）…',
+            offline: '目前網路已中斷，恢復連線後將自動重連…',
+            failed: '核心資源載入失敗或逾時',
+            failedHint: '可能是 GitHub Pages 網路波動或瀏覽器 304 快取異常，請點擊「重新連線」或「強制重新整理」。',
+            retryBtn: '重新連線', reloadBtn: '強制重新整理'
+          },
+          en: {
+            seal: 'WUXIA', title: 'Wuxia GO!', sub: 'Ink-Wash Jianghu · Open Wuxia Engine & MOD Hub',
+            loading: 'Loading core assets…', styles: 'Loading interface styles…', scripts: 'Downloading application bundle…',
+            i18n: 'Initializing locale & storage…', mounting: 'Entering the Jianghu…', ready: 'Ready',
+            slow: 'Static host response is slow; still loading. You may retry below at any time.',
+            retrying: 'Connection interrupted, reconnecting ({n}/{m})…',
+            offline: 'Network offline — will reconnect automatically when back online…',
+            failed: 'Failed to load core resources',
+            failedHint: 'The CDN transfer timed out or hit a stale 304 cache. Try Reconnect or Force Reload.',
+            retryBtn: 'Reconnect', reloadBtn: 'Force Reload'
+          },
+          ja: {
+            seal: '江湖', title: '『群侠伝、起動！』', sub: '水墨江湖 · オープン武侠エンジン＆MODハブ',
+            loading: 'コアリソースを読み込み中…', styles: 'スタイルを読み込み中…', scripts: 'アプリ本体をダウンロード中…',
+            i18n: '言語とセーブデータを初期化中…', mounting: '江湖へ入場中…', ready: '準備完了',
+            slow: '通信速度が遅いため読み込みに時間がかかっています。下のボタンから再試行も可能です。',
+            retrying: '通信が不安定です。自動再接続中（{n}/{m} 回目）…',
+            offline: 'オフラインです。接続が回復すると自動で再接続します…',
+            failed: 'コアリソースの読み込みに失敗しました',
+            failedHint: 'ネットワーク遅延またはブラウザの 304 キャッシュ不整合の可能性があります。「再接続」または「強制再読込」をお試しください。',
+            retryBtn: '再接続', reloadBtn: '強制再読込'
+          },
+          ko: {
+            seal: '강호', title: '《군협전, 기동!》', sub: '수묵 강호 · 오픈 무협 엔진 & MOD 허브',
+            loading: '핵심 리소스를 불러오는 중…', styles: '인터페이스 스타일 불러오는 중…', scripts: '메인 번들 다운로드 중…',
+            i18n: '언어 및 로컬 데이터 초기화 중…', mounting: '강호로 입장하는 중…', ready: '준비 완료',
+            slow: '네트워크 응답이 느려 계속 불러오는 중입니다. 아래 버튼으로 다시 시도할 수 있습니다.',
+            retrying: '네트워크 불안정, 자동 재연결 중 ({n}/{m})…',
+            offline: '오프라인 상태입니다. 연결이 복구되면 자동으로 다시 시도합니다…',
+            failed: '핵심 리소스를 불러오지 못했습니다',
+            failedHint: 'CDN 지연 또는 브라우저 304 캐시 문제일 수 있습니다. 「다시 연결」 또는 「강제 새로고침」을 눌러 주세요.',
+            retryBtn: '다시 연결', reloadBtn: '강제 새로고침'
+          }
+        };
+
+        function resolveLocale() {
+          var langs = [];
+          try {
+            var q = new URLSearchParams(location.search);
+            var qp = q.get('lang') || q.get('locale');
+            if (qp) langs.push(qp);
+          } catch (e) {}
+          try {
+            var saved = localStorage.getItem('jyx3.locale.v1');
+            if (saved && saved !== 'auto') langs.push(saved);
+          } catch (e) {}
+          try {
+            if (navigator.languages && navigator.languages.length) langs = langs.concat(Array.from(navigator.languages));
+            else if (navigator.language) langs.push(navigator.language);
+          } catch (e) {}
+          for (var i = 0; i < langs.length; i++) {
+            var l = String(langs[i] || '').toLowerCase();
+            if (l.indexOf('zh-tw') === 0 || l.indexOf('zh-hk') === 0 || l.indexOf('zh-mo') === 0 || l.indexOf('zh-hant') === 0) return 'zh-TW';
+            if (l.indexOf('zh') === 0) return 'zh-CN';
+            if (l.indexOf('ja') === 0) return 'ja';
+            if (l.indexOf('ko') === 0) return 'ko';
+            if (l.indexOf('en') === 0) return 'en';
+          }
+          return 'zh-CN';
+        }
+
+        var loc = resolveLocale();
+        var msg = COPY[loc] || COPY['zh-CN'];
+        var splash = document.getElementById('jyx3-boot-splash');
+        var bgEl = document.getElementById('jyx3-boot-bg');
+        var statusEl = document.getElementById('jyx3-boot-status');
+        var pctEl = document.getElementById('jyx3-boot-pct');
+        var barEl = document.getElementById('jyx3-boot-bar');
+        var hintEl = document.getElementById('jyx3-boot-hint');
+        var actionsEl = document.getElementById('jyx3-boot-actions');
+        var retryBtn = document.getElementById('jyx3-boot-retry');
+        var reloadBtn = document.getElementById('jyx3-boot-reload');
+
+        function setText(id, txt) { var el = document.getElementById(id); if (el) el.textContent = txt; }
+        setText('jyx3-boot-seal', msg.seal);
+        setText('jyx3-boot-title', msg.title);
+        setText('jyx3-boot-sub', msg.sub);
+        setText('jyx3-boot-status', msg.loading);
+        if (retryBtn) retryBtn.textContent = msg.retryBtn;
+        if (reloadBtn) reloadBtn.textContent = msg.reloadBtn;
+        if (bgEl && bgEl.complete && bgEl.naturalWidth > 0) bgEl.classList.add('is-loaded');
+
+        var progress = 10;
+        var targetCap = 76;
+        var finished = false;
+        var scriptStarted = false;
+        var retryCounter = 0;
+        var maxRetries = 3;
+        var activeRunId = 0;
+        var resCount = 0;
+
+        function paintProgress(p) {
+          if (p > progress) progress = Math.min(100, p);
+          var rounded = Math.round(progress);
+          if (barEl) barEl.style.width = rounded + '%';
+          if (pctEl) pctEl.textContent = rounded + '%';
+        }
+
+        function setStatus(text, isError, hintText) {
+          if (statusEl) statusEl.textContent = text;
+          if (hintEl && hintText !== undefined) hintEl.textContent = hintText;
+          if (splash) splash.classList.toggle('is-error', !!isError);
+        }
+
+        var tickTimer = setInterval(function () {
+          if (finished) return;
+          if (progress < targetCap) {
+            var step = Math.max(0.35, (targetCap - progress) * 0.08);
+            paintProgress(Math.min(targetCap, progress + step));
+          }
+        }, 220);
+
+        var slowTimer = setTimeout(function () {
+          if (finished || !splash || splash.classList.contains('is-error')) return;
+          if (hintEl && !hintEl.textContent) hintEl.textContent = msg.slow;
+          if (actionsEl) actionsEl.classList.add('is-visible');
+        }, 9000);
+
+        try {
+          if (typeof PerformanceObserver !== 'undefined') {
+            var po = new PerformanceObserver(function (list) {
+              if (finished) return;
+              resCount += list.getEntries().length;
+              paintProgress(Math.min(targetCap, 16 + Math.min(60, resCount * 7)));
+            });
+            po.observe({ type: 'resource', buffered: true });
+          }
+        } catch (e) {}
+
+        function bustUrl(url, attempt) {
+          if (!attempt) return url;
+          try {
+            var u = new URL(url, location.href);
+            u.searchParams.set('_jyx3_r', String(attempt));
+            u.searchParams.set('_jyx3_t', String(Date.now()));
+            return u.href;
+          } catch (e) {
+            return url + (url.indexOf('?') >= 0 ? '&' : '?') + '_jyx3_r=' + attempt + '&_jyx3_t=' + Date.now();
+          }
+        }
+
+        function sleepWithOnline(ms) {
+          return new Promise(function (resolve) {
+            var done = false;
+            function fin() {
+              if (done) return;
+              done = true;
+              clearTimeout(t);
+              window.removeEventListener('online', fin);
+              resolve();
+            }
+            var t = setTimeout(fin, ms);
+            if (navigator.onLine === false) window.addEventListener('online', fin, { once: true });
+          });
+        }
+
+        function loadStyleOnce(href, attempt, timeoutMs) {
+          return new Promise(function (resolve, reject) {
+            var url = bustUrl(href, attempt);
+            var link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.crossOrigin = '';
+            link.href = url;
+            var settled = false;
+            var timer = setTimeout(function () {
+              if (settled) return;
+              settled = true;
+              link.remove();
+              reject(new Error('Stylesheet timeout: ' + href));
+            }, timeoutMs);
+            link.onload = function () {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolve();
+            };
+            link.onerror = function () {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              link.remove();
+              reject(new Error('Stylesheet error: ' + href));
+            };
+            document.head.appendChild(link);
+          });
+        }
+
+        function loadModuleOnce(src, attempt, timeoutMs) {
+          return new Promise(function (resolve, reject) {
+            var url = bustUrl(src, attempt);
+            var s = document.createElement('script');
+            s.type = 'module';
+            s.crossOrigin = '';
+            s.src = url;
+            var settled = false;
+            var timer = setTimeout(function () {
+              if (settled) return;
+              settled = true;
+              s.remove();
+              reject(new Error('Module timeout: ' + src));
+            }, timeoutMs);
+            s.onload = function () {
+              if (settled) return;
+              if (scriptStarted) {
+                settled = true;
+                clearTimeout(timer);
+                resolve();
+                return;
+              }
+              // Allow one brief tick in case evaluation signaled asynchronously; if still not started, treat as broken chunk.
+              setTimeout(function () {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                if (scriptStarted) {
+                  resolve();
+                } else {
+                  s.remove();
+                  reject(new Error('Module did not initialize: ' + src));
+                }
+              }, 350);
+            };
+            s.onerror = function () {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              s.remove();
+              reject(new Error('Module error: ' + src));
+            };
+            document.head.appendChild(s);
+          });
+        }
+
+        async function loadWithRetry(labelKey, fn, runId) {
+          var delays = [1000, 2200, 4200];
+          for (var attempt = 0; attempt <= maxRetries; attempt++) {
+            if (finished || runId !== activeRunId) return;
+            if (attempt > 0) {
+              retryCounter = attempt;
+              if (navigator.onLine === false) {
+                setStatus(msg.offline, false, msg.slow);
+              } else {
+                setStatus(msg.retrying.replace('{n}', String(attempt)).replace('{m}', String(maxRetries)), false, msg.slow);
+              }
+              if (actionsEl) actionsEl.classList.add('is-visible');
+              await sleepWithOnline(delays[Math.min(attempt - 1, delays.length - 1)]);
+              if (finished || runId !== activeRunId) return;
+            } else {
+              setStatus(msg[labelKey] || msg.loading, false);
+            }
+            try {
+              await fn(attempt);
+              return;
+            } catch (err) {
+              if (attempt >= maxRetries) throw err;
+            }
+          }
+        }
+
+        async function startBoot(isManualRetry) {
+          var manifestEl = document.getElementById('jyx3-boot-manifest');
+          if (!manifestEl || finished) return;
+          var manifest;
+          try {
+            manifest = JSON.parse(manifestEl.textContent || '{}');
+          } catch (e) {
+            return;
+          }
+          var runId = ++activeRunId;
+          if (isManualRetry) {
+            setStatus(msg.loading, false, '');
+            if (actionsEl) actionsEl.classList.remove('is-visible');
+          }
+          var styles = Array.isArray(manifest.styles) ? manifest.styles : [];
+          var scripts = Array.isArray(manifest.scripts) ? manifest.scripts : [];
+          var extraOffset = isManualRetry ? (retryCounter + 1) : 0;
+          try {
+            if (styles.length) {
+              targetCap = 42;
+              await Promise.all(
+                styles.map(function (href) {
+                  return loadWithRetry('styles', function (a) { return loadStyleOnce(href, a + extraOffset, 18000); }, runId);
+                })
+              );
+              paintProgress(45);
+            }
+            if (scripts.length) {
+              targetCap = 82;
+              for (var i = 0; i < scripts.length; i++) {
+                var src = scripts[i];
+                await loadWithRetry('scripts', function (a) { return loadModuleOnce(src, a + extraOffset, 28000); }, runId);
+              }
+              paintProgress(84);
+            }
+          } catch (err) {
+            if (finished || runId !== activeRunId) return;
+            setStatus(msg.failed, true, msg.failedHint);
+            if (actionsEl) actionsEl.classList.add('is-visible');
+          }
+        }
+
+        function forceReloadBypass304() {
+          var go = function () {
+            try {
+              var u = new URL(location.href);
+              u.searchParams.set('__jyx3_reload', String(Date.now()));
+              location.replace(u.href);
+            } catch (e) {
+              location.reload();
+            }
+          };
+          try {
+            if ('serviceWorker' in navigator) {
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.update().catch(function () {}); }));
+              }).then(go, go);
+              return;
+            }
+          } catch (e) {}
+          go();
+        }
+
+        if (retryBtn) retryBtn.addEventListener('click', function () { void startBoot(true); });
+        if (reloadBtn) reloadBtn.addEventListener('click', forceReloadBypass304);
+        window.addEventListener('online', function () {
+          if (!finished && splash && splash.classList.contains('is-error')) {
+            void startBoot(true);
+          }
+        });
+
+        window.__JYX3_BOOT__ = {
+          start: function () { void startBoot(false); },
+          markScriptStarted: function () {
+            scriptStarted = true;
+            targetCap = 92;
+            paintProgress(85);
+          },
+          setStage: function (stageKey, pct) {
+            if (finished) return;
+            if (msg[stageKey]) setStatus(msg[stageKey], false);
+            if (typeof pct === 'number') {
+              targetCap = Math.max(targetCap, pct);
+              paintProgress(pct);
+            }
+          },
+          markReady: function () {
+            if (finished) return;
+            finished = true;
+            clearInterval(tickTimer);
+            clearTimeout(slowTimer);
+            paintProgress(100);
+            setStatus(msg.ready, false, '');
+            if (splash) {
+              splash.classList.add('is-ready');
+              setTimeout(function () { if (splash && splash.parentNode) splash.parentNode.removeChild(splash); }, 380);
+            }
+          }
+        };
+      })();
+    </script>
+    <div id="root"></div>
+  <script id="jyx3-boot-manifest" type="application/json">{"styles":["/jynew/assets/index-BFJmhP6a.css"],"scripts":["/jynew/assets/index-1zX_LQIt.js"]}</script>
+    <script>window.__JYX3_BOOT__&&window.__JYX3_BOOT__.start();</script>
+  </body>
+</html>
