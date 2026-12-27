@@ -1114,6 +1114,7 @@ export class BattleStageRenderer {
       entry.rig.group.rotation.y = facingRotY;
     }
     entry.gltf?.play('battle_idle');
+    entry.gltf?.resetSpringBones?.();
     this.cameraRig.setBattleFocusTarget(entry.targetPos, true);
   }
 
@@ -1526,7 +1527,7 @@ export class BattleStageRenderer {
       if (!entry.alive) {
         if (entry.pendingDeath && entry.pendingHits.length === 0) {
           if (entry.gltf?.currentAnim === 'hit') {
-            entry.gltf.update(dt);
+            entry.gltf.update(dt, wind);
             continue;
           }
           entry.poisonDeathDelay -= dt;
@@ -1537,14 +1538,12 @@ export class BattleStageRenderer {
           }
         }
         entry.deathTimer = Math.max(0, entry.deathTimer - dt);
-        entry.gltf?.update(dt);
+        entry.gltf?.update(dt, wind);
         if (!entry.pendingDeath && entry.deathTimer <= 0) {
           entry.rig.group.visible = false;
         }
         continue;
       }
-
-      entry.gltf?.update(dt);
 
       if (entry.moveQueue.length > 0) {
         const pos = entry.rig.group.position;
@@ -1557,6 +1556,7 @@ export class BattleStageRenderer {
           if (heading !== undefined) entry.motion.face(heading);
           entry.gltf?.play('run');
         }
+        entry.gltf?.update(dt, wind);
         continue;
       }
 
@@ -1568,6 +1568,7 @@ export class BattleStageRenderer {
       } else if (entry.gltf && (entry.gltf.currentAnim === 'walk' || entry.gltf.currentAnim === 'run')) {
         entry.gltf.play('battle_idle');
       }
+      entry.gltf?.update(dt, wind);
     }
 
     if (this.focusRing) {

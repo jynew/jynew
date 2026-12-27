@@ -23,10 +23,12 @@ import {
   RotateCw,
   ShieldAlert,
   SlidersHorizontal,
+  Sprout,
   Trash2,
   User,
   Zap,
 } from 'lucide-react';
+import type { FoliageBrushMode } from '../../../core/editor/foliageBrush';
 import { TERRAIN_LAYERS, type TerrainBrushMode } from '../../../core/editor/terrainBrush';
 import type { PropKind, SceneDef } from '../../../core/schema/modSchema';
 import type {
@@ -90,6 +92,11 @@ interface SceneViewportPanelProps {
   terrainHeightCount: number;
   terrainSplatCount: number;
 
+  foliageBrushMode: FoliageBrushMode;
+  foliageBrushRadius: number;
+  foliageBrushDensity: number;
+  foliageCount: number;
+
   onSetGizmoMode: (mode: EditorGizmoMode) => void;
   onSetGizmoSpace: (space: EditorGizmoSpace) => void;
   onToggleGridSnap: () => void;
@@ -124,6 +131,11 @@ interface SceneViewportPanelProps {
   onSetTerrainBrushStrength: (s: number) => void;
   onSelectTerrainLayer: (layer: (typeof TERRAIN_LAYERS)[number]['id']) => void;
   onSetTerrainBrushMode: (mode: TerrainBrushMode) => void;
+
+  onSetFoliageBrushMode: (mode: FoliageBrushMode) => void;
+  onSetFoliageBrushRadius: (r: number) => void;
+  onSetFoliageBrushDensity: (d: number) => void;
+  onClearFoliage: () => void;
 
   onDragOverViewport: (clientX: number, clientY: number) => { x: number; y: number; z: number } | null;
   onDragLeaveViewport: () => void;
@@ -170,6 +182,10 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
   terrainBrushLayer,
   terrainHeightCount,
   terrainSplatCount,
+  foliageBrushMode,
+  foliageBrushRadius,
+  foliageBrushDensity,
+  foliageCount,
   onSetGizmoMode,
   onSetGizmoSpace,
   onToggleGridSnap,
@@ -199,6 +215,10 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
   onSetTerrainBrushStrength,
   onSelectTerrainLayer,
   onSetTerrainBrushMode,
+  onSetFoliageBrushMode,
+  onSetFoliageBrushRadius,
+  onSetFoliageBrushDensity,
+  onClearFoliage,
   onDragOverViewport,
   onDragLeaveViewport,
   onDropAssetOnViewport,
@@ -617,7 +637,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
             onClick={onOpenTerrainPanel}
             title={tr('打开地编工具面板（地形雕琢 / 地表刷 / 寻路碰撞）')}
             className={`flex items-center gap-1 rounded-md border px-2 py-1 transition ${
-              terrainBrushMode !== 'off' || walkablePaintTool !== 'off'
+              terrainBrushMode !== 'off' || walkablePaintTool !== 'off' || foliageBrushMode !== 'off'
                 ? 'border-amber-400 bg-amber-500 font-bold text-stone-950'
                 : 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
             }`}
@@ -836,6 +856,73 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Contextual Bottom HUD: Foliage Scatter Brush (#1545) */}
+        {foliageBrushMode !== 'off' && (
+          <div
+            data-testid="foliage-brush-hud"
+            className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[94%] -translate-x-1/2 flex-wrap items-center justify-center gap-2.5 rounded-full border border-emerald-400/80 bg-stone-950/95 px-4 py-1.5 text-xs text-stone-100 shadow-2xl backdrop-blur"
+          >
+            <span className="flex items-center gap-1.5 font-bold text-emerald-300">
+              <Sprout className="h-3.5 w-3.5" />
+              {foliageBrushMode === 'scatter' ? tr('植被散布') : tr('植被擦除')}
+            </span>
+            <span className="text-[11px] text-stone-400">
+              {tr('左键拖拽涂抹 · 已种')} {foliageCount} {tr('株')}
+            </span>
+            <label className="flex items-center gap-1 text-[11px] text-stone-300">
+              {tr('半径')} {foliageBrushRadius.toFixed(1)}m
+              <input
+                type="range"
+                min={1}
+                max={16}
+                step={0.5}
+                value={foliageBrushRadius}
+                onChange={(e) => onSetFoliageBrushRadius(Number(e.target.value))}
+                className="w-16 accent-emerald-400"
+              />
+            </label>
+            {foliageBrushMode === 'scatter' && (
+              <label className="flex items-center gap-1 text-[11px] text-stone-300">
+                {tr('密度')} {foliageBrushDensity}
+                <input
+                  type="range"
+                  min={1}
+                  max={10}
+                  step={1}
+                  value={foliageBrushDensity}
+                  onChange={(e) => onSetFoliageBrushDensity(Number(e.target.value))}
+                  className="w-14 accent-amber-400"
+                />
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onSetFoliageBrushMode(foliageBrushMode === 'scatter' ? 'erase' : 'scatter')
+              }
+              className="rounded-full bg-stone-800 px-2 py-0.5 text-[11px] text-emerald-200 hover:bg-stone-700"
+            >
+              {foliageBrushMode === 'scatter' ? tr('切橡皮擦') : tr('切散布')}
+            </button>
+            {foliageCount > 0 && (
+              <button
+                type="button"
+                onClick={onClearFoliage}
+                className="flex items-center gap-1 rounded-full bg-rose-950/80 px-2 py-0.5 text-[11px] text-rose-200 hover:bg-rose-900"
+              >
+                <Eraser className="h-3 w-3" /> {tr('清空')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSetFoliageBrushMode('off')}
+              className="rounded-full bg-stone-800 px-2.5 py-0.5 text-[11px] text-stone-200 hover:bg-stone-700"
+            >
+              {tr('Esc 退出')}
+            </button>
           </div>
         )}
 

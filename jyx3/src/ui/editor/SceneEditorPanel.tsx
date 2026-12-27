@@ -27,6 +27,7 @@ import {
   type ScenePanelId,
 } from '../../core/editor/sceneLayouts';
 import { sortScriptKeys } from '../../core/editor/scriptWorkspace';
+import { countFoliageInstances } from '../../core/editor/foliageBrush';
 import type { TerrainBrushMode } from '../../core/editor/terrainBrush';
 import type {
   ModAssetCategory,
@@ -195,6 +196,12 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     terrainBrushRadius,
     terrainBrushStrength,
     terrainBrushLayer,
+    foliageBrushMode,
+    foliageBrushRadius,
+    foliageBrushDensity,
+    foliageScaleMin,
+    foliageScaleMax,
+    foliageSelectedSpecies,
     placementTool,
     continuousPlace,
     setSelectedSceneId,
@@ -213,6 +220,13 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     setTerrainBrushRadius,
     setTerrainBrushStrength,
     setTerrainBrushLayer,
+    setFoliageBrushMode,
+    setFoliageBrushRadius,
+    setFoliageBrushDensity,
+    setFoliageScaleRange,
+    toggleFoliageSpecies,
+    commitFoliageConfig,
+    clearFoliage,
     setPlacementTool,
     setContinuousPlace,
     setActiveTab,
@@ -227,9 +241,11 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     deleteSelectedEntity,
     renameEntity,
     paintWalkableAt,
+    commitWalkableArea,
     clearWalkableEdits,
     setWalkableAutoObstacles,
     paintTerrainAt,
+    commitTerrainEdits,
     setTerrainTileRepeat,
     clearTerrainHeightEdits,
     clearTerrainPaintEdits,
@@ -308,7 +324,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     placeEntityAt,
     setPlacementTool,
     paintWalkableAt,
+    commitWalkableArea,
     paintTerrainAt,
+    commitTerrainEdits,
+    commitFoliageConfig,
     pushToast,
   });
   callbacksRef.current = {
@@ -323,7 +342,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     placeEntityAt,
     setPlacementTool,
     paintWalkableAt,
+    commitWalkableArea,
     paintTerrainAt,
+    commitTerrainEdits,
+    commitFoliageConfig,
     pushToast,
   };
 
@@ -406,12 +428,15 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       },
       onEditorCancelPlace: () => callbacksRef.current.setPlacementTool(null),
       onEditorPaintWalkable: (pos) => callbacksRef.current.paintWalkableAt(pos),
+      onEditorCommitWalkable: (area) => callbacksRef.current.commitWalkableArea(area),
       onEditorPaintTerrain: (pos, phase) => {
         const info = renderer.getEditorTerrainInfo();
         if (!info.hasTerrain) return;
         const updated = callbacksRef.current.paintTerrainAt(pos, phase, info.bounds);
         renderer.applyEditorTerrainEdits(updated);
       },
+      onEditorCommitTerrain: (edits) => callbacksRef.current.commitTerrainEdits(edits),
+      onEditorCommitFoliage: (foliage) => callbacksRef.current.commitFoliageConfig(foliage),
       onEditorModelError: (entityKey, url, msg) => {
         callbacksRef.current.pushToast(tr('3D 模型加载失败 ({url}): {msg}', { url, msg }), 'warn');
         editorLog(tr('3D 模型加载失败: {url}', { url }), {
@@ -519,7 +544,18 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     renderer.setEditorBattleGridVisible(false);
     renderer.setEditorWalkablePaintMode(walkablePaintTool, walkableBrushRadius);
     renderer.setEditorWalkableVisualOptions(showWalkableOverlay, showColliders);
-    renderer.setEditorTerrainBrush(terrainBrushMode, terrainBrushRadius);
+    renderer.setEditorTerrainBrush(
+      terrainBrushMode,
+      terrainBrushRadius,
+      terrainBrushStrength,
+      terrainBrushLayer
+    );
+    renderer.setEditorFoliageBrush(foliageBrushMode, foliageBrushRadius, {
+      density: foliageBrushDensity,
+      scaleMin: foliageScaleMin,
+      scaleMax: foliageScaleMax,
+      speciesIds: foliageSelectedSpecies,
+    });
     renderer.setEditorPlaceActive(Boolean(placementTool));
     renderer.setEditorPlacePreviewColor(getToolPreviewColor(placementTool));
   }, [scene, mod.characters, mod.protagonistId, mod.meta.id, activeProject]);
@@ -542,8 +578,29 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
   }, [walkablePaintTool, walkableBrushRadius]);
 
   useEffect(() => {
-    rendererRef.current?.setEditorTerrainBrush(terrainBrushMode, terrainBrushRadius);
-  }, [terrainBrushMode, terrainBrushRadius]);
+    rendererRef.current?.setEditorTerrainBrush(
+      terrainBrushMode,
+      terrainBrushRadius,
+      terrainBrushStrength,
+      terrainBrushLayer
+    );
+  }, [terrainBrushMode, terrainBrushRadius, terrainBrushStrength, terrainBrushLayer]);
+
+  useEffect(() => {
+    rendererRef.current?.setEditorFoliageBrush(foliageBrushMode, foliageBrushRadius, {
+      density: foliageBrushDensity,
+      scaleMin: foliageScaleMin,
+      scaleMax: foliageScaleMax,
+      speciesIds: foliageSelectedSpecies,
+    });
+  }, [
+    foliageBrushMode,
+    foliageBrushRadius,
+    foliageBrushDensity,
+    foliageScaleMin,
+    foliageScaleMax,
+    foliageSelectedSpecies,
+  ]);
 
   useEffect(() => {
     rendererRef.current?.setEditorWalkableVisualOptions(showWalkableOverlay, showColliders);
@@ -684,6 +741,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
         setTerrainBrushRadius(terrainBrushRadius + (k === '[' ? -1 : 1));
         return;
       }
+      if (foliageBrushMode !== 'off' && (k === '[' || k === ']')) {
+        setFoliageBrushRadius(foliageBrushRadius + (k === '[' ? -1 : 1));
+        return;
+      }
       if (k === 'q') setGizmoMode('hand');
       else if (k === 'w') setGizmoMode('translate');
       else if (k === 'e') setGizmoMode('rotate');
@@ -696,6 +757,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
         if (placementTool) setPlacementTool(null);
         else if (walkablePaintTool !== 'off') setWalkablePaintTool('off');
         else if (terrainBrushMode !== 'off') setTerrainBrushMode('off');
+        else if (foliageBrushMode !== 'off') setFoliageBrushMode('off');
         else clearSelection();
       }
     };
@@ -715,6 +777,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     terrainBrushRadius,
     setTerrainBrushMode,
     setTerrainBrushRadius,
+    foliageBrushMode,
+    foliageBrushRadius,
+    setFoliageBrushMode,
+    setFoliageBrushRadius,
     clearSelection,
     focusSceneDockPanel,
   ]);
@@ -1070,6 +1136,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
   const walkableCellsCount = Object.keys(scene.walkableArea?.cells ?? {}).length;
   const terrainHeightCount = Object.keys(scene.terrainEdits?.heightDeltas ?? {}).length;
   const terrainSplatCount = Object.keys(scene.terrainEdits?.splatWeights ?? {}).length;
+  const foliageCount = countFoliageInstances(scene.foliage);
   const totalEntitiesCount =
     scene.npcs.length +
     scene.chests.length +
@@ -1216,6 +1283,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   terrainBrushLayer={terrainBrushLayer}
                   terrainHeightCount={terrainHeightCount}
                   terrainSplatCount={terrainSplatCount}
+                  foliageBrushMode={foliageBrushMode}
+                  foliageBrushRadius={foliageBrushRadius}
+                  foliageBrushDensity={foliageBrushDensity}
+                  foliageCount={foliageCount}
                   onSetGizmoMode={setGizmoMode}
                   onSetGizmoSpace={setGizmoSpace}
                   onToggleGridSnap={() => setGridSnap((v) => !v)}
@@ -1262,6 +1333,13 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                     if (terrainBrushMode !== 'paint') setTerrainBrushMode('paint');
                   }}
                   onSetTerrainBrushMode={setTerrainBrushMode}
+                  onSetFoliageBrushMode={setFoliageBrushMode}
+                  onSetFoliageBrushRadius={setFoliageBrushRadius}
+                  onSetFoliageBrushDensity={setFoliageBrushDensity}
+                  onClearFoliage={() => {
+                    clearFoliage();
+                    editorLog(tr('已清空场景散布植被'), { level: 'info', source: 'Terrain' });
+                  }}
                   onDragOverViewport={(cx, cy) =>
                     rendererRef.current?.updateEditorDropHover(cx, cy) ?? null
                   }
@@ -1426,7 +1504,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
               title: tr('地编 Terrain'),
               icon: <Mountain className="h-3.5 w-3.5 text-amber-400" />,
               badge:
-                terrainBrushMode !== 'off' || walkablePaintTool !== 'off' ? (
+                terrainBrushMode !== 'off' || walkablePaintTool !== 'off' || foliageBrushMode !== 'off' ? (
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 ) : undefined,
               content: (
@@ -1442,6 +1520,12 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   walkableBrushRadius={walkableBrushRadius}
                   showWalkableOverlay={showWalkableOverlay}
                   showColliders={showColliders}
+                  foliageBrushMode={foliageBrushMode}
+                  foliageBrushRadius={foliageBrushRadius}
+                  foliageBrushDensity={foliageBrushDensity}
+                  foliageScaleMin={foliageScaleMin}
+                  foliageScaleMax={foliageScaleMax}
+                  foliageSelectedSpecies={foliageSelectedSpecies}
                   placementTool={placementTool}
                   continuousPlace={continuousPlace}
                   placementYawDeg={placementYawDeg}
@@ -1479,6 +1563,15 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onClearWalkableEdits={() => {
                     clearWalkableEdits();
                     editorLog(tr('已清空手绘可行走区格子'), { level: 'info', source: 'NavMesh' });
+                  }}
+                  onSetFoliageBrushMode={setFoliageBrushMode}
+                  onSetFoliageBrushRadius={setFoliageBrushRadius}
+                  onSetFoliageBrushDensity={setFoliageBrushDensity}
+                  onSetFoliageScaleRange={setFoliageScaleRange}
+                  onToggleFoliageSpecies={toggleFoliageSpecies}
+                  onClearFoliage={() => {
+                    clearFoliage();
+                    editorLog(tr('已清空场景散布植被'), { level: 'info', source: 'Terrain' });
                   }}
                   onSetPlacementTool={setPlacementTool}
                   onSetContinuousPlace={setContinuousPlace}

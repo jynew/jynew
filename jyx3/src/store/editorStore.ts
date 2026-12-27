@@ -7,6 +7,10 @@ import {
   sampleTerrainHeightDelta,
   type TerrainBrushMode,
 } from '../core/editor/terrainBrush';
+import {
+  hasAnyFoliage,
+  type FoliageBrushMode,
+} from '../core/editor/foliageBrush';
 import { sortScriptKeys } from '../core/editor/scriptWorkspace';
 import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
 import { validateMod, type ModValidationResult } from '../core/mod/validateMod';
@@ -22,12 +26,14 @@ import {
   type ModPackage,
   type PropKind,
   type SceneDef,
+  type SceneFoliageConfig,
   type SceneNodeOverride,
   type ShopDef,
   type SkillDef,
   type TerrainBounds,
   type TerrainEditConfig,
   type TerrainPaintLayerId,
+  type WalkableAreaConfig,
 } from '../core/schema/modSchema';
 import { createBlankMod } from '../data/blankMod';
 import type {
@@ -133,6 +139,12 @@ interface EditorStoreState {
   terrainBrushStrength: number;
   terrainBrushLayer: TerrainPaintLayerId;
   terrainFlattenTarget: number | null;
+  foliageBrushMode: FoliageBrushMode;
+  foliageBrushRadius: number;
+  foliageBrushDensity: number;
+  foliageScaleMin: number;
+  foliageScaleMax: number;
+  foliageSelectedSpecies: string[];
   placementTool: EditorPlacementTool | null;
   continuousPlace: boolean;
 
@@ -187,6 +199,13 @@ interface EditorStoreState {
   setTerrainBrushRadius: (radius: number) => void;
   setTerrainBrushStrength: (strength: number) => void;
   setTerrainBrushLayer: (layer: TerrainPaintLayerId) => void;
+  setFoliageBrushMode: (mode: FoliageBrushMode) => void;
+  setFoliageBrushRadius: (radius: number) => void;
+  setFoliageBrushDensity: (density: number) => void;
+  setFoliageScaleRange: (min: number, max: number) => void;
+  toggleFoliageSpecies: (speciesId: string) => void;
+  commitFoliageConfig: (foliage: SceneFoliageConfig | undefined) => void;
+  clearFoliage: () => void;
   setPlacementTool: (tool: EditorPlacementTool | null) => void;
   setPlacePropKind: (kind: PropKind | null) => void;
   setContinuousPlace: (enabled: boolean) => void;
@@ -240,6 +259,7 @@ interface EditorStoreState {
     overrideMode?: 'walkable' | 'blocked' | 'erase',
     overrideRadius?: number
   ) => void;
+  commitWalkableArea: (area: WalkableAreaConfig | undefined) => void;
   clearWalkableEdits: () => void;
   setWalkableAutoObstacles: (enabled: boolean) => void;
   paintTerrainAt: (
@@ -253,6 +273,7 @@ interface EditorStoreState {
       layer?: TerrainPaintLayerId;
     }
   ) => TerrainEditConfig | null;
+  commitTerrainEdits: (edits: TerrainEditConfig | undefined) => void;
   setTerrainTileRepeat: (repeat: number) => void;
   clearTerrainHeightEdits: () => void;
   clearTerrainPaintEdits: () => void;
@@ -428,6 +449,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     terrainBrushStrength: 0.55,
     terrainBrushLayer: 'dirt',
     terrainFlattenTarget: null,
+    foliageBrushMode: 'off',
+    foliageBrushRadius: 3.5,
+    foliageBrushDensity: 5,
+    foliageScaleMin: 0.75,
+    foliageScaleMax: 1.35,
+    foliageSelectedSpecies: ['grass_short', 'flower_yellow'],
     placementTool: null,
     continuousPlace: false,
 
@@ -462,6 +489,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         walkablePaintTool: 'off',
         terrainBrushMode: 'off',
         terrainFlattenTarget: null,
+        foliageBrushMode: 'off',
         ...initialIds(cloned),
       });
     },
@@ -649,6 +677,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         paintTool,
         walkablePaintTool: paintTool !== 'off' ? 'off' : get().walkablePaintTool,
         terrainBrushMode: paintTool !== 'off' ? 'off' : get().terrainBrushMode,
+        foliageBrushMode: paintTool !== 'off' ? 'off' : get().foliageBrushMode,
         placementTool: paintTool !== 'off' ? null : get().placementTool,
       }),
     setWalkablePaintTool: (walkablePaintTool) =>
@@ -656,6 +685,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         walkablePaintTool,
         paintTool: walkablePaintTool !== 'off' ? 'off' : s.paintTool,
         terrainBrushMode: walkablePaintTool !== 'off' ? 'off' : s.terrainBrushMode,
+        foliageBrushMode: walkablePaintTool !== 'off' ? 'off' : s.foliageBrushMode,
         placementTool: walkablePaintTool !== 'off' ? null : s.placementTool,
         showWalkableOverlay: walkablePaintTool !== 'off' ? true : s.showWalkableOverlay,
         showColliders: walkablePaintTool !== 'off' ? true : s.showColliders,
@@ -670,6 +700,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         terrainFlattenTarget: null,
         paintTool: terrainBrushMode !== 'off' ? 'off' : s.paintTool,
         walkablePaintTool: terrainBrushMode !== 'off' ? 'off' : s.walkablePaintTool,
+        foliageBrushMode: terrainBrushMode !== 'off' ? 'off' : s.foliageBrushMode,
         placementTool: terrainBrushMode !== 'off' ? null : s.placementTool,
       })),
     setTerrainBrushRadius: (terrainBrushRadius) =>
@@ -677,12 +708,40 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     setTerrainBrushStrength: (terrainBrushStrength) =>
       set({ terrainBrushStrength: Math.max(0.1, Math.min(1.0, terrainBrushStrength)) }),
     setTerrainBrushLayer: (terrainBrushLayer) => set({ terrainBrushLayer }),
+    setFoliageBrushMode: (foliageBrushMode) =>
+      set((s) => ({
+        foliageBrushMode,
+        paintTool: foliageBrushMode !== 'off' ? 'off' : s.paintTool,
+        walkablePaintTool: foliageBrushMode !== 'off' ? 'off' : s.walkablePaintTool,
+        terrainBrushMode: foliageBrushMode !== 'off' ? 'off' : s.terrainBrushMode,
+        placementTool: foliageBrushMode !== 'off' ? null : s.placementTool,
+      })),
+    setFoliageBrushRadius: (foliageBrushRadius) =>
+      set({ foliageBrushRadius: Math.max(1.0, Math.min(16, foliageBrushRadius)) }),
+    setFoliageBrushDensity: (foliageBrushDensity) =>
+      set({ foliageBrushDensity: Math.max(1, Math.min(10, Math.round(foliageBrushDensity))) }),
+    setFoliageScaleRange: (min, max) => {
+      const clampedMin = Math.max(0.3, Math.min(2.5, Number(min.toFixed(2))));
+      const clampedMax = Math.max(clampedMin, Math.min(2.5, Number(max.toFixed(2))));
+      set({ foliageScaleMin: clampedMin, foliageScaleMax: clampedMax });
+    },
+    toggleFoliageSpecies: (speciesId) =>
+      set((s) => {
+        const has = s.foliageSelectedSpecies.includes(speciesId);
+        if (has && s.foliageSelectedSpecies.length <= 1) return s;
+        return {
+          foliageSelectedSpecies: has
+            ? s.foliageSelectedSpecies.filter((x) => x !== speciesId)
+            : [...s.foliageSelectedSpecies, speciesId],
+        };
+      }),
     setPlacementTool: (placementTool) =>
       set({
         placementTool,
         paintTool: placementTool ? 'off' : get().paintTool,
         walkablePaintTool: placementTool ? 'off' : get().walkablePaintTool,
         terrainBrushMode: placementTool ? 'off' : get().terrainBrushMode,
+        foliageBrushMode: placementTool ? 'off' : get().foliageBrushMode,
       }),
     setPlacePropKind: (kind) =>
       get().setPlacementTool(kind ? { kind: 'prop', propKind: kind } : null),
@@ -704,7 +763,9 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     beginTransformDrag: () => {
       lastCoalesceKey = null;
       lastCoalesceAt = 0;
-      set({ transformDragStartMod: deepClone(get().mod) });
+      // `mod` is replaced immutably by mutateMod / commit*, so storing the reference avoids
+      // an expensive full-mod JSON deepClone on every drag start (#1544/#1546).
+      set({ transformDragStartMod: get().mod });
     },
 
     endTransformDrag: () => {
@@ -713,11 +774,9 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         set({ terrainFlattenTarget: null });
         return;
       }
-      const before = JSON.stringify(transformDragStartMod);
-      const after = JSON.stringify(mod);
       lastCoalesceKey = null;
       lastCoalesceAt = 0;
-      if (before !== after) {
+      if (transformDragStartMod !== mod) {
         set({
           history: [...history.slice(-(MAX_UNDO_HISTORY - 1)), transformDragStartMod],
           future: [],
@@ -1117,6 +1176,27 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       }, false);
     },
 
+    commitWalkableArea: (area) => {
+      const { mod, selectedSceneId, history } = get();
+      const idx = mod.scenes.findIndex((s) => s.id === selectedSceneId);
+      if (idx < 0) return;
+      const nextScenes = mod.scenes.slice();
+      const prevScene = nextScenes[idx];
+      const nextScene = { ...prevScene };
+      if (area) nextScene.walkableArea = area;
+      else delete nextScene.walkableArea;
+      nextScenes[idx] = nextScene;
+      const nextMod: ModPackage = { ...mod, scenes: nextScenes };
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      set({
+        mod: nextMod,
+        dirty: true,
+        history: [...history.slice(-(MAX_UNDO_HISTORY - 1)), mod],
+        future: [],
+      });
+    },
+
     clearWalkableEdits: () => {
       const sceneId = get().selectedSceneId;
       get().mutateMod((draft) => {
@@ -1217,6 +1297,28 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       return resultingEdits;
     },
 
+    commitTerrainEdits: (edits) => {
+      const { mod, selectedSceneId, history } = get();
+      const idx = mod.scenes.findIndex((s) => s.id === selectedSceneId);
+      if (idx < 0) return;
+      const nextScenes = mod.scenes.slice();
+      const prevScene = nextScenes[idx];
+      const nextScene = { ...prevScene };
+      if (edits && hasAnyTerrainEdits(edits)) nextScene.terrainEdits = edits;
+      else delete nextScene.terrainEdits;
+      nextScenes[idx] = nextScene;
+      const nextMod: ModPackage = { ...mod, scenes: nextScenes };
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      set({
+        mod: nextMod,
+        dirty: true,
+        history: [...history.slice(-(MAX_UNDO_HISTORY - 1)), mod],
+        future: [],
+        terrainFlattenTarget: null,
+      });
+    },
+
     setTerrainTileRepeat: (repeat) => {
       const clamped = Math.max(2, Math.min(48, Math.round(repeat)));
       const sceneId = get().selectedSceneId;
@@ -1274,6 +1376,36 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         const scene = draft.scenes.find((s) => s.id === sceneId);
         if (!scene?.terrainEdits) return;
         delete scene.terrainEdits;
+      });
+    },
+
+    commitFoliageConfig: (foliage) => {
+      const { mod, selectedSceneId, history } = get();
+      const idx = mod.scenes.findIndex((s) => s.id === selectedSceneId);
+      if (idx < 0) return;
+      const nextScenes = mod.scenes.slice();
+      const prevScene = nextScenes[idx];
+      const nextScene = { ...prevScene };
+      if (foliage && hasAnyFoliage(foliage)) nextScene.foliage = foliage;
+      else delete nextScene.foliage;
+      nextScenes[idx] = nextScene;
+      const nextMod: ModPackage = { ...mod, scenes: nextScenes };
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      set({
+        mod: nextMod,
+        dirty: true,
+        history: [...history.slice(-(MAX_UNDO_HISTORY - 1)), mod],
+        future: [],
+      });
+    },
+
+    clearFoliage: () => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.foliage) return;
+        delete scene.foliage;
       });
     },
 

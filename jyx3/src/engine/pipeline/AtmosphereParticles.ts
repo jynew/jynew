@@ -57,11 +57,16 @@ const vertexShader = /* glsl */ `
     return fract((p3.x + p3.y) * p3.z);
   }
 
-  float sampleGroundY(vec2 xz) {
-    if (uHasGround < 0.5) return uFocus.y;
+  vec2 sampleGround(vec2 xz) {
+    if (uHasGround < 0.5) return vec2(uFocus.y, 0.0);
     vec2 huv = (xz - uGroundRect.xy) * uGroundRect.zw;
-    if (huv.x < 0.0 || huv.x > 1.0 || huv.y < 0.0 || huv.y > 1.0) return uFocus.y;
-    return textureLod(uGroundHeights, clamp(huv, uGroundBase.y, 1.0 - uGroundBase.y), 0.0).r + uGroundBase.x;
+    if (huv.x < 0.0 || huv.x > 1.0 || huv.y < 0.0 || huv.y > 1.0) return vec2(uFocus.y, 0.0);
+    vec2 s = textureLod(uGroundHeights, clamp(huv, uGroundBase.y, 1.0 - uGroundBase.y), 0.0).rg;
+    return vec2(s.r + uGroundBase.x, s.g);
+  }
+
+  float sampleGroundY(vec2 xz) {
+    return sampleGround(xz).x;
   }
 
   void main() {
@@ -91,7 +96,8 @@ const vertexShader = /* glsl */ `
       vec2 localXZ = fract((baseRnd - (uFocus.xz / span.xz)) + .5);
       local = vec3(localXZ.x, .5, localXZ.y);
       vec2 hitXZ = uFocus.xz + (localXZ - .5) * span.xz;
-      float g0 = sampleGroundY(hitXZ);
+      vec2 g0Sample = sampleGround(hitXZ);
+      float g0 = g0Sample.x;
       float ang = hash12(vec2(seed, cycle * 13.1)) * 6.2831853;
       vec2 bDir = vec2(cos(ang), sin(ang));
       float h1 = (.85 + .55 * fract(seed * 11.17)) * uSpan;
@@ -122,6 +128,10 @@ const vertexShader = /* glsl */ `
         currY = sampleGroundY(currXZ) + .04;
         extraFade = 1. - s;
       }
+      if (uHasGround > 0.5) {
+        float currShelter = max(g0Sample.y, sampleGround(currXZ).y);
+        extraFade *= 1.0 - smoothstep(0.15, 0.75, currShelter);
+      }
       world = vec3(currXZ.x, currY, currXZ.y);
     } else {
       float drift = precip ? .22 : falling ? .56 : uMode == 3 ? .075 : .14;
@@ -133,10 +143,12 @@ const vertexShader = /* glsl */ `
       local = fract((p - uFocus) / span + vec3(.5, yBias, .5));
       world = uFocus + (local - vec3(.5, yBias, .5)) * span;
       if (falling && uHasGround > 0.5) {
-        float gY = sampleGroundY(world.xz);
+        vec2 gSample = sampleGround(world.xz);
+        float gY = gSample.x;
         float pad = uMode == 6 ? 0.12 : clamp(uSize * uSizeScale * 0.55, 0.06, 0.25);
         float fadeBand = uMode == 6 ? 0.45 : 0.38;
-        extraFade = smoothstep(gY + pad * 0.35, gY + pad * 0.35 + fadeBand, world.y);
+        extraFade = smoothstep(gY + pad * 0.35, gY + pad * 0.35 + fadeBand, world.y)
+                  * (1.0 - smoothstep(0.15, 0.75, gSample.y));
       }
     }
 

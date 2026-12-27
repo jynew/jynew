@@ -66,12 +66,15 @@ export function createDefaultTerrainEdits(
   };
 }
 
+function hasOwnEntries(obj: Record<string, unknown> | undefined | null): boolean {
+  if (!obj) return false;
+  for (const _ in obj) return true;
+  return false;
+}
+
 export function hasAnyTerrainEdits(edits?: TerrainEditConfig | null): boolean {
   if (!edits) return false;
-  return (
-    Object.keys(edits.heightDeltas ?? {}).length > 0 ||
-    Object.keys(edits.splatWeights ?? {}).length > 0
-  );
+  return hasOwnEntries(edits.heightDeltas) || hasOwnEntries(edits.splatWeights);
 }
 
 function terrainKey(gx: number, gz: number): string {
@@ -94,6 +97,79 @@ function getEffectiveBounds(edits: TerrainEditConfig): TerrainBounds {
 }
 
 /**
+ * Builds a dense `(gridSize + 1) x (gridSize + 1)` Float32Array height-delta table for O(1)
+ * zero-allocation bilinear sampling across tens of thousands of terrain mesh vertices.
+ */
+export function buildTerrainHeightDeltaGrid(edits: TerrainEditConfig): {
+  gridSize: number;
+  stride: number;
+  values: Float32Array;
+  bounds: TerrainBounds;
+  hasAny: boolean;
+} {
+  const N = edits.gridSize;
+  const stride = N + 1;
+  const values = new Float32Array(stride * stride);
+  const deltas = edits.heightDeltas;
+  let hasAny = false;
+  if (deltas) {
+    for (const key in deltas) {
+      const val = deltas[key];
+      if (!val) continue;
+      const comma = key.indexOf(',');
+      if (comma <= 0) continue;
+      const gx = Number(key.slice(0, comma));
+      const gz = Number(key.slice(comma + 1));
+      if (gx >= 0 && gx <= N && gz >= 0 && gz <= N) {
+        values[gz * stride + gx] = val;
+        hasAny = true;
+      }
+    }
+  }
+  return {
+    gridSize: N,
+    stride,
+    values,
+    bounds: getEffectiveBounds(edits),
+    hasAny,
+  };
+}
+
+/** O(1) zero-allocation bilinear height delta sampler backed by `buildTerrainHeightDeltaGrid`. */
+export function sampleTerrainHeightDeltaFast(
+  grid: ReturnType<typeof buildTerrainHeightDeltaGrid>,
+  worldX: number,
+  worldZ: number
+): number {
+  if (!grid.hasAny) return 0;
+  const b = grid.bounds;
+  const spanX = b.maxX - b.minX;
+  const spanZ = b.maxZ - b.minZ;
+  if (spanX <= 1e-4 || spanZ <= 1e-4) return 0;
+  const u = (worldX - b.minX) / spanX;
+  const v = (worldZ - b.minZ) / spanZ;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return 0;
+
+  const N = grid.gridSize;
+  const stride = grid.stride;
+  const fx = u * N;
+  const fz = v * N;
+  const x0 = fx <= 0 ? 0 : fx >= N ? N : fx | 0;
+  const z0 = fz <= 0 ? 0 : fz >= N ? N : fz | 0;
+  const x1 = x0 < N ? x0 + 1 : N;
+  const z1 = z0 < N ? z0 + 1 : N;
+  const tx = fx - x0;
+  const tz = fz - z0;
+
+  const vals = grid.values;
+  const r0 = z0 * stride;
+  const r1 = z1 * stride;
+  const h0 = vals[r0 + x0] * (1 - tx) + vals[r0 + x1] * tx;
+  const h1 = vals[r1 + x0] * (1 - tx) + vals[r1 + x1] * tx;
+  return h0 * (1 - tz) + h1 * tz;
+}
+
+/**
  * Bilinearly samples height delta (in meters) at world `(x, z)` from `edits.heightDeltas`.
  */
 export function sampleTerrainHeightDelta(
@@ -102,7 +178,7 @@ export function sampleTerrainHeightDelta(
   worldZ: number
 ): number {
   const deltas = edits.heightDeltas;
-  if (!deltas || Object.keys(deltas).length === 0) return 0;
+  if (!hasOwnEntries(deltas)) return 0;
   const b = getEffectiveBounds(edits);
   const spanX = b.maxX - b.minX;
   const spanZ = b.maxZ - b.minZ;
@@ -139,12 +215,18 @@ export function sampleTerrainHeightDelta(
 export function applyTerrainBrushStroke(
   edits: TerrainEditConfig,
   input: TerrainBrushStrokeInput
-): { changed: boolean; affectedCells: number } {
+): {
+  changed: boolean;
+  heightChanged: boolean;
+  splatChanged: boolean;
+  affectedCells: number;
+  dirtyRect?: { minX: number; maxX: number; minZ: number; maxZ: number };
+} {
   const b = getEffectiveBounds(edits);
   const spanX = b.maxX - b.minX;
   const spanZ = b.maxZ - b.minZ;
   if (spanX <= 1e-4 || spanZ <= 1e-4) {
-    return { changed: false, affectedCells: 0 };
+    return { changed: false, heightChanged: false, splatChanged: false, affectedCells: 0 };
   }
 
   const N = edits.gridSize;
@@ -159,7 +241,7 @@ export function applyTerrainBrushStroke(
   const maxGz = clamp(Math.ceil((input.worldZ + radius - b.minZ) / stepZ), 0, N);
 
   if (minGx > maxGx || minGz > maxGz) {
-    return { changed: false, affectedCells: 0 };
+    return { changed: false, heightChanged: false, splatChanged: false, affectedCells: 0 };
   }
 
   // Snapshot neighborhoods for filter brushes (`smooth` / `blend`) so strokes are symmetric
@@ -180,6 +262,8 @@ export function applyTerrainBrushStroke(
   const activeLayer: TerrainPaintLayerId = input.layer ?? 'grass';
 
   let changed = false;
+  let heightChanged = false;
+  let splatChanged = false;
   let affectedCells = 0;
 
   for (let gz = minGz; gz <= maxGz; gz++) {
@@ -205,10 +289,12 @@ export function applyTerrainBrushStroke(
           if (key in edits.heightDeltas) {
             delete edits.heightDeltas[key];
             changed = true;
+            heightChanged = true;
           }
         } else if (next !== prev) {
           edits.heightDeltas[key] = next;
           changed = true;
+          heightChanged = true;
         }
       } else if (input.mode === 'flatten') {
         const prev = edits.heightDeltas[key] ?? 0;
@@ -218,10 +304,12 @@ export function applyTerrainBrushStroke(
           if (key in edits.heightDeltas) {
             delete edits.heightDeltas[key];
             changed = true;
+            heightChanged = true;
           }
         } else if (next !== prev) {
           edits.heightDeltas[key] = next;
           changed = true;
+          heightChanged = true;
         }
       } else if (input.mode === 'smooth' && prevHeights) {
         let sum = 0;
@@ -244,10 +332,12 @@ export function applyTerrainBrushStroke(
           if (key in edits.heightDeltas) {
             delete edits.heightDeltas[key];
             changed = true;
+            heightChanged = true;
           }
         } else if (next !== prev) {
           edits.heightDeltas[key] = next;
           changed = true;
+          heightChanged = true;
         }
       } else if (input.mode === 'paint') {
         const cur = { ...(edits.splatWeights[key] ?? {}) };
@@ -279,6 +369,7 @@ export function applyTerrainBrushStroke(
         if (Object.keys(cleaned).length > 0) {
           edits.splatWeights[key] = cleaned;
           changed = true;
+          splatChanged = true;
         }
       } else if (input.mode === 'blend' && prevSplats) {
         const alpha = clamp(strength * 0.7 * falloff, 0, 1);
@@ -305,9 +396,11 @@ export function applyTerrainBrushStroke(
         if (Object.keys(next).length > 0) {
           edits.splatWeights[key] = next;
           changed = true;
+          splatChanged = true;
         } else if (key in edits.splatWeights) {
           delete edits.splatWeights[key];
           changed = true;
+          splatChanged = true;
         }
       } else if (input.mode === 'erase') {
         const decay = clamp(strength * 0.75 * falloff, 0, 1);
@@ -319,6 +412,7 @@ export function applyTerrainBrushStroke(
             edits.heightDeltas[key] = nextH;
           }
           changed = true;
+          heightChanged = true;
         }
         if (key in edits.splatWeights) {
           const nextW: Record<string, number> = {};
@@ -332,12 +426,26 @@ export function applyTerrainBrushStroke(
             edits.splatWeights[key] = nextW;
           }
           changed = true;
+          splatChanged = true;
         }
       }
     }
   }
 
-  return { changed, affectedCells };
+  return {
+    changed,
+    heightChanged,
+    splatChanged,
+    affectedCells,
+    dirtyRect: changed
+      ? {
+          minX: input.worldX - radius - stepX * 2,
+          maxX: input.worldX + radius + stepX * 2,
+          minZ: input.worldZ - radius - stepZ * 2,
+          maxZ: input.worldZ + radius + stepZ * 2,
+        }
+      : undefined,
+  };
 }
 
 /**

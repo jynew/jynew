@@ -3012,6 +3012,54 @@ public static class Jyx3GltfSceneExporter
         }
         sb.Append($"  \"navObstacles\": [\n{string.Join(",\n", navObsJson)}\n  ],\n");
 
+        // Invisible overhead roof weather blockers (MeshRenderer disabled, BoxCollider/SphereCollider enabled under Roof)
+        var weatherBlockerJson = new List<string>();
+        foreach (var col in UnityEngine.Object.FindObjectsOfType<Collider>(true))
+        {
+            if (col == null || !col.enabled || !col.gameObject.activeInHierarchy) continue;
+            var mr = col.GetComponent<MeshRenderer>();
+            if (mr != null && mr.enabled) continue;
+            string p = GetTransformPath(col.transform);
+            bool isRoofPath = p.IndexOf("/Roof", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                              col.gameObject.name.IndexOf("Roof", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!isRoofPath) continue;
+            if (col is BoxCollider bc)
+            {
+                Vector3 wc = ToGltfPos(bc.transform.TransformPoint(bc.center));
+                Vector3 halfLocal = bc.size * 0.5f;
+                Vector3 ex = ToGltfPos(bc.transform.TransformVector(new Vector3(halfLocal.x, 0f, 0f)));
+                Vector3 ey = ToGltfPos(bc.transform.TransformVector(new Vector3(0f, halfLocal.y, 0f)));
+                Vector3 ez = ToGltfPos(bc.transform.TransformVector(new Vector3(0f, 0f, halfLocal.z)));
+                float hy = Mathf.Abs(ex.y) + Mathf.Abs(ey.y) + Mathf.Abs(ez.y);
+                var candidates = new[] { ex, ey, ez }
+                    .Select(v => new { v, len = Mathf.Sqrt(v.x * v.x + v.z * v.z) })
+                    .OrderByDescending(c => c.len)
+                    .ToArray();
+                float hx = candidates[0].len;
+                float hz = candidates[1].len;
+                Vector2 axisX = hx > 1e-4f ? new Vector2(candidates[0].v.x / hx, candidates[0].v.z / hx) : new Vector2(1f, 0f);
+                Vector2 axisZ = hz > 1e-4f ? new Vector2(candidates[1].v.x / hz, candidates[1].v.z / hz) : new Vector2(0f, 1f);
+                weatherBlockerJson.Add(
+                    $"    {{\"nodePath\": {EscJson(p)}, \"shape\": \"box\", \"center\": [{F(wc.x)}, {F(wc.y)}, {F(wc.z)}], \"halfExtents\": [{F(hx)}, {F(hy)}, {F(hz)}], \"axisX\": [{F(axisX.x)}, {F(axisX.y)}], \"axisZ\": [{F(axisZ.x)}, {F(axisZ.y)}]}}"
+                );
+            }
+            else if (col is SphereCollider sc)
+            {
+                Vector3 wc = ToGltfPos(sc.transform.TransformPoint(sc.center));
+                Vector3 ls = sc.transform.lossyScale;
+                float rx = Mathf.Abs(sc.radius * ls.x);
+                float rz = Mathf.Abs(sc.radius * ls.z);
+                float r = Mathf.Max(rx, rz);
+                weatherBlockerJson.Add(
+                    $"    {{\"nodePath\": {EscJson(p)}, \"shape\": \"sphere\", \"center\": [{F(wc.x)}, {F(wc.y)}, {F(wc.z)}], \"radius\": {F(r)}, \"radiusX\": {F(rx)}, \"radiusZ\": {F(rz)}}}"
+                );
+            }
+        }
+        if (weatherBlockerJson.Count > 0)
+        {
+            sb.Append($"  \"weatherBlockers\": [\n{string.Join(",\n", weatherBlockerJson)}\n  ],\n");
+        }
+
         // NavMesh triangulation for walkable clamping
         var navTri = NavMesh.CalculateTriangulation();
         if (navTri.vertices != null && navTri.vertices.Length > 0 && navTri.indices != null && navTri.indices.Length > 0)

@@ -5,12 +5,21 @@ import {
   type GridCoord,
 } from '../../core/battle/battleEngine';
 import { isStructuralFolderName } from '../../core/editor/sceneAssetCatalog';
-import type { BattleGridConfig, GridCellType, ModelStyle, SceneDef } from '../../core/schema/modSchema';
+import type {
+  BattleGridConfig,
+  GridCellType,
+  ModelStyle,
+  SceneDef,
+  TerrainPaintLayerId,
+  WalkableAreaConfig,
+} from '../../core/schema/modSchema';
 import type { CameraRig } from '../camera/CameraRig';
 import type { NavMeshPathfinder } from '../character/NavMeshPathfinder';
 import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
+import { terrainGrid } from '../pipeline/TerrainGrid';
 import type {
   EditorBatchTransformItem,
+  EditorFoliageBrushMode,
   EditorGizmoMode,
   EditorGizmoSpace,
   EditorMarqueeRect,
@@ -166,12 +175,31 @@ export class SceneEditorController {
   private walkableBrushRadius = 1.2;
   private showWalkableOverlay = false;
   private showColliders = false;
+  private walkableVisualsDirty = true;
+  private manualWalkableMesh: THREE.InstancedMesh | null = null;
+  private manualCellYCache = new Map<string, number>();
+  private manualCellYCacheSceneId = '';
 
   private terrainBrushGroup: THREE.Group;
   private terrainBrushOuterMat: THREE.MeshBasicMaterial;
   private terrainBrushFillMat: THREE.MeshBasicMaterial;
   private terrainBrushMode: EditorTerrainBrushMode = 'off';
   private terrainBrushRadius = 4;
+  private terrainBrushStrength = 0.55;
+  private terrainBrushLayer: TerrainPaintLayerId = 'dirt';
+  private cachedHoverTerrainMesh: THREE.Mesh | null = null;
+  private cachedHoverTerrainGrid: ReturnType<typeof terrainGrid> = null;
+  private cachedHoverTerrainBox = new THREE.Box3();
+
+  private foliageBrushGroup: THREE.Group;
+  private foliageBrushOuterMat: THREE.MeshBasicMaterial;
+  private foliageBrushFillMat: THREE.MeshBasicMaterial;
+  private foliageBrushMode: EditorFoliageBrushMode = 'off';
+  private foliageBrushRadius = 3.5;
+  private foliageBrushDensity = 5;
+  private foliageScaleMin = 0.75;
+  private foliageScaleMax = 1.35;
+  private foliageSpeciesIds: string[] = ['grass_short', 'flower_yellow'];
 
   private selected: SelectedEditorTarget | null = null;
   private selectedTargets: SelectedEditorTarget[] = [];
@@ -275,6 +303,49 @@ export class SceneEditorController {
     tCenter.raycast = () => {};
     this.terrainBrushGroup.add(tFill, tOuter, tCenter);
     this.scene.add(this.terrainBrushGroup);
+
+    this.foliageBrushGroup = new THREE.Group();
+    this.foliageBrushGroup.name = 'EditorFoliageBrushCursor';
+    this.foliageBrushGroup.visible = false;
+    this.foliageBrushOuterMat = new THREE.MeshBasicMaterial({
+      color: 0x22c55e,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.foliageBrushFillMat = new THREE.MeshBasicMaterial({
+      color: 0x22c55e,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const fOuter = new THREE.Mesh(
+      new THREE.RingGeometry(0.92, 1.0, 48),
+      this.foliageBrushOuterMat
+    );
+    fOuter.rotation.x = -Math.PI / 2;
+    fOuter.renderOrder = 19;
+    fOuter.raycast = () => {};
+    const fFill = new THREE.Mesh(
+      new THREE.CircleGeometry(0.92, 48),
+      this.foliageBrushFillMat
+    );
+    fFill.rotation.x = -Math.PI / 2;
+    fFill.renderOrder = 18;
+    fFill.raycast = () => {};
+    const fCenter = new THREE.Mesh(
+      new THREE.CircleGeometry(0.06, 16),
+      this.foliageBrushOuterMat
+    );
+    fCenter.rotation.x = -Math.PI / 2;
+    fCenter.renderOrder = 19;
+    fCenter.raycast = () => {};
+    this.foliageBrushGroup.add(fFill, fOuter, fCenter);
+    this.scene.add(this.foliageBrushGroup);
 
     this.placementCursorGroup = new THREE.Group();
     this.placementCursorGroup.name = 'EditorPlacementCursor';
@@ -469,6 +540,10 @@ export class SceneEditorController {
     return this.terrainBrushMode !== 'off';
   }
 
+  public isFoliageBrushActive(): boolean {
+    return this.foliageBrushMode !== 'off';
+  }
+
   public isPlaceActive(): boolean {
     return this.placeActive;
   }
@@ -484,7 +559,8 @@ export class SceneEditorController {
       !this.placeActive &&
       !this.paintActive &&
       this.walkablePaintMode === 'off' &&
-      this.terrainBrushMode === 'off';
+      this.terrainBrushMode === 'off' &&
+      this.foliageBrushMode === 'off';
     this.transformControls.enabled = allow;
     this.transformHelper.visible = allow && Boolean(this.transformControls.object);
   }
@@ -505,6 +581,9 @@ export class SceneEditorController {
     }
     if (!isEditor || this.terrainBrushMode === 'off') {
       this.terrainBrushGroup.visible = false;
+    }
+    if (!isEditor || this.foliageBrushMode === 'off') {
+      this.foliageBrushGroup.visible = false;
     }
     if (this.alignmentGrid) {
       this.alignmentGrid.visible = isEditor && this.showAlignmentGrid && !this.showBattleGrid;
@@ -578,14 +657,201 @@ export class SceneEditorController {
     return null;
   }
 
+  public getWalkablePaintMode(): EditorWalkablePaintMode {
+    return this.walkablePaintMode;
+  }
+
+  public getWalkableBrushRadius(): number {
+    return this.walkableBrushRadius;
+  }
+
+  public getTerrainBrushMode(): EditorTerrainBrushMode {
+    return this.terrainBrushMode;
+  }
+
+  public getTerrainBrushRadius(): number {
+    return this.terrainBrushRadius;
+  }
+
+  public getTerrainBrushStrength(): number {
+    return this.terrainBrushStrength;
+  }
+
+  public getTerrainBrushLayer(): TerrainPaintLayerId {
+    return this.terrainBrushLayer;
+  }
+
+  public getFoliageBrushMode(): EditorFoliageBrushMode {
+    return this.foliageBrushMode;
+  }
+
+  public getFoliageBrushRadius(): number {
+    return this.foliageBrushRadius;
+  }
+
+  public getFoliageBrushDensity(): number {
+    return this.foliageBrushDensity;
+  }
+
+  public getFoliageScaleRange(): { min: number; max: number } {
+    return { min: this.foliageScaleMin, max: this.foliageScaleMax };
+  }
+
+  public getFoliageSpeciesIds(): string[] {
+    return this.foliageSpeciesIds;
+  }
+
+  public setFoliageBrushMode(
+    mode: EditorFoliageBrushMode,
+    radius: number,
+    isEditor: boolean,
+    opts?: {
+      density?: number;
+      scaleMin?: number;
+      scaleMax?: number;
+      speciesIds?: string[];
+    }
+  ): void {
+    this.isEditorActive = isEditor;
+    this.foliageBrushMode = mode;
+    this.foliageBrushRadius = Math.max(0.8, Math.min(20, radius));
+    if (typeof opts?.density === 'number' && Number.isFinite(opts.density)) {
+      this.foliageBrushDensity = Math.max(1, Math.min(10, opts.density));
+    }
+    if (typeof opts?.scaleMin === 'number' && Number.isFinite(opts.scaleMin)) {
+      this.foliageScaleMin = Math.max(0.3, Math.min(2.5, opts.scaleMin));
+    }
+    if (typeof opts?.scaleMax === 'number' && Number.isFinite(opts.scaleMax)) {
+      this.foliageScaleMax = Math.max(this.foliageScaleMin, Math.min(3.0, opts.scaleMax));
+    }
+    if (Array.isArray(opts?.speciesIds) && opts.speciesIds.length > 0) {
+      this.foliageSpeciesIds = opts.speciesIds.slice();
+    }
+    this.foliageBrushGroup.scale.setScalar(this.foliageBrushRadius);
+    const hex = mode === 'erase' ? 0xf43f5e : 0x22c55e;
+    this.foliageBrushOuterMat.color.setHex(hex);
+    this.foliageBrushFillMat.color.setHex(hex);
+    if (mode === 'off' || !isEditor) {
+      this.foliageBrushGroup.visible = false;
+    }
+    this.syncGizmoAvailability();
+  }
+
+  public updateFoliageBrushHover(
+    raycaster: THREE.Raycaster,
+    terrainMesh: THREE.Mesh | null,
+    pickableFloor: THREE.Object3D | null,
+    groundPlane: THREE.Plane
+  ): { x: number; y: number; z: number } | null {
+    if (this.foliageBrushMode === 'off') {
+      this.foliageBrushGroup.visible = false;
+      return null;
+    }
+    let pt: { x: number; y: number; z: number } | null = null;
+    if (terrainMesh) {
+      // Reuse fast O(1) heightfield raymarch on terrain meshes
+      if (this.cachedHoverTerrainMesh !== terrainMesh) {
+        this.cachedHoverTerrainMesh = terrainMesh;
+        this.cachedHoverTerrainGrid = terrainGrid(terrainMesh);
+        this.cachedHoverTerrainBox.setFromObject(terrainMesh);
+        this.cachedHoverTerrainBox.min.y -= 18;
+        this.cachedHoverTerrainBox.max.y += 28;
+      }
+      const grid = this.cachedHoverTerrainGrid;
+      if (grid) {
+        const ray = raycaster.ray;
+        const entry = new THREE.Vector3();
+        if (ray.intersectBox(this.cachedHoverTerrainBox, entry)) {
+          const tStart = Math.max(0, entry.distanceTo(ray.origin) - 1);
+          const diag = this.cachedHoverTerrainBox.min.distanceTo(this.cachedHoverTerrainBox.max);
+          const tEnd = tStart + diag + 4;
+          const steps = 64;
+          const dt = (tEnd - tStart) / steps;
+          let prevT = tStart;
+          let prevAbove = true;
+          const sampleP = new THREE.Vector3();
+          for (let i = 0; i <= steps; i++) {
+            const t = tStart + i * dt;
+            sampleP.copy(ray.origin).addScaledVector(ray.direction, t);
+            const gy = grid.sample(sampleP.x, sampleP.z);
+            const above = gy === null ? true : sampleP.y >= gy;
+            if (gy !== null && !above && prevAbove && i > 0) {
+              let lo = prevT;
+              let hi = t;
+              for (let k = 0; k < 7; k++) {
+                const mid = (lo + hi) * 0.5;
+                sampleP.copy(ray.origin).addScaledVector(ray.direction, mid);
+                const my = grid.sample(sampleP.x, sampleP.z);
+                if (my !== null && sampleP.y < my) hi = mid;
+                else lo = mid;
+              }
+              const hitT = (lo + hi) * 0.5;
+              sampleP.copy(ray.origin).addScaledVector(ray.direction, hitT);
+              const fy = grid.sample(sampleP.x, sampleP.z);
+              pt = {
+                x: Number(sampleP.x.toFixed(3)),
+                y: Number((fy ?? sampleP.y).toFixed(3)),
+                z: Number(sampleP.z.toFixed(3)),
+              };
+              break;
+            }
+            prevT = t;
+            prevAbove = above;
+          }
+        }
+      }
+    }
+    if (!pt) {
+      pt = this.raycastPlacementPoint(raycaster, pickableFloor, groundPlane);
+    }
+    if (pt) {
+      this.foliageBrushGroup.position.set(pt.x, pt.y + 0.14, pt.z);
+      this.foliageBrushGroup.scale.setScalar(this.foliageBrushRadius);
+      this.foliageBrushGroup.visible = true;
+      return pt;
+    }
+    this.foliageBrushGroup.visible = false;
+    return null;
+  }
+
+  public needsWalkableOrColliderVisuals(): boolean {
+    return (
+      this.isEditorActive &&
+      (this.showWalkableOverlay || this.showColliders || this.walkablePaintMode !== 'off')
+    );
+  }
+
+  public markWalkableVisualsDirty(): void {
+    this.walkableVisualsDirty = true;
+  }
+
+  public isWalkableVisualsDirty(): boolean {
+    return this.walkableVisualsDirty;
+  }
+
+  public clearHoverTerrainCache(): void {
+    this.cachedHoverTerrainMesh = null;
+    this.cachedHoverTerrainGrid = null;
+    this.manualCellYCache.clear();
+    this.manualCellYCacheSceneId = '';
+  }
+
   public setTerrainBrushMode(
     mode: EditorTerrainBrushMode,
     radius: number,
-    isEditor: boolean
+    isEditor: boolean,
+    strength?: number,
+    layer?: TerrainPaintLayerId
   ): void {
     this.isEditorActive = isEditor;
     this.terrainBrushMode = mode;
     this.terrainBrushRadius = Math.max(0.6, radius);
+    if (typeof strength === 'number' && Number.isFinite(strength)) {
+      this.terrainBrushStrength = Math.max(0.05, Math.min(1, strength));
+    }
+    if (layer) {
+      this.terrainBrushLayer = layer;
+    }
     this.terrainBrushGroup.scale.setScalar(this.terrainBrushRadius);
 
     const colorMap: Record<EditorTerrainBrushMode, number> = {
@@ -618,9 +884,59 @@ export class SceneEditorController {
     }
     let pt: THREE.Vector3 | null = null;
     if (terrainMesh) {
-      const hits = raycaster.intersectObject(terrainMesh, false);
-      if (hits.length > 0) {
-        pt = hits[0].point;
+      if (this.cachedHoverTerrainMesh !== terrainMesh) {
+        this.cachedHoverTerrainMesh = terrainMesh;
+        this.cachedHoverTerrainGrid = terrainGrid(terrainMesh);
+        this.cachedHoverTerrainBox.setFromObject(terrainMesh);
+        this.cachedHoverTerrainBox.min.y -= 18;
+        this.cachedHoverTerrainBox.max.y += 28;
+      }
+      const grid = this.cachedHoverTerrainGrid;
+      if (grid) {
+        // Fast O(1) raymarch against the regular terrain height grid instead of intersecting
+        // 73k+ triangles on every pointermove (fixes #1546 terrain brush stutter on world maps).
+        const ray = raycaster.ray;
+        const entry = new THREE.Vector3();
+        if (ray.intersectBox(this.cachedHoverTerrainBox, entry)) {
+          const tStart = Math.max(0, entry.distanceTo(ray.origin) - 1);
+          const diag = this.cachedHoverTerrainBox.min.distanceTo(this.cachedHoverTerrainBox.max);
+          const tEnd = tStart + diag + 4;
+          const steps = 64;
+          const dt = (tEnd - tStart) / steps;
+          let prevT = tStart;
+          let prevAbove = true;
+          const sampleP = new THREE.Vector3();
+          for (let i = 0; i <= steps; i++) {
+            const t = tStart + i * dt;
+            sampleP.copy(ray.origin).addScaledVector(ray.direction, t);
+            const gy = grid.sample(sampleP.x, sampleP.z);
+            const above = gy === null ? true : sampleP.y >= gy;
+            if (gy !== null && !above && prevAbove && i > 0) {
+              // Binary refine to sub-centimeter accuracy
+              let lo = prevT;
+              let hi = t;
+              for (let k = 0; k < 7; k++) {
+                const mid = (lo + hi) * 0.5;
+                sampleP.copy(ray.origin).addScaledVector(ray.direction, mid);
+                const my = grid.sample(sampleP.x, sampleP.z);
+                if (my !== null && sampleP.y < my) hi = mid;
+                else lo = mid;
+              }
+              const hitT = (lo + hi) * 0.5;
+              sampleP.copy(ray.origin).addScaledVector(ray.direction, hitT);
+              const fy = grid.sample(sampleP.x, sampleP.z);
+              pt = new THREE.Vector3(sampleP.x, fy ?? sampleP.y, sampleP.z);
+              break;
+            }
+            prevT = t;
+            prevAbove = above;
+          }
+        }
+      } else {
+        const hits = raycaster.intersectObject(terrainMesh, false);
+        if (hits.length > 0) {
+          pt = hits[0].point;
+        }
       }
     }
     if (!pt) {
@@ -647,6 +963,8 @@ export class SceneEditorController {
     nav: NavMeshPathfinder | null,
     sceneDef: SceneDef | null
   ): void {
+    this.walkableVisualsDirty = false;
+    this.manualWalkableMesh = null;
     while (this.colliderWireframeGroup.children.length > 0) {
       const ch = this.colliderWireframeGroup.children[0];
       this.colliderWireframeGroup.remove(ch);
@@ -658,6 +976,10 @@ export class SceneEditorController {
       disposeObjectSubtree(ch);
     }
     if (!nav || !sceneDef) return;
+    if (this.manualCellYCacheSceneId !== sceneDef.id) {
+      this.manualCellYCache.clear();
+      this.manualCellYCacheSceneId = sceneDef.id;
+    }
 
     // 1. Live Obstacle Collider Wireframes (moved/placed walls, props & active doors)
     const activeObstacles = nav.getActiveObstacles();
@@ -793,18 +1115,48 @@ export class SceneEditorController {
     }
 
     // Dedicated crisp high-contrast layer for manually painted walkable (cyan) & blocked (red) cells
-    if (manualCfg?.cells) {
-      const manualDraw: Array<{ x: number; y: number; z: number; color: number }> = [];
-      for (const [key, val] of Object.entries(manualCfg.cells)) {
-        const [gxStr, gzStr] = key.split(',');
-        const gx = Number(gxStr);
-        const gz = Number(gzStr);
-        if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
-        const wx = (gx + 0.5) * csManual;
-        const wz = (gz + 0.5) * csManual;
+    this.updateManualWalkableVisual(nav, sceneDef, manualCfg);
+  }
+
+  /**
+   * Incrementally updates ONLY the manually painted walkable/blocked overlay cells without
+   * rebuilding the base NavMesh overlay or re-sampling unchanged cells (fixes #1544 drag stutter).
+   */
+  public updateManualWalkableVisual(
+    nav: NavMeshPathfinder | null,
+    sceneDef: SceneDef | null,
+    manualCfg: WalkableAreaConfig | null | undefined,
+    hintY?: number
+  ): void {
+    if (this.manualWalkableMesh) {
+      this.walkableOverlayGroup.remove(this.manualWalkableMesh);
+      disposeObjectSubtree(this.manualWalkableMesh);
+      this.manualWalkableMesh = null;
+    }
+    if (!nav || !sceneDef || !manualCfg?.cells) return;
+    if (this.manualCellYCacheSceneId !== sceneDef.id) {
+      this.manualCellYCache.clear();
+      this.manualCellYCacheSceneId = sceneDef.id;
+    }
+    const csManual = manualCfg.cellSize ?? 1.0;
+    const refY = hintY ?? manualCfg.defaultY ?? sceneDef.spawnPoint.y ?? 0;
+    const entries = Object.entries(manualCfg.cells);
+    if (entries.length === 0) return;
+
+    const manualDraw: Array<{ x: number; y: number; z: number; color: number }> = [];
+    for (const [key, val] of entries) {
+      const comma = key.indexOf(',');
+      if (comma <= 0) continue;
+      const gx = Number(key.slice(0, comma));
+      const gz = Number(key.slice(comma + 1));
+      if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
+      const wx = (gx + 0.5) * csManual;
+      const wz = (gz + 0.5) * csManual;
+      let baseY = this.manualCellYCache.get(key);
+      if (baseY === undefined) {
         const floorY = nav.sampleFloorHeight(wx, refY, wz);
         const navHit = val === 'walkable' ? nav.sampleAt(wx, wz, refY) : null;
-        const baseY =
+        baseY =
           floorY !== null
             ? navHit?.inside
               ? Math.max(floorY, navHit.y)
@@ -812,43 +1164,45 @@ export class SceneEditorController {
             : navHit?.inside
               ? navHit.y
               : manualCfg.defaultY ?? refY;
-        manualDraw.push({
-          x: wx,
-          y: baseY + 0.22,
-          z: wz,
-          color: val === 'blocked' ? 0xef4444 : 0x06b6d4,
-        });
+        this.manualCellYCache.set(key, baseY);
       }
-      if (manualDraw.length > 0) {
-        const mGeo = new THREE.PlaneGeometry(csManual * 0.92, csManual * 0.92);
-        mGeo.rotateX(-Math.PI / 2);
-        const mMat = new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0.72,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -4,
-          polygonOffsetUnits: -4,
-        });
-        const mInst = new THREE.InstancedMesh(mGeo, mMat, manualDraw.length);
-        mInst.raycast = () => {};
-        mInst.renderOrder = 12;
-        const mat4 = new THREE.Matrix4();
-        const col = new THREE.Color();
-        for (let i = 0; i < manualDraw.length; i++) {
-          const c = manualDraw[i];
-          mat4.makeTranslation(c.x, c.y, c.z);
-          mInst.setMatrixAt(i, mat4);
-          col.setHex(c.color);
-          mInst.setColorAt(i, col);
-        }
-        mInst.instanceMatrix.needsUpdate = true;
-        if (mInst.instanceColor) mInst.instanceColor.needsUpdate = true;
-        this.walkableOverlayGroup.add(mInst);
-      }
+      manualDraw.push({
+        x: wx,
+        y: baseY + 0.22,
+        z: wz,
+        color: val === 'blocked' ? 0xef4444 : 0x06b6d4,
+      });
     }
+    if (manualDraw.length === 0) return;
+
+    const mGeo = new THREE.PlaneGeometry(csManual * 0.92, csManual * 0.92);
+    mGeo.rotateX(-Math.PI / 2);
+    const mMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const mInst = new THREE.InstancedMesh(mGeo, mMat, manualDraw.length);
+    mInst.raycast = () => {};
+    mInst.renderOrder = 12;
+    const mat4 = new THREE.Matrix4();
+    const col = new THREE.Color();
+    for (let i = 0; i < manualDraw.length; i++) {
+      const c = manualDraw[i];
+      mat4.makeTranslation(c.x, c.y, c.z);
+      mInst.setMatrixAt(i, mat4);
+      col.setHex(c.color);
+      mInst.setColorAt(i, col);
+    }
+    mInst.instanceMatrix.needsUpdate = true;
+    if (mInst.instanceColor) mInst.instanceColor.needsUpdate = true;
+    this.manualWalkableMesh = mInst;
+    this.walkableOverlayGroup.add(mInst);
   }
 
   public setGizmoMode(mode: EditorGizmoMode): void {
@@ -1179,12 +1533,23 @@ export class SceneEditorController {
     }
 
     for (const r of resolved) {
+      // Count descendants capped at 257 so massive container groups (e.g. TerrainTrees with 3,088
+      // children) don't run BoxHelper.update() across thousands of meshes every frame (#1546).
+      let descCount = 0;
+      const stack: THREE.Object3D[] = [r.obj];
+      while (stack.length > 0 && descCount <= 256) {
+        const cur = stack.pop()!;
+        descCount++;
+        for (let i = 0; i < cur.children.length; i++) stack.push(cur.children[i]);
+      }
+      if (descCount > 256) continue;
       const b = new THREE.Box3().setFromObject(r.obj);
       if (!b.isEmpty()) {
         const helper = new THREE.BoxHelper(
           r.obj,
           r.target.kind === 'sceneNode' ? 0x38bdf8 : 0xfbbf24
         );
+        helper.userData._jyx3HeavyTarget = descCount > 64;
         this.scene.add(helper);
         this.selectionBoxes.push(helper);
       }
@@ -1313,8 +1678,9 @@ export class SceneEditorController {
     this.selectionBoxes = [];
   }
 
-  public updateSelectionBox(): void {
+  public updateSelectionBox(force = false): void {
     for (const box of this.selectionBoxes) {
+      if (!force && !this.gizmoDragging && box.userData._jyx3HeavyTarget) continue;
       box.update();
     }
   }
@@ -1478,6 +1844,10 @@ export class SceneEditorController {
     groundPlane: THREE.Plane,
     opts?: { glbRoot?: THREE.Object3D | null; allowSceneNodePicking?: boolean; additive?: boolean }
   ): void {
+    if (this.foliageBrushMode !== 'off') {
+      return;
+    }
+
     if (this.walkablePaintMode !== 'off') {
       const pt = this.raycastPlacementPoint(raycaster, pickableFloor, groundPlane);
       if (pt) {
@@ -1599,6 +1969,8 @@ export class SceneEditorController {
     this.walkableBrushMat.dispose();
     this.scene.remove(this.terrainBrushGroup);
     disposeObjectSubtree(this.terrainBrushGroup);
+    this.scene.remove(this.foliageBrushGroup);
+    disposeObjectSubtree(this.foliageBrushGroup);
     this.scene.remove(this.walkableOverlayGroup);
     disposeObjectSubtree(this.walkableOverlayGroup);
     this.scene.remove(this.colliderWireframeGroup);

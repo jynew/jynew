@@ -496,6 +496,9 @@ export class CharacterController {
         }
       }
     }
+    const prevX = this.pos.x;
+    const prevY = this.pos.y;
+    const prevZ = this.pos.z;
     this.pos.set(targetX, targetY, targetZ);
     if (pos.rotY !== undefined) {
       this.rotY = pos.rotY;
@@ -505,6 +508,13 @@ export class CharacterController {
     this.isScriptedAutoWalk = false;
     this.refreshPathVisual();
     this.syncTransform();
+    const jumpSq =
+      (targetX - prevX) * (targetX - prevX) +
+      (targetY - prevY) * (targetY - prevY) +
+      (targetZ - prevZ) * (targetZ - prevZ);
+    if (jumpSq > 6.25) {
+      this.gltfHandle?.resetSpringBones?.();
+    }
   }
 
   private analogSprint = false;
@@ -677,7 +687,7 @@ export class CharacterController {
     return true;
   }
 
-  public gltfHandleUpdateOnly(dt: number, elapsed = 0): void {
+  public gltfHandleUpdateOnly(dt: number, elapsed = 0, windStrength?: number): void {
     const isProne = this.cutsceneAnim === 'laying' || this.cutsceneAnim === 'faint';
     const angleDiff = Math.atan2(
       Math.sin(this.targetRotY - this.rotY),
@@ -703,7 +713,7 @@ export class CharacterController {
         this.gltfHandle.play('idle');
       }
     }
-    this.gltfHandle?.update(dt);
+    this.gltfHandle?.update(dt, windStrength);
     if (this.fallbackRig && !this.gltfHandle) {
       poseFigure(this.fallbackRig, elapsed, dt, 0);
     }
@@ -743,7 +753,8 @@ export class CharacterController {
     elapsed: number,
     sceneDef: SceneDef,
     cameraYaw: number,
-    ignoreManualInput = false
+    ignoreManualInput = false,
+    windStrength?: number
   ): { moved: boolean } {
     let moveX = ignoreManualInput ? 0 : this.virtualInput.x;
     let moveZ = ignoreManualInput ? 0 : this.virtualInput.y;
@@ -894,7 +905,7 @@ export class CharacterController {
       if (this.fallbackRig) poseFigure(this.fallbackRig, elapsed, dt, 0);
     }
 
-    this.gltfHandle?.update(dt);
+    this.gltfHandle?.update(dt, windStrength);
     return { moved: moving };
   }
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Jyx2WeatherBlocker } from '../core/types';
 import { isFoliageLeafMaterial } from './NativeMaterialSystem';
 
 /** World-space view of the axis-aligned height grid exported by the scene
@@ -43,6 +44,8 @@ export interface TerrainHeightField {
   base: THREE.Vector2;
   /** Optional O(1) CPU surface elevation lookup (returns null outside bounds or on empty cells). */
   sampleHeight?: (wx: number, wz: number) => number | null;
+  /** Optional O(1) CPU weather-shelter lookup (`0` = outdoor, `1` = under an invisible roof weather blocker). */
+  sampleShelter?: (wx: number, wz: number) => number;
   dispose(): void;
 }
 
@@ -110,6 +113,8 @@ export interface SceneSurfaceHeightFieldOptions {
   /** Output grid resolution (defaults to 384 for world maps, 256 otherwise). */
   resolution?: number;
   isWorldMap?: boolean;
+  /** Invisible overhead roof volumes that block rain/snow/hail & ground decals indoors. */
+  weatherBlockers?: Jyx2WeatherBlocker[] | null;
 }
 
 const EXCLUDED_SURFACE_NAME_RE =
@@ -398,14 +403,110 @@ export function buildSceneSurfaceHeightField(
   }
   if (!Number.isFinite(minValidY)) return null;
 
-  const data = new Uint16Array(count);
-  for (let i = 0; i < count; i++) {
-    const h = Number.isFinite(heights[i]) ? heights[i] : minValidY;
-    const clamped = Math.max(0, Math.min(65000, h - minValidY));
-    data[i] = THREE.DataUtils.toHalfFloat(clamped);
+  const blockers = opts.weatherBlockers ?? [];
+  const hasBlockers = blockers.length > 0;
+  let shelter: Uint8Array | null = null;
+  if (hasBlockers) {
+    shelter = new Uint8Array(count);
+    for (const b of blockers) {
+      if (!b || !Array.isArray(b.center) || b.center.length < 3) continue;
+      const cx = b.center[0];
+      const cz = b.center[2];
+      if (!Number.isFinite(cx + cz)) continue;
+      if (b.shape === 'sphere') {
+        const rx = Math.max(0.05, Number(b.radiusX ?? b.radius ?? 0));
+        const rz = Math.max(0.05, Number(b.radiusZ ?? b.radius ?? rx));
+        if (!(rx > 0 && rz > 0)) continue;
+        const iMinX = Math.max(0, Math.floor((cx - rx - minX) * invStepX));
+        const iMaxX = Math.min(side - 1, Math.floor((cx + rx - minX) * invStepX));
+        const iMinZ = Math.max(0, Math.floor((cz - rz - minZ) * invStepZ));
+        const iMaxZ = Math.min(side - 1, Math.floor((cz + rz - minZ) * invStepZ));
+        if (iMinX > iMaxX || iMinZ > iMaxZ) continue;
+        const invRx2 = 1 / (rx * rx);
+        const invRz2 = 1 / (rz * rz);
+        for (let iz = iMinZ; iz <= iMaxZ; iz++) {
+          const dz = minZ + (iz + 0.5) * stepZ - cz;
+          const dzTerm = dz * dz * invRz2;
+          if (dzTerm > 1.0001) continue;
+          const rowOff = iz * side;
+          for (let ix = iMinX; ix <= iMaxX; ix++) {
+            const dx = minX + (ix + 0.5) * stepX - cx;
+            if (dx * dx * invRx2 + dzTerm <= 1.0001) {
+              shelter[rowOff + ix] = 1;
+            }
+          }
+        }
+      } else {
+        const he = b.halfExtents;
+        if (!he || he.length < 3) continue;
+        const hx = Math.max(0.05, Math.abs(he[0]));
+        const hz = Math.max(0.05, Math.abs(he[2]));
+        let ax0 = b.axisX?.[0] ?? 1;
+        let ax1 = b.axisX?.[1] ?? 0;
+        const axLen = Math.hypot(ax0, ax1);
+        if (axLen > 1e-4) {
+          ax0 /= axLen;
+          ax1 /= axLen;
+        } else {
+          ax0 = 1;
+          ax1 = 0;
+        }
+        let az0 = b.axisZ?.[0] ?? -ax1;
+        let az1 = b.axisZ?.[1] ?? ax0;
+        const azLen = Math.hypot(az0, az1);
+        if (azLen > 1e-4) {
+          az0 /= azLen;
+          az1 /= azLen;
+        } else {
+          az0 = -ax1;
+          az1 = ax0;
+        }
+        const boundX = Math.abs(ax0) * hx + Math.abs(az0) * hz;
+        const boundZ = Math.abs(ax1) * hx + Math.abs(az1) * hz;
+        const iMinX = Math.max(0, Math.floor((cx - boundX - minX) * invStepX));
+        const iMaxX = Math.min(side - 1, Math.floor((cx + boundX - minX) * invStepX));
+        const iMinZ = Math.max(0, Math.floor((cz - boundZ - minZ) * invStepZ));
+        const iMaxZ = Math.min(side - 1, Math.floor((cz + boundZ - minZ) * invStepZ));
+        if (iMinX > iMaxX || iMinZ > iMaxZ) continue;
+        // Pad half a texel so adjacent roof boxes never leave a 1-texel seam between tiles.
+        const padX = Math.max(stepX, stepZ) * 0.35;
+        const padZ = padX;
+        for (let iz = iMinZ; iz <= iMaxZ; iz++) {
+          const dz = minZ + (iz + 0.5) * stepZ - cz;
+          const rowOff = iz * side;
+          for (let ix = iMinX; ix <= iMaxX; ix++) {
+            const dx = minX + (ix + 0.5) * stepX - cx;
+            const lx = dx * ax0 + dz * ax1;
+            const lz = dx * az0 + dz * az1;
+            if (Math.abs(lx) <= hx + padX && Math.abs(lz) <= hz + padZ) {
+              shelter[rowOff + ix] = 1;
+            }
+          }
+        }
+      }
+    }
   }
 
-  const texture = new THREE.DataTexture(data, side, side, THREE.RedFormat, THREE.HalfFloatType);
+  let texture: THREE.DataTexture;
+  if (shelter) {
+    const halfOne = THREE.DataUtils.toHalfFloat(1);
+    const data = new Uint16Array(count * 2);
+    for (let i = 0; i < count; i++) {
+      const h = Number.isFinite(heights[i]) ? heights[i] : minValidY;
+      const clamped = Math.max(0, Math.min(65000, h - minValidY));
+      data[i * 2] = THREE.DataUtils.toHalfFloat(clamped);
+      data[i * 2 + 1] = shelter[i] ? halfOne : 0;
+    }
+    texture = new THREE.DataTexture(data, side, side, THREE.RGFormat, THREE.HalfFloatType);
+  } else {
+    const data = new Uint16Array(count);
+    for (let i = 0; i < count; i++) {
+      const h = Number.isFinite(heights[i]) ? heights[i] : minValidY;
+      const clamped = Math.max(0, Math.min(65000, h - minValidY));
+      data[i] = THREE.DataUtils.toHalfFloat(clamped);
+    }
+    texture = new THREE.DataTexture(data, side, side, THREE.RedFormat, THREE.HalfFloatType);
+  }
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.wrapS = THREE.ClampToEdgeWrapping;
@@ -427,11 +528,21 @@ export function buildSceneSurfaceHeightField(
     const h = heights[iz * side + ix];
     return Number.isFinite(h) ? h : null;
   };
+  const sampleShelter = (wx: number, wz: number): number => {
+    if (!shelter) return 0;
+    const u = (wx - minX) * invSpanX * side - 0.5;
+    const v = (wz - minZ) * invSpanZ * side - 0.5;
+    if (u < -0.5 || v < -0.5 || u > side - 0.5 || v > side - 0.5) return 0;
+    const ix = Math.max(0, Math.min(side - 1, Math.round(u)));
+    const iz = Math.max(0, Math.min(side - 1, Math.round(v)));
+    return shelter[iz * side + ix] ? 1 : 0;
+  };
   return {
     texture,
     rect,
     base,
     sampleHeight,
+    sampleShelter,
     dispose() {
       texture.dispose();
     },

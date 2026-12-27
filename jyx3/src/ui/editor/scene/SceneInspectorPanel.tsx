@@ -24,7 +24,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { getFallbackPortraitUrl, getPortraitUrl } from '../../../assets/jyx2Assets';
-import type { ModPackage, SceneDef, SceneNodeOverride } from '../../../core/schema/modSchema';
+import {
+  isPropNonCollidableByDefault,
+  resolvePropCollidable,
+  type ModPackage,
+  type SceneDef,
+  type SceneNodeOverride,
+} from '../../../core/schema/modSchema';
 import type { SelectedEditorTarget } from '../../../engine/core/types';
 import { editorTargetKey } from '../../../store/editorStore';
 import { AudioAssetField } from '../AssetPreviewWidgets';
@@ -306,6 +312,58 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   </button>
                 </>
               )}
+              {selectedTargets.some((t) => t.kind === 'prop' || t.kind === 'sceneNode') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onMutateMod((d) => {
+                        const s = d.scenes.find((x) => x.id === scene.id);
+                        if (!s) return;
+                        for (const t of selectedTargets) {
+                          if (t.kind === 'prop') {
+                            const p = s.props.find((x) => x.id === t.id);
+                            if (p) p.collidable = true;
+                          } else if (t.kind === 'sceneNode') {
+                            s.sceneNodeOverrides ??= {};
+                            s.sceneNodeOverrides[t.id] = {
+                              ...(s.sceneNodeOverrides[t.id] ?? {}),
+                              collidable: true,
+                            };
+                          }
+                        }
+                      })
+                    }
+                    className="flex items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-950 py-1.5 text-[11px] text-emerald-300 hover:border-emerald-500"
+                  >
+                    {tr('批量开启碰撞')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onMutateMod((d) => {
+                        const s = d.scenes.find((x) => x.id === scene.id);
+                        if (!s) return;
+                        for (const t of selectedTargets) {
+                          if (t.kind === 'prop') {
+                            const p = s.props.find((x) => x.id === t.id);
+                            if (p) p.collidable = false;
+                          } else if (t.kind === 'sceneNode') {
+                            s.sceneNodeOverrides ??= {};
+                            s.sceneNodeOverrides[t.id] = {
+                              ...(s.sceneNodeOverrides[t.id] ?? {}),
+                              collidable: false,
+                            };
+                          }
+                        }
+                      })
+                    }
+                    className="flex items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-950 py-1.5 text-[11px] text-sky-300 hover:border-sky-500"
+                  >
+                    {tr('批量关闭碰撞')}
+                  </button>
+                </>
+              )}
             </div>
 
             <ComponentSection title={tr('群体世界坐标位移 (Batch Transform)')} accent="amber">
@@ -568,6 +626,27 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       )}
                     </div>
                   </Field>
+                  <label className="flex items-center gap-2 pt-1 text-stone-300">
+                    <input
+                      type="checkbox"
+                      checked={resolvePropCollidable(selectedProp)}
+                      onChange={(e) =>
+                        onMutateMod((d) => {
+                          const p = d.scenes
+                            .find((s) => s.id === scene.id)
+                            ?.props.find((x) => x.id === selectedProp.id);
+                          if (p) p.collidable = e.target.checked;
+                        })
+                      }
+                      className="accent-amber-400"
+                    />
+                    {tr('启用碰撞阻挡（阻挡角色穿行）')}
+                  </label>
+                  {selectedProp.collidable === undefined && isPropNonCollidableByDefault(selectedProp) && (
+                    <div className="text-[10px] text-stone-400">
+                      {tr('草木/花卉/水面等装饰类摆件默认不产生阻挡，勾选后可强制开启碰撞。')}
+                    </div>
+                  )}
                 </ComponentSection>
               </>
             )}
@@ -1500,6 +1579,19 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                           className="accent-sky-400"
                         />
                         {tr('Active / 在场景中显示此节点')}
+                      </label>
+                      <label className="flex items-center gap-2 text-stone-300">
+                        <input
+                          type="checkbox"
+                          checked={selectedSceneNodeOverride?.collidable !== false}
+                          onChange={(e) =>
+                            onUpdateSceneNodeOverride(selectedSceneNodePath, {
+                              collidable: e.target.checked,
+                            })
+                          }
+                          className="accent-sky-400"
+                        />
+                        {tr('启用碰撞阻挡（阻挡角色穿行）')}
                       </label>
                       <button
                         type="button"

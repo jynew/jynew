@@ -447,27 +447,46 @@ export function buildGridFromBattleMeta(
     return best;
   };
 
-  const resolveTeamSpawns = (
+  const allSpawns = meta.battleSpawns ?? [];
+  const targetGroup = battleId ? `battle${battleId}` : undefined;
+  const groupedPool = targetGroup
+    ? allSpawns.filter((sp) => sp.group === targetGroup)
+    : [];
+  const defaultPool = allSpawns.filter((sp) => sp.group === 'default' || !sp.group);
+  const findDefaultAnchor = (prefix: '0' | '1') =>
+    defaultPool.find((sp) => sp.name.trim() === prefix);
+
+  // Match V1 BattleLoader.cs FindSpawnPosition():
+  // 1) Look for explicit `battle{battleId}/{team}_{index}` slots first.
+  // 2) Otherwise only check ungrouped/default indexed slots — never steal another `battle<otherId>`
+  //    group when `battleId` is specified (only allow `allSpawns` when `battleId` is absent and no
+  //    default indexed slots or default team anchors exist, e.g. editor preview / minimal fixtures).
+  const collectExplicitTeamSlots = (
     prefix: '0' | '1',
     cellKind: 'player_spawn' | 'enemy_spawn'
   ): GridCoord[] => {
-    const allSpawns = meta.battleSpawns ?? [];
-    const targetGroup = battleId ? `battle${battleId}` : undefined;
-    const groupedPool = targetGroup
-      ? allSpawns.filter((sp) => sp.group === targetGroup)
-      : [];
-    const slotPool = groupedPool.length > 0 ? groupedPool : allSpawns;
-
-    const byIndex = new Map<number, { x: number; y: number; z: number }>();
     const re = new RegExp(`^${prefix}_(\\d+)$`);
-    for (const sp of slotPool) {
-      const m = re.exec(sp.name.trim());
-      if (!m) continue;
-      const idx = Number(m[1]);
-      if (!byIndex.has(idx)) {
-        byIndex.set(idx, { x: sp.x, y: sp.y, z: sp.z });
+    const extractIndexed = (pool: typeof allSpawns) => {
+      const byIndex = new Map<number, { x: number; y: number; z: number }>();
+      for (const sp of pool) {
+        const m = re.exec(sp.name.trim());
+        if (!m) continue;
+        const idx = Number(m[1]);
+        if (!byIndex.has(idx)) {
+          byIndex.set(idx, { x: sp.x, y: sp.y, z: sp.z });
+        }
       }
+      return byIndex;
+    };
+
+    let byIndex = groupedPool.length > 0 ? extractIndexed(groupedPool) : new Map();
+    if (byIndex.size === 0) {
+      byIndex = extractIndexed(defaultPool);
     }
+    if (byIndex.size === 0 && !targetGroup && !findDefaultAnchor(prefix)) {
+      byIndex = extractIndexed(allSpawns);
+    }
+
     const indices = Array.from(byIndex.keys()).sort((a, b) => a - b);
     const out: GridCoord[] = [];
     for (const idx of indices) {
@@ -480,34 +499,103 @@ export function buildGridFromBattleMeta(
         out.push(c);
       }
     }
-    if (out.length > 0) return out;
-
-    // Fallback to default team anchor ("0" / "1") from Level/BattlePos/<team> (matching BattleLoader.cs)
-    const teamAnchor = allSpawns.find(
-      (sp) =>
-        (sp.group === 'default' || !sp.group) && sp.name.trim() === prefix
-    );
-    if (teamAnchor) {
-      const candidates = [...validList]
-        .filter((v) => !usedSpawnKeys.has(gridKey(v.coord.col, v.coord.row)))
-        .sort(
-          (a, b) =>
-            (a.x - teamAnchor.x) ** 2 +
-            (a.z - teamAnchor.z) ** 2 -
-            ((b.x - teamAnchor.x) ** 2 + (b.z - teamAnchor.z) ** 2)
-        );
-      for (const v of candidates.slice(0, 10)) {
-        const k = gridKey(v.coord.col, v.coord.row);
-        usedSpawnKeys.add(k);
-        cells[k] = cellKind;
-        out.push(v.coord);
-      }
-    }
     return out;
   };
 
-  let playerSpawnOrder = resolveTeamSpawns('0', 'player_spawn');
-  let enemySpawnOrder = resolveTeamSpawns('1', 'enemy_spawn');
+  // Pass 1: Reserve all explicit indexed slots for both teams first, then reserve each team's
+  // primary default anchor cell before overflow expansion so tight arenas (e.g. Jyx2Battle_2)
+  // never let one team's overflow steal the opposing team's primary anchor cell.
+  let playerSpawnOrder = collectExplicitTeamSlots('0', 'player_spawn');
+  let enemySpawnOrder = collectExplicitTeamSlots('1', 'enemy_spawn');
+
+  const playerDefaultAnchor = findDefaultAnchor('0');
+  const enemyDefaultAnchor = findDefaultAnchor('1');
+
+  if (playerSpawnOrder.length === 0 && playerDefaultAnchor) {
+    const c = nearestFreeCell(
+      playerDefaultAnchor.x,
+      playerDefaultAnchor.y,
+      playerDefaultAnchor.z
+    );
+    if (c) {
+      const k = gridKey(c.col, c.row);
+      usedSpawnKeys.add(k);
+      cells[k] = 'player_spawn';
+      playerSpawnOrder.push(c);
+    }
+  }
+  if (enemySpawnOrder.length === 0 && enemyDefaultAnchor) {
+    const c = nearestFreeCell(
+      enemyDefaultAnchor.x,
+      enemyDefaultAnchor.y,
+      enemyDefaultAnchor.z
+    );
+    if (c) {
+      const k = gridKey(c.col, c.row);
+      usedSpawnKeys.add(k);
+      cells[k] = 'enemy_spawn';
+      enemySpawnOrder.push(c);
+    }
+  }
+
+  // Pass 2: Interleaved overflow expansion around default team anchors (`Level/BattlePos/0` & `1`),
+  // matching V1 BattleLoader.cs fallback for both ungrouped battles and partial battle{id} groups.
+  const MAX_PLAYER_SPAWN_SLOTS = 16;
+  const MAX_ENEMY_SPAWN_SLOTS = 48;
+  const sortCandidatesNear = (
+    anchor: { x: number; y: number; z: number } | undefined
+  ) =>
+    anchor
+      ? [...validList].sort(
+          (a, b) =>
+            (a.x - anchor.x) ** 2 +
+            (a.z - anchor.z) ** 2 -
+            ((b.x - anchor.x) ** 2 + (b.z - anchor.z) ** 2)
+        )
+      : [];
+
+  const playerCandidates = sortCandidatesNear(playerDefaultAnchor);
+  const enemyCandidates = sortCandidatesNear(enemyDefaultAnchor);
+  let pi = 0;
+  let ei = 0;
+  const takeNext = (
+    candidates: typeof validList,
+    cursor: number,
+    out: GridCoord[],
+    limit: number,
+    cellKind: 'player_spawn' | 'enemy_spawn'
+  ): { cursor: number; picked: boolean } => {
+    if (out.length >= limit) return { cursor, picked: false };
+    while (cursor < candidates.length) {
+      const v = candidates[cursor++];
+      const k = gridKey(v.coord.col, v.coord.row);
+      if (usedSpawnKeys.has(k)) continue;
+      usedSpawnKeys.add(k);
+      cells[k] = cellKind;
+      out.push(v.coord);
+      return { cursor, picked: true };
+    }
+    return { cursor, picked: false };
+  };
+  while (true) {
+    const r0 = takeNext(
+      playerCandidates,
+      pi,
+      playerSpawnOrder,
+      MAX_PLAYER_SPAWN_SLOTS,
+      'player_spawn'
+    );
+    pi = r0.cursor;
+    const r1 = takeNext(
+      enemyCandidates,
+      ei,
+      enemySpawnOrder,
+      MAX_ENEMY_SPAWN_SLOTS,
+      'enemy_spawn'
+    );
+    ei = r1.cursor;
+    if (!r0.picked && !r1.picked) break;
+  }
 
   // Fallback when battleSpawns is absent or incomplete on a scene
   if ((playerSpawnOrder.length === 0 || enemySpawnOrder.length === 0) && validList.length > 0) {

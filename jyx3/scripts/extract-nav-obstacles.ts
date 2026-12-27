@@ -40,6 +40,7 @@ interface ParsedPrefabInstance {
   id: string;
   parentTfId?: string;
   sourceGuid?: string;
+  removedComponents: string[];
   modifications: Array<{
     targetFileId: string;
     propertyPath: string;
@@ -48,6 +49,7 @@ interface ParsedPrefabInstance {
 }
 
 interface ParsedObstacle {
+  id: string;
   gid: string;
   enabled: boolean;
   shape: number;
@@ -140,10 +142,16 @@ function parseUnityYaml(filePath: string): ParsedUnityYaml {
           value: m[3].trim(),
         });
       }
+      const removedComponents: string[] = [];
+      const remBlock = /m_RemovedComponents:\s*([\s\S]*?)(?:\r?\n\s*m_SourcePrefab:|$)/.exec(d)?.[1] ?? '';
+      for (const rm of remBlock.matchAll(/fileID:\s*(\d+)/g)) {
+        removedComponents.push(rm[1]);
+      }
       prefabInstances.set(id, {
         id,
         parentTfId: parentTfId && parentTfId !== '0' ? parentTfId : undefined,
         sourceGuid,
+        removedComponents,
         modifications,
       });
     } else if (type === 'NavMeshObstacle') {
@@ -154,7 +162,7 @@ function parseUnityYaml(filePath: string): ParsedUnityYaml {
       const shape = Number(/m_Shape:\s*(\d)/.exec(d)?.[1] ?? '0');
       const extents = parseVec3(d, 'm_Extents', [0.5, 0.5, 0.5]);
       const center = parseVec3(d, 'm_Center', [0, 0, 0]);
-      obstacles.push({ gid, enabled, carve, shape, extents, center });
+      obstacles.push({ id, gid, enabled, carve, shape, extents, center });
     }
   }
 
@@ -503,6 +511,147 @@ function main(): void {
         axisX: [rnd(axisX[0]), rnd(axisX[1])],
         axisZ: [rnd(axisZ[0]), rnd(axisZ[1])],
       });
+    }
+
+    // Also extract NavMeshObstacles inherited from PrefabInstances (with scene-level overrides)
+    const extractedPaths = new Set(extracted.map((e) => e.nodePath));
+    for (const pi of unityData.prefabInstances.values()) {
+      const prefabYaml = getPrefab(pi.sourceGuid);
+      if (!prefabYaml || prefabYaml.obstacles.length === 0) continue;
+      for (const pObs of prefabYaml.obstacles) {
+        if (pi.removedComponents.includes(pObs.id)) continue;
+        let enabled = pObs.enabled;
+        let carve = pObs.carve;
+        let shape = pObs.shape;
+        const center: Vec3 = [...pObs.center];
+        const extents: Vec3 = [...pObs.extents];
+        for (const mod of pi.modifications) {
+          if (mod.targetFileId !== pObs.id) continue;
+          const v = Number(mod.value);
+          if (mod.propertyPath === 'm_Enabled') enabled = mod.value !== '0';
+          else if (mod.propertyPath === 'm_Carve') carve = mod.value !== '0';
+          else if (mod.propertyPath === 'm_Shape' && Number.isFinite(v)) shape = v;
+          else if (mod.propertyPath === 'm_Center.x' && Number.isFinite(v)) center[0] = v;
+          else if (mod.propertyPath === 'm_Center.y' && Number.isFinite(v)) center[1] = v;
+          else if (mod.propertyPath === 'm_Center.z' && Number.isFinite(v)) center[2] = v;
+          else if (mod.propertyPath === 'm_Extents.x' && Number.isFinite(v)) extents[0] = v;
+          else if (mod.propertyPath === 'm_Extents.y' && Number.isFinite(v)) extents[1] = v;
+          else if (mod.propertyPath === 'm_Extents.z' && Number.isFinite(v)) extents[2] = v;
+        }
+        if (!enabled || !carve) continue;
+        const srcGo = prefabYaml.gameObjects.get(pObs.gid);
+        const srcTf = prefabYaml.tfByGo.get(pObs.gid);
+        if (!srcGo || !srcTf) continue;
+
+        const chain: Array<{ name: string; active: boolean; pos: Vec3; rot: Quat; scl: Vec3 }> = [];
+        let pSrcTf: ParsedTransform | undefined = srcTf;
+        let guard = 0;
+        while (pSrcTf && guard++ < 20) {
+          const pSrcGo = pSrcTf.gid ? prefabYaml.gameObjects.get(pSrcTf.gid) : undefined;
+          let pName = pSrcGo?.name ?? '';
+          let pAct = pSrcGo?.active ?? true;
+          const pPos: Vec3 = [...pSrcTf.pos];
+          const pRot: Quat = [...pSrcTf.rot];
+          const pScl: Vec3 = [...pSrcTf.scl];
+          for (const mod of pi.modifications) {
+            if (mod.targetFileId === pSrcGo?.id) {
+              if (mod.propertyPath === 'm_Name') pName = mod.value;
+              else if (mod.propertyPath === 'm_IsActive') pAct = mod.value !== '0';
+            } else if (mod.targetFileId === pSrcTf.id) {
+              const v = Number(mod.value);
+              if (!Number.isFinite(v)) continue;
+              if (mod.propertyPath === 'm_LocalPosition.x') pPos[0] = v;
+              else if (mod.propertyPath === 'm_LocalPosition.y') pPos[1] = v;
+              else if (mod.propertyPath === 'm_LocalPosition.z') pPos[2] = v;
+              else if (mod.propertyPath === 'm_LocalRotation.x') pRot[0] = v;
+              else if (mod.propertyPath === 'm_LocalRotation.y') pRot[1] = v;
+              else if (mod.propertyPath === 'm_LocalRotation.z') pRot[2] = v;
+              else if (mod.propertyPath === 'm_LocalRotation.w') pRot[3] = v;
+              else if (mod.propertyPath === 'm_LocalScale.x') pScl[0] = v;
+              else if (mod.propertyPath === 'm_LocalScale.y') pScl[1] = v;
+              else if (mod.propertyPath === 'm_LocalScale.z') pScl[2] = v;
+            }
+          }
+          chain.unshift({ name: pName, active: pAct, pos: pPos, rot: pRot, scl: pScl });
+          pSrcTf = pSrcTf.fatherId ? prefabYaml.transforms.get(pSrcTf.fatherId) : undefined;
+        }
+
+        let curSceneTf = pi.parentTfId ? unityData.transforms.get(pi.parentTfId) : undefined;
+        guard = 0;
+        while (curSceneTf && guard++ < 24) {
+          const sg = curSceneTf.gid ? unityData.gameObjects.get(curSceneTf.gid) : undefined;
+          let sName = sg?.name ?? '';
+          let sAct = sg?.active ?? true;
+          const sPos: Vec3 = [...curSceneTf.pos];
+          const sRot: Quat = [...curSceneTf.rot];
+          const sScl: Vec3 = [...curSceneTf.scl];
+          if (curSceneTf.stripped && curSceneTf.prefabInstId) {
+            const spi = unityData.prefabInstances.get(curSceneTf.prefabInstId);
+            const spf = spi ? getPrefab(spi.sourceGuid ?? curSceneTf.corrGuid) : null;
+            const origTf = spf && curSceneTf.corrObjId ? spf.transforms.get(curSceneTf.corrObjId) : undefined;
+            const origGo = origTf?.gid && spf ? spf.gameObjects.get(origTf.gid) : undefined;
+            if (origGo) { sName = origGo.name; sAct = origGo.active; }
+            if (origTf) {
+              sPos[0] = origTf.pos[0]; sPos[1] = origTf.pos[1]; sPos[2] = origTf.pos[2];
+              sRot[0] = origTf.rot[0]; sRot[1] = origTf.rot[1]; sRot[2] = origTf.rot[2]; sRot[3] = origTf.rot[3];
+              sScl[0] = origTf.scl[0]; sScl[1] = origTf.scl[1]; sScl[2] = origTf.scl[2];
+            }
+            curSceneTf = spi?.parentTfId ? unityData.transforms.get(spi.parentTfId) : undefined;
+          } else {
+            curSceneTf = curSceneTf.fatherId ? unityData.transforms.get(curSceneTf.fatherId) : undefined;
+          }
+          chain.unshift({ name: sName, active: sAct, pos: sPos, rot: sRot, scl: sScl });
+        }
+
+        let worldMat = makeTrsMatrix([0, 0, 0], [0, 0, 0, 1], [1, 1, 1]);
+        let activeByDefault = true;
+        const pathParts: string[] = [];
+        for (const link of chain) {
+          worldMat = mulMat4(worldMat, makeTrsMatrix(link.pos, link.rot, link.scl));
+          if (!link.active) activeByDefault = false;
+          if (link.name) pathParts.push(link.name);
+        }
+        const nodePath = pathParts.join('/');
+        if (!nodePath || extractedPaths.has(nodePath)) continue;
+        extractedPaths.add(nodePath);
+
+        const wcUnity = transformPoint(worldMat, center);
+        const exUnity = transformVector(worldMat, [extents[0], 0, 0]);
+        const eyUnity = transformVector(worldMat, [0, extents[1], 0]);
+        const ezUnity = transformVector(worldMat, [0, 0, extents[2]]);
+        const wc: Vec3 = [-wcUnity[0], wcUnity[1], wcUnity[2]];
+        const ex: Vec3 = [-exUnity[0], exUnity[1], exUnity[2]];
+        const ey: Vec3 = [-eyUnity[0], eyUnity[1], eyUnity[2]];
+        const ez: Vec3 = [-ezUnity[0], ezUnity[1], ezUnity[2]];
+        const hy = Math.abs(ex[1]) + Math.abs(ey[1]) + Math.abs(ez[1]);
+        let axisX: [number, number] = [1, 0];
+        let axisZ: [number, number] = [0, 1];
+        let hx = 0;
+        let hz = 0;
+        if (shape === 1) {
+          const candidates = [ex, ey, ez]
+            .map((v) => ({ v, len: Math.hypot(v[0], v[2]) }))
+            .sort((a, b) => b.len - a.len);
+          hx = candidates[0].len;
+          hz = candidates[1].len;
+          if (hx > 1e-4) axisX = [candidates[0].v[0] / hx, candidates[0].v[2] / hx];
+          if (hz > 1e-4) axisZ = [candidates[1].v[0] / hz, candidates[1].v[2] / hz];
+        } else {
+          const r = Math.max(Math.hypot(ex[0], ex[2]), Math.hypot(ez[0], ez[2]));
+          hx = r;
+          hz = r;
+        }
+        extracted.push({
+          nodePath,
+          shape: shape === 1 ? 'box' : 'capsule',
+          carve: true,
+          activeByDefault,
+          center: [rnd(wc[0]), rnd(wc[1]), rnd(wc[2])],
+          halfExtents: [rnd(hx), rnd(hy), rnd(hz)],
+          axisX: [rnd(axisX[0]), rnd(axisX[1])],
+          axisZ: [rnd(axisZ[0]), rnd(axisZ[1])],
+        });
+      }
     }
 
     extracted.sort((a, b) => a.nodePath.localeCompare(b.nodePath));

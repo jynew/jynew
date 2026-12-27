@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Plus, RotateCcw, Search, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Plus, RotateCcw, Search, Sparkles, Trash2, Wind } from 'lucide-react';
 import {
   getFallbackItemIconUrl,
   getFallbackPortraitUrl,
@@ -17,7 +17,10 @@ import type {
   SkillCoverType,
   SkillDef,
   SkillVfxStyle,
+  SpringBoneConfig,
+  SpringColliderConfig,
 } from '../../core/schema/modSchema';
+import type { SpringBoneCandidate } from '../../engine/character/SpringBoneSolver';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import {
@@ -88,9 +91,60 @@ export const CharactersEditor: React.FC = () => {
   useLocale();
   const { mod, selectedCharacterId, setSelectedCharacterId, mutateMod } =
     useEditorStore();
+  const [springPanelOpen, setSpringPanelOpen] = useState(false);
+  const [inspectedBones, setInspectedBones] = useState<{
+    url: string;
+    allBones: string[];
+    candidates: SpringBoneCandidate[];
+    bodyColliders: SpringColliderConfig[];
+  }>({ url: '', allBones: [], candidates: [], bodyColliders: [] });
+  const [newSpringBoneName, setNewSpringBoneName] = useState('');
+  const [newColliderBoneName, setNewColliderBoneName] = useState('');
   const ch =
     mod.characters.find((c) => c.id === selectedCharacterId) ?? mod.characters[0];
   if (!ch) return null;
+
+  const modelUrlKey = ch.gltfUrl?.trim() ?? '';
+  const modelProfile = modelUrlKey ? mod.modelProfiles?.[modelUrlKey] : undefined;
+  const springBones = modelProfile?.springBones ?? [];
+  const springColliders = modelProfile?.springColliders ?? [];
+  const activeBoneInfo = inspectedBones.url === modelUrlKey ? inspectedBones : null;
+
+  const mutateModelSpringProfile = (
+    updater: (state: {
+      springBones: SpringBoneConfig[];
+      springColliders: SpringColliderConfig[];
+    }) => void,
+    coalesceKey?: string
+  ) => {
+    if (!modelUrlKey) return;
+    mutateMod(
+      (d) => {
+        const profiles = d.modelProfiles ?? {};
+        const prev = profiles[modelUrlKey] ?? {};
+        const nextBones = [...(prev.springBones ?? [])];
+        const nextColliders = [...(prev.springColliders ?? [])];
+        updater({ springBones: nextBones, springColliders: nextColliders });
+        const nextProfile = { ...prev };
+        if (nextBones.length > 0) nextProfile.springBones = nextBones;
+        else delete nextProfile.springBones;
+        if (nextColliders.length > 0) nextProfile.springColliders = nextColliders;
+        else delete nextProfile.springColliders;
+
+        if (Object.keys(nextProfile).length > 0) {
+          profiles[modelUrlKey] = nextProfile;
+          d.modelProfiles = profiles;
+        } else if (d.modelProfiles) {
+          delete d.modelProfiles[modelUrlKey];
+          if (Object.keys(d.modelProfiles).length === 0) {
+            delete d.modelProfiles;
+          }
+        }
+      },
+      true,
+      coalesceKey
+    );
+  };
 
   const headPrefix = mod.jyx2Meta?.assetHeadPrefix ?? 'head';
 
@@ -225,6 +279,11 @@ export const CharactersEditor: React.FC = () => {
                 preset="character"
                 height={260}
                 title={tr('角色 3D 模型预览 — {name}', { name: ch.name })}
+                springBones={springBones}
+                springColliders={springColliders}
+                onBonesInspected={(info) => {
+                  setInspectedBones({ url: modelUrlKey, ...info });
+                }}
               />
             </div>
 
@@ -342,6 +401,384 @@ export const CharactersEditor: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Spring Bone Physics (Hair / Cloth Secondary Motion, #1547) */}
+          {modelUrlKey && (
+            <div
+              data-testid="spring-bone-editor-section"
+              className="overflow-hidden rounded-2xl border border-stone-800 bg-stone-900"
+            >
+              <button
+                type="button"
+                onClick={() => setSpringPanelOpen((v) => !v)}
+                className="flex w-full items-center justify-between px-4 py-3 text-left transition hover:bg-stone-800/60"
+              >
+                <div className="flex items-center gap-2">
+                  {springPanelOpen ? (
+                    <ChevronDown className="h-4 w-4 text-emerald-400" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-stone-400" />
+                  )}
+                  <Wind className="h-4 w-4 text-emerald-400" />
+                  <span className="font-bold text-emerald-200">
+                    {tr('布料 / 头发骨骼物理 (Spring Bone)')}
+                  </span>
+                  <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
+                    {springBones.length} {tr('条骨骼链')} · {springColliders.length} {tr('个碰撞体')}
+                  </span>
+                </div>
+                <span className="text-[10px] text-stone-400">
+                  {tr('按模型路径保存在 data/model-profiles.json')}
+                </span>
+              </button>
+
+              {springPanelOpen && (
+                <div className="space-y-3 border-t border-stone-800 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] text-stone-400">
+                      {tr('为角色的头发、飘带、衣摆、披风等次级骨骼添加实时随动物理（探索、战斗与上方 3D 预览均自动生效）。')}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="spring-bone-autodetect-btn"
+                        disabled={!activeBoneInfo || activeBoneInfo.candidates.length === 0}
+                        onClick={() => {
+                          if (!activeBoneInfo) return;
+                          mutateModelSpringProfile(({ springBones: list, springColliders: cols }) => {
+                            const existingRoots = new Set(list.map((b) => b.rootBone));
+                            for (const cand of activeBoneInfo.candidates) {
+                              if (!existingRoots.has(cand.rootBone)) {
+                                list.push({ ...cand.suggestedConfig });
+                                existingRoots.add(cand.rootBone);
+                              }
+                            }
+                            if (cols.length === 0 && activeBoneInfo.bodyColliders.length > 0) {
+                              cols.push(...activeBoneInfo.bodyColliders);
+                            }
+                          });
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-emerald-500/60 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                        title={
+                          activeBoneInfo && activeBoneInfo.candidates.length > 0
+                            ? tr('检测到 {count} 条头发/布料候选骨骼链', {
+                                count: activeBoneInfo.candidates.length,
+                              })
+                            : tr('当前模型未检测到常见头发/布料命名骨骼，可在下方手动选择骨骼添加')
+                        }
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {tr('自动检测头发/衣摆骨骼')}
+                        {activeBoneInfo && activeBoneInfo.candidates.length > 0
+                          ? ` (${activeBoneInfo.candidates.length})`
+                          : ''}
+                      </button>
+                      {springBones.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mutateModelSpringProfile(({ springBones: list, springColliders: cols }) => {
+                              list.length = 0;
+                              cols.length = 0;
+                            })
+                          }
+                          className="rounded-lg border border-rose-800/60 bg-rose-950/35 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-900/50"
+                        >
+                          {tr('全部清空')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Add Spring Bone Chain Row */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeBoneInfo && activeBoneInfo.allBones.length > 0 ? (
+                      <select
+                        value={newSpringBoneName}
+                        onChange={(e) => setNewSpringBoneName(e.target.value)}
+                        className="min-w-[180px] flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-[11px] text-stone-200"
+                      >
+                        <option value="">
+                          {tr('选择起始根骨骼（共 {count} 根骨骼）…', {
+                            count: activeBoneInfo.allBones.length,
+                          })}
+                        </option>
+                        {activeBoneInfo.allBones.map((bn) => (
+                          <option key={bn} value={bn}>
+                            {bn}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={newSpringBoneName}
+                        onChange={(e) => setNewSpringBoneName(e.target.value)}
+                        placeholder={tr('输入根骨骼名称（如 Hair_Back_01 / Skirt_L_01）')}
+                        className="min-w-[180px] flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-[11px] text-stone-200"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      disabled={!newSpringBoneName.trim()}
+                      onClick={() => {
+                        const rootBone = newSpringBoneName.trim();
+                        if (!rootBone) return;
+                        mutateModelSpringProfile(({ springBones: list }) => {
+                          if (list.some((b) => b.rootBone === rootBone)) return;
+                          list.push({
+                            rootBone,
+                            stiffness: 0.85,
+                            drag: 0.45,
+                            gravity: 0.35,
+                            hitRadius: 0.03,
+                            maxAngleDeg: 60,
+                            windFactor: 0.45,
+                          });
+                        });
+                        setNewSpringBoneName('');
+                      }}
+                      className="flex items-center gap-1 rounded-lg border border-emerald-600/60 bg-emerald-600/20 px-3 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-600/30 disabled:opacity-40"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> {tr('添加骨骼链')}
+                    </button>
+                  </div>
+
+                  {/* Active Spring Bone Chains */}
+                  {springBones.length > 0 && (
+                    <div className="space-y-2">
+                      {springBones.map((sb, idx) => (
+                        <div
+                          key={`${sb.rootBone}-${idx}`}
+                          className="space-y-2 rounded-xl border border-stone-800 bg-stone-950/80 p-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-emerald-300">
+                              {sb.rootBone}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                mutateModelSpringProfile(({ springBones: list }) => {
+                                  list.splice(idx, 1);
+                                })
+                              }
+                              className="rounded border border-rose-900/60 bg-rose-950/40 px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-rose-900/50"
+                            >
+                              {tr('移除')}
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+                            {(
+                              [
+                                ['stiffness', tr('回弹刚度'), 0, 3, 0.05, (v: number) => v.toFixed(2)],
+                                ['drag', tr('阻尼'), 0.05, 0.95, 0.05, (v: number) => v.toFixed(2)],
+                                ['gravity', tr('重力'), 0, 2.5, 0.05, (v: number) => v.toFixed(2)],
+                                ['windFactor', tr('风力响应'), 0, 2.5, 0.05, (v: number) => v.toFixed(2)],
+                                ['maxAngleDeg', tr('最大摆角'), 10, 120, 5, (v: number) => `${Math.round(v)}°`],
+                                ['hitRadius', tr('碰撞半径'), 0, 0.25, 0.01, (v: number) => `${v.toFixed(2)}m`],
+                              ] as const
+                            ).map(([field, label, min, max, step, fmt]) => {
+                              const val = Number(sb[field] ?? 0);
+                              return (
+                                <label key={field} className="block text-[10px] text-stone-400">
+                                  <div className="mb-0.5 flex justify-between">
+                                    <span>{label}</span>
+                                    <span className="font-mono text-stone-200">{fmt(val)}</span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={min}
+                                    max={max}
+                                    step={step}
+                                    value={val}
+                                    onChange={(e) => {
+                                      const nextV = Number(e.target.value);
+                                      mutateModelSpringProfile(
+                                        ({ springBones: list }) => {
+                                          if (list[idx]) {
+                                            list[idx] = { ...list[idx], [field]: nextV };
+                                          }
+                                        },
+                                        `spring:${modelUrlKey}:${idx}:${field}`
+                                      );
+                                    }}
+                                    className="w-full accent-emerald-400"
+                                  />
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Body Colliders (prevent hair/cloth clipping through head/torso) */}
+                  <div className="space-y-2 border-t border-stone-800 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-stone-300">
+                        {tr('防穿模躯干碰撞体 (Body Colliders)')}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!activeBoneInfo || activeBoneInfo.bodyColliders.length === 0}
+                        onClick={() => {
+                          if (!activeBoneInfo) return;
+                          mutateModelSpringProfile(({ springColliders: cols }) => {
+                            const existing = new Set(cols.map((c) => c.boneName));
+                            for (const bc of activeBoneInfo.bodyColliders) {
+                              if (!existing.has(bc.boneName)) {
+                                cols.push({ ...bc });
+                                existing.add(bc.boneName);
+                              }
+                            }
+                          });
+                        }}
+                        className="rounded border border-sky-600/50 bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                      >
+                        {tr('自动生成头/胸碰撞体')}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {activeBoneInfo && activeBoneInfo.allBones.length > 0 ? (
+                        <select
+                          value={newColliderBoneName}
+                          onChange={(e) => setNewColliderBoneName(e.target.value)}
+                          className="min-w-[160px] flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
+                        >
+                          <option value="">{tr('选择附着骨骼（如 Head / Spine2）…')}</option>
+                          {activeBoneInfo.allBones.map((bn) => (
+                            <option key={bn} value={bn}>
+                              {bn}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          value={newColliderBoneName}
+                          onChange={(e) => setNewColliderBoneName(e.target.value)}
+                          placeholder={tr('附着骨骼名称（如 Bip001 Head）')}
+                          className="min-w-[160px] flex-1 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        disabled={!newColliderBoneName.trim()}
+                        onClick={() => {
+                          const boneName = newColliderBoneName.trim();
+                          if (!boneName) return;
+                          mutateModelSpringProfile(({ springColliders: cols }) => {
+                            cols.push({
+                              boneName,
+                              shape: 'sphere',
+                              offset: [0, 0, 0],
+                              radius: 0.12,
+                            });
+                          });
+                          setNewColliderBoneName('');
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-800 px-2.5 py-1 text-[11px] text-stone-200 hover:border-sky-500 disabled:opacity-40"
+                      >
+                        <Plus className="h-3 w-3" /> {tr('添加碰撞体')}
+                      </button>
+                    </div>
+
+                    {springColliders.length > 0 && (
+                      <div className="space-y-1.5">
+                        {springColliders.map((col, idx) => (
+                          <div
+                            key={`${col.boneName}-${idx}`}
+                            className="flex flex-wrap items-center gap-2 rounded-lg border border-stone-800 bg-stone-950/70 px-2.5 py-1.5 text-[10px]"
+                          >
+                            <span className="min-w-[100px] font-mono text-sky-300">
+                              {col.boneName}
+                            </span>
+                            <select
+                              value={col.shape}
+                              onChange={(e) => {
+                                const shape = e.target.value as 'sphere' | 'capsule';
+                                mutateModelSpringProfile(({ springColliders: cols }) => {
+                                  if (!cols[idx]) return;
+                                  cols[idx] = {
+                                    ...cols[idx],
+                                    shape,
+                                    tailOffset:
+                                      shape === 'capsule'
+                                        ? cols[idx].tailOffset ?? [0, 0.16, 0]
+                                        : undefined,
+                                  };
+                                });
+                              }}
+                              className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-stone-200"
+                            >
+                              <option value="sphere">{tr('球体')}</option>
+                              <option value="capsule">{tr('胶囊')}</option>
+                            </select>
+                            <label className="flex items-center gap-1 text-stone-400">
+                              {tr('半径')}
+                              <input
+                                type="number"
+                                step={0.01}
+                                min={0.02}
+                                max={1.0}
+                                value={col.radius}
+                                onChange={(e) => {
+                                  const radius = Math.max(0.01, Number(e.target.value) || 0.12);
+                                  mutateModelSpringProfile(
+                                    ({ springColliders: cols }) => {
+                                      if (cols[idx]) cols[idx] = { ...cols[idx], radius };
+                                    },
+                                    `spring-col:${modelUrlKey}:${idx}:r`
+                                  );
+                                }}
+                                className="w-14 rounded border border-stone-700 bg-stone-900 px-1 py-0.5 font-mono text-stone-200"
+                              />
+                            </label>
+                            <label className="flex items-center gap-1 text-stone-400">
+                              Y
+                              <input
+                                type="number"
+                                step={0.02}
+                                value={col.offset?.[1] ?? 0}
+                                onChange={(e) => {
+                                  const oy = Number(e.target.value) || 0;
+                                  mutateModelSpringProfile(
+                                    ({ springColliders: cols }) => {
+                                      if (cols[idx]) {
+                                        const prevOff = cols[idx].offset ?? [0, 0, 0];
+                                        cols[idx] = {
+                                          ...cols[idx],
+                                          offset: [prevOff[0], oy, prevOff[2]],
+                                        };
+                                      }
+                                    },
+                                    `spring-col:${modelUrlKey}:${idx}:oy`
+                                  );
+                                }}
+                                className="w-14 rounded border border-stone-700 bg-stone-900 px-1 py-0.5 font-mono text-stone-200"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                mutateModelSpringProfile(({ springColliders: cols }) => {
+                                  cols.splice(idx, 1);
+                                })
+                              }
+                              className="ml-auto rounded border border-rose-900/60 bg-rose-950/40 px-1.5 py-0.5 text-rose-300 hover:bg-rose-900/50"
+                            >
+                              {tr('删除')}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Full Attribute Grid */}
           <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">

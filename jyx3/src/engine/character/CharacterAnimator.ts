@@ -16,6 +16,10 @@ import {
   applyNativeWuxiaMaterials,
   type NativeShaderUniformRef,
 } from '../pipeline/NativeMaterialSystem';
+import {
+  createSpringBoneSolver,
+  type SpringBoneSolverHandle,
+} from './SpringBoneSolver';
 import { createCharacterWeaponController } from './WeaponMountManager';
 
 function createSoftContactShadowTexture(): THREE.CanvasTexture {
@@ -172,6 +176,11 @@ export async function loadNativeCharacter(
   let flashTimer = 0;
   let flashDur = 0.25;
   const weaponController = createCharacterWeaponController(cloned, modelUrl);
+  let springSolver: SpringBoneSolverHandle | null = createSpringBoneSolver(
+    cloned,
+    profile?.springBones,
+    profile?.springColliders
+  );
 
   const handle: AnimatedCharacterHandle = {
     group: wrapper,
@@ -226,7 +235,14 @@ export async function loadNativeCharacter(
       const tempo = sprinting && !actions.run ? 1.42 : !sprinting && !actions.walk ? 0.8 : 1;
       clip?.setEffectiveTimeScale(tempo * clampedRatio);
     },
-    update(dt: number) {
+    setSpringConfig(springBones, springColliders) {
+      springSolver?.dispose();
+      springSolver = createSpringBoneSolver(cloned, springBones, springColliders);
+    },
+    resetSpringBones() {
+      springSolver?.reset();
+    },
+    update(dt: number, windStrength?: number) {
       motion.update(dt);
       // Keep the contact patch, selection ring and gameplay root level.
       const sprint = motion.currentAnim === 'run';
@@ -234,6 +250,9 @@ export async function loadNativeCharacter(
       if (!moving) turn = 0;
       if (!source?.locomotion) posture.rotation.x = THREE.MathUtils.damp(posture.rotation.x, sprint ? 0.087 : moving ? 0.025 : 0, 14, dt);
       posture.rotation.z = THREE.MathUtils.damp(posture.rotation.z, -turn * (sprint ? 0.105 : 0.059), 12, dt);
+      if (springSolver) {
+        springSolver.update(dt, windStrength);
+      }
       if (flashTimer > 0) {
         flashTimer = Math.max(0, flashTimer - dt);
         const val = flashTimer / flashDur;

@@ -1327,6 +1327,9 @@
                 },
                 "colorTint": {
                   "type": "string"
+                },
+                "collidable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1972,6 +1975,58 @@
               "tileRepeat": {
                 "type": "number",
                 "default": 10
+              }
+            }
+          },
+          "foliage": {
+            "type": "object",
+            "properties": {
+              "layers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "speciesId": {
+                      "type": "string"
+                    },
+                    "gltfUrl": {
+                      "type": "string"
+                    },
+                    "colorTint": {
+                      "type": "string"
+                    },
+                    "instances": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "minItems": 5,
+                        "maxItems": 5
+                      },
+                      "default": []
+                    }
+                  },
+                  "required": [
+                    "speciesId"
+                  ]
+                },
+                "default": []
               }
             }
           },
@@ -2690,6 +2745,126 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "springBones": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "rootBone": {
+                  "type": "string"
+                },
+                "stiffness": {
+                  "type": "number",
+                  "default": 0.85
+                },
+                "drag": {
+                  "type": "number",
+                  "default": 0.45
+                },
+                "gravity": {
+                  "type": "number",
+                  "default": 0.35
+                },
+                "gravityDir": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "hitRadius": {
+                  "type": "number",
+                  "default": 0.03
+                },
+                "maxAngleDeg": {
+                  "type": "number",
+                  "default": 60
+                },
+                "windFactor": {
+                  "type": "number",
+                  "default": 0.4
+                },
+                "excludeEndBone": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "rootBone"
+              ]
+            }
+          },
+          "springColliders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "boneName": {
+                  "type": "string"
+                },
+                "shape": {
+                  "type": "string",
+                  "enum": [
+                    "sphere",
+                    "capsule"
+                  ],
+                  "default": "sphere"
+                },
+                "offset": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "default": [
+                    0,
+                    0,
+                    0
+                  ]
+                },
+                "radius": {
+                  "type": "number",
+                  "default": 0.12
+                },
+                "tailOffset": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "boneName"
+              ]
             }
           }
         }

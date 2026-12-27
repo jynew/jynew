@@ -342,8 +342,44 @@ export const ScenePropSchema = z.object({
   rotation: Vec3Schema.default({ x: 0, y: 0, z: 0 }),
   scale: Vec3Schema.default({ x: 1, y: 1, z: 1 }),
   colorTint: z.string().optional(),
+  /**
+   * Whether this prop blocks player movement (`true` = solid collider, `false` = walkthrough).
+   * When omitted (`undefined`), grass/flowers/foliage/water/rugs/bridges default to non-collidable
+   * while solid structures, trees, and rocks default to collidable.
+   */
+  collidable: z.boolean().optional(),
 });
 export type SceneProp = z.infer<typeof ScenePropSchema>;
+
+const NON_COLLIDABLE_PROP_NAME_RE =
+  /(?:^|[^a-z])(?:grass|tallgrass|shortgrass|seagrass|flower|flowers|wildflower|wildflowers|sunflower|bush|shrub|fern|weed|herb|plant|foliage|leaf|leaves|vine|moss|reed|lotus|lily|petal|meadow|lawn|carpet|rug|decal|shadow|water|pond|river|lake|bridge|road|path|floor|ground)(?:[^a-z]|$)|草|花|灌木|藤|苔|莲|荷|萍|叶|地毯/i;
+
+/** Returns `true` when a prop should default to walkthrough (no collision blocker) unless explicitly enabled. */
+export function isPropNonCollidableByDefault(prop: {
+  kind?: string;
+  name?: string;
+  gltfUrl?: string;
+}): boolean {
+  if (prop.kind === 'water' || prop.kind === 'bridge') return true;
+  const label = prop.name ?? '';
+  if (label && NON_COLLIDABLE_PROP_NAME_RE.test(label)) return true;
+  if (prop.gltfUrl) {
+    const base = prop.gltfUrl.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') ?? '';
+    if (base && NON_COLLIDABLE_PROP_NAME_RE.test(base)) return true;
+  }
+  return false;
+}
+
+/** Resolves effective collision state for a scene prop (explicit `collidable` always wins). */
+export function resolvePropCollidable(prop: {
+  kind?: string;
+  name?: string;
+  gltfUrl?: string;
+  collidable?: boolean;
+}): boolean {
+  if (prop.collidable !== undefined) return prop.collidable;
+  return !isPropNonCollidableByDefault(prop);
+}
 
 export const SceneNpcSchema = z.object({
   id: z.string().min(1),
@@ -490,6 +526,29 @@ export const TerrainEditConfigSchema = z.object({
 });
 export type TerrainEditConfig = z.infer<typeof TerrainEditConfigSchema>;
 
+/** Compact `[x, y, z, rotY, scale]` transform tuple for a single GPU-instanced foliage tuft. */
+export const FoliageInstanceTupleSchema = z.tuple([
+  z.number(),
+  z.number(),
+  z.number(),
+  z.number(),
+  z.number(),
+]);
+export type FoliageInstanceTuple = z.infer<typeof FoliageInstanceTupleSchema>;
+
+export const FoliageLayerSchema = z.object({
+  speciesId: z.string().min(1),
+  gltfUrl: z.string().optional(),
+  colorTint: z.string().optional(),
+  instances: z.array(FoliageInstanceTupleSchema).default([]),
+});
+export type FoliageLayer = z.infer<typeof FoliageLayerSchema>;
+
+export const SceneFoliageConfigSchema = z.object({
+  layers: z.array(FoliageLayerSchema).default([]),
+});
+export type SceneFoliageConfig = z.infer<typeof SceneFoliageConfigSchema>;
+
 export const BattleGridConfigSchema = z.object({
   cols: z.number().int().min(6).max(64).default(12),
   rows: z.number().int().min(6).max(64).default(10),
@@ -591,6 +650,7 @@ export const SceneDefSchema = z.object({
   sceneNodeOverrides: z.record(z.string(), SceneNodeOverrideSchema).optional(),
   walkableArea: WalkableAreaConfigSchema.optional(),
   terrainEdits: TerrainEditConfigSchema.optional(),
+  foliage: SceneFoliageConfigSchema.optional(),
   battleGrid: BattleGridConfigSchema.default({
     cols: 12,
     rows: 10,
@@ -1016,6 +1076,41 @@ export const ModNetworkSchema = z.object({
 });
 export type ModNetwork = z.infer<typeof ModNetworkSchema>;
 
+export const SpringColliderConfigSchema = z.object({
+  /** Bone name to attach collider to (e.g. `"Bip001 Head"`, `"Bip001 Spine2"`). */
+  boneName: z.string().min(1),
+  shape: z.enum(['sphere', 'capsule']).default('sphere'),
+  /** Offset in bone-local space `[x, y, z]` (meters). */
+  offset: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
+  /** Collider radius in meters. */
+  radius: z.number().min(0.01).max(2).default(0.12),
+  /** Capsule second endpoint offset in bone-local space `[x, y, z]`. */
+  tailOffset: z.tuple([z.number(), z.number(), z.number()]).optional(),
+});
+export type SpringColliderConfig = z.infer<typeof SpringColliderConfigSchema>;
+
+export const SpringBoneConfigSchema = z.object({
+  /** Root bone name of the dynamic chain (e.g. `"Hair_Back_01"`, `"Skirt_L_01"`). */
+  rootBone: z.string().min(1),
+  /** Return-to-rest stiffness (0..4, default 0.85). */
+  stiffness: z.number().min(0).max(4).default(0.85),
+  /** Velocity damping / drag (0..1, default 0.45). */
+  drag: z.number().min(0).max(1).default(0.45),
+  /** Gravity pull strength (0..4, default 0.35). */
+  gravity: z.number().min(0).max(4).default(0.35),
+  /** Gravity direction vector in world space (default `[0, -1, 0]`). */
+  gravityDir: z.tuple([z.number(), z.number(), z.number()]).optional(),
+  /** Collision radius of each joint tip in meters (default 0.03). */
+  hitRadius: z.number().min(0).max(0.5).default(0.03),
+  /** Maximum deflection angle from rest pose in degrees (default 60). */
+  maxAngleDeg: z.number().min(5).max(165).default(60),
+  /** Wind gust sensitivity multiplier (0..3, default 0.4). */
+  windFactor: z.number().min(0).max(3).default(0.4),
+  /** Exclude the terminal leaf bone from simulation (default false). */
+  excludeEndBone: z.boolean().optional(),
+});
+export type SpringBoneConfig = z.infer<typeof SpringBoneConfigSchema>;
+
 export const ModelProfileSchema = z.object({
   /**
    * Built-in motion bank rig whose animations drive this model (e.g. `"Heyunduo"`). The model's
@@ -1030,6 +1125,10 @@ export const ModelProfileSchema = z.object({
    * for it (it needs a `motionRig`).
    */
   sceneSkins: z.array(z.string().min(1)).optional(),
+  /** Dynamic secondary-motion bone chains (hair, ribbons, cloaks, sleeves, skirts) (#1547). */
+  springBones: z.array(SpringBoneConfigSchema).optional(),
+  /** Body sphere/capsule colliders preventing spring bones from clipping through the character. */
+  springColliders: z.array(SpringColliderConfigSchema).optional(),
 });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
 

@@ -83,6 +83,7 @@ interface ExportedMetaJson {
     useItemEventId: string;
     enterEventId: string;
     targetNodePaths?: string[];
+    nodePath?: string;
   }>;
   chests?: Array<{
     id: string;
@@ -1562,6 +1563,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
             radius: ev.radius,
             halfExtents: ev.halfExtents,
             targetNodePaths: ev.targetNodePaths ?? [],
+            nodePath: ev.nodePath,
           })),
           teleportors: exportedMeta.portals.map((tp) => {
             let matchedUnityTp: ParsedUnityScene['teleportors'][number] | undefined;
@@ -1606,6 +1608,7 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
               radius: 2.8,
               halfExtents: undefined as { x: number; z: number } | undefined,
               targetNodePaths: [] as string[],
+              nodePath: undefined as string | undefined,
             })),
             teleportors: unityParsedForPortals.teleportors.map((tp) => ({
               ...tp,
@@ -1655,6 +1658,12 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
     const triggers: SceneTrigger[] = [];
 
     for (const ev of parsed.events) {
+      // V1 LevelMaster.cs only activates event triggers under Level/Triggers/.
+      // Stray event components on Level/NPC/* or Level/Dynamic/* markers with eventIndex < 0
+      // (such as 89_lichunyuan in_point / out_point) must not be imported as live interactive NPCs.
+      if (ev.eventIndex < 0 && ev.nodePath && !ev.nodePath.startsWith('Level/Triggers/')) {
+        continue;
+      }
       const pos = toLocal(ev.x, ev.y, ev.z);
       const isValidEv = (v: string | undefined): boolean => {
         if (!v || v === '-1' || v === '-2') return false;

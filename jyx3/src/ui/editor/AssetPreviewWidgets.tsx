@@ -13,6 +13,7 @@ import {
   Square,
   Upload,
   Volume2,
+  Wind,
   X,
 } from 'lucide-react';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
@@ -36,7 +37,17 @@ import type {
   ModelStyle,
   SkillDef,
   SkillVfxLayer,
+  SpringBoneConfig,
+  SpringColliderConfig,
 } from '../../core/schema/modSchema';
+import {
+  collectModelBoneNames,
+  createSpringBoneSolver,
+  detectCandidateBodyColliders,
+  detectCandidateSpringBoneRoots,
+  type SpringBoneCandidate,
+  type SpringBoneSolverHandle,
+} from '../../engine/character/SpringBoneSolver';
 import type { Jyx2VfxCatalog } from '../../core/vfx/jyx2VfxTypes';
 import {
   getCachedJyx2VfxPrefab,
@@ -275,16 +286,43 @@ export const Model3DInteractivePreview: React.FC<{
   height?: number;
   title?: string;
   preset?: ThumbnailPreset;
-}> = ({ url, modelStyle = 'hero', height = 220, title, preset = 'prop' }) => {
+  springBones?: SpringBoneConfig[];
+  springColliders?: SpringColliderConfig[];
+  onBonesInspected?: (info: {
+    allBones: string[];
+    candidates: SpringBoneCandidate[];
+    bodyColliders: SpringColliderConfig[];
+  }) => void;
+}> = ({
+  url,
+  modelStyle = 'hero',
+  height = 220,
+  title,
+  preset = 'prop',
+  springBones,
+  springColliders,
+  onBonesInspected,
+}) => {
   useLocale();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const actionsRef = useRef<Array<{ name: string; action: THREE.AnimationAction }>>([]);
+  const loadedRootRef = useRef<THREE.Object3D | null>(null);
+  const springSolverRef = useRef<SpringBoneSolverHandle | null>(null);
+  const springCfgRef = useRef<{
+    bones?: SpringBoneConfig[];
+    colliders?: SpringColliderConfig[];
+  }>({ bones: springBones, colliders: springColliders });
+  springCfgRef.current = { bones: springBones, colliders: springColliders };
+  const onBonesInspectedRef = useRef(onBonesInspected);
+  onBonesInspectedRef.current = onBonesInspected;
   const autoRotateRef = useRef(true);
+  const testSwayRef = useRef(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoRotate, setAutoRotate] = useState(true);
+  const [testSway, setTestSway] = useState(false);
   const [clipNames, setClipNames] = useState<string[]>([]);
   const [activeClip, setActiveClip] = useState<string>('');
   const [stats, setStats] = useState<{ size: string; meshes: number } | null>(null);
@@ -292,6 +330,17 @@ export const Model3DInteractivePreview: React.FC<{
   useEffect(() => {
     autoRotateRef.current = autoRotate;
   }, [autoRotate]);
+
+  useEffect(() => {
+    testSwayRef.current = testSway;
+  }, [testSway]);
+
+  useEffect(() => {
+    const root = loadedRootRef.current;
+    if (!root) return;
+    springSolverRef.current?.dispose();
+    springSolverRef.current = createSpringBoneSolver(root, springBones, springColliders);
+  }, [springBones, springColliders]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -451,6 +500,20 @@ export const Model3DInteractivePreview: React.FC<{
           setActiveClip(preferred.name);
         }
       }
+      loadedRootRef.current = root;
+      springSolverRef.current?.dispose();
+      springSolverRef.current = createSpringBoneSolver(
+        root,
+        springCfgRef.current.bones,
+        springCfgRef.current.colliders
+      );
+      if (onBonesInspectedRef.current) {
+        onBonesInspectedRef.current({
+          allBones: collectModelBoneNames(root),
+          candidates: detectCandidateSpringBoneRoots(root),
+          bodyColliders: detectCandidateBodyColliders(root),
+        });
+      }
       setLoading(false);
     };
 
@@ -483,6 +546,7 @@ export const Model3DInteractivePreview: React.FC<{
 
     let rafId = 0;
     let prevTs = performance.now();
+    let swayPhase = 0;
     const tick = (ts: number) => {
       if (disposed) return;
       rafId = requestAnimationFrame(tick);
@@ -492,7 +556,16 @@ export const Model3DInteractivePreview: React.FC<{
         yaw += dt * 0.55;
         updateCamera();
       }
+      if (testSwayRef.current) {
+        swayPhase += dt * 3.4;
+        pivot.position.x = Math.sin(swayPhase) * 0.24;
+        pivot.rotation.y = Math.sin(swayPhase * 0.65) * 0.28;
+      } else if (pivot.position.x !== 0 || pivot.rotation.y !== 0) {
+        pivot.position.x = THREE.MathUtils.damp(pivot.position.x, 0, 10, dt);
+        pivot.rotation.y = THREE.MathUtils.damp(pivot.rotation.y, 0, 10, dt);
+      }
       mixerRef.current?.update(dt);
+      springSolverRef.current?.update(dt, testSwayRef.current ? 1.8 : 0.7);
       renderer.render(scene, camera);
     };
     rafId = requestAnimationFrame(tick);
@@ -505,6 +578,9 @@ export const Model3DInteractivePreview: React.FC<{
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerup', onUp);
       renderer.domElement.removeEventListener('wheel', onWheel);
+      springSolverRef.current?.dispose();
+      springSolverRef.current = null;
+      loadedRootRef.current = null;
       mixerRef.current?.stopAllAction();
       mixerRef.current = null;
       actionsRef.current = [];
@@ -538,6 +614,20 @@ export const Model3DInteractivePreview: React.FC<{
             <span className="hidden text-[10px] text-stone-400 sm:inline">
               {stats.size} · {stats.meshes} {t('网格')}
             </span>
+          )}
+          {springBones && springBones.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setTestSway((v) => !v)}
+              className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                testSway
+                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                  : 'border-stone-700 bg-stone-950 text-stone-400'
+              }`}
+              title={t('开启模拟晃动与风场，实时预览头发与衣摆骨骼物理')}
+            >
+              <Wind className="h-2.5 w-2.5" /> {testSway ? t('晃动中') : t('测物理')}
+            </button>
           )}
           <button
             type="button"

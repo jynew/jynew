@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {
+  buildTerrainHeightDeltaGrid,
   packTerrainSplatBuffers,
-  sampleTerrainHeightDelta,
+  sampleTerrainHeightDeltaFast,
 } from '../../core/editor/terrainBrush';
 import type { TerrainBounds, TerrainEditConfig } from '../../core/schema/modSchema';
 import { loadCachedTexture, retainSceneTextures } from '../core/AssetCache';
@@ -464,6 +465,18 @@ interface EditableTerrainState {
   texSize: number;
   uniforms: EditableTerrainUniforms;
   heightDirtyApplied: boolean;
+  lastHeightSig: string;
+}
+
+export interface ApplyTerrainEditsOptions {
+  /** World-space XZ rectangle modified by an interactive drag stamp; restricts vertex updates to that region. */
+  dirtyRect?: { minX: number; maxX: number; minZ: number; maxZ: number };
+  /** Explicit flag from a brush stroke (`false` skips vertex/normal/rockFloor work on texture-only paint). */
+  heightsDirty?: boolean;
+  /** Defer `updateRockFloor` & bounding recomputation until `pointerup` during live brush dragging. */
+  skipRockFloor?: boolean;
+  /** Force recomputing bounding volumes & rock floor after a deferred drag completes. */
+  finalize?: boolean;
 }
 
 function createPackedSplatDataTexture(texSize: number): THREE.DataTexture {
@@ -679,7 +692,26 @@ if ( uEditActive > 0.5 ) {
     texSize: initialTexSize,
     uniforms,
     heightDirtyApplied: false,
+    lastHeightSig: '',
   } satisfies EditableTerrainState;
+}
+
+function computeHeightSig(deltas?: Record<string, number> | null): string {
+  if (!deltas) return '';
+  let count = 0;
+  let sum = 0;
+  let hash = 2166136261;
+  for (const k in deltas) {
+    const v = deltas[k];
+    if (!v) continue;
+    count++;
+    sum += v;
+    for (let i = 0; i < k.length; i++) {
+      hash = Math.imul(hash ^ k.charCodeAt(i), 16777619);
+    }
+    hash = Math.imul(hash ^ Math.round(v * 1000), 16777619);
+  }
+  return count === 0 ? '' : `${count}:${hash}:${sum.toFixed(3)}`;
 }
 
 /**
@@ -688,44 +720,78 @@ if ( uEditActive > 0.5 ) {
  */
 export function applyTerrainEditsToMesh(
   terrainMesh: THREE.Mesh,
-  edits?: TerrainEditConfig | null
+  edits?: TerrainEditConfig | null,
+  opts?: ApplyTerrainEditsOptions
 ): void {
   attachEditableTerrainOverlay(terrainMesh);
   const state = terrainMesh.userData?.__jyx3TerrainEditable as EditableTerrainState | undefined;
   if (!state) return;
 
   const posAttr = terrainMesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
-  const hasHeights = Boolean(edits && Object.keys(edits.heightDeltas ?? {}).length > 0);
-  const hasSplats = Boolean(edits && Object.keys(edits.splatWeights ?? {}).length > 0);
+  const hasHeights = Boolean(edits?.heightDeltas && Object.keys(edits.heightDeltas).length > 0);
+  const hasSplats = Boolean(edits?.splatWeights && Object.keys(edits.splatWeights).length > 0);
 
-  const heightChanged = hasHeights || state.heightDirtyApplied;
-  if (posAttr && hasHeights && edits) {
+  let heightWorkNeeded = opts?.heightsDirty !== false;
+  if (heightWorkNeeded && !opts?.dirtyRect) {
+    const nextSig = hasHeights ? computeHeightSig(edits?.heightDeltas) : '';
+    if (nextSig === state.lastHeightSig && !opts?.finalize) {
+      heightWorkNeeded = false;
+    } else {
+      state.lastHeightSig = nextSig;
+    }
+  }
+
+  let modifiedHeights = false;
+  if (posAttr && heightWorkNeeded && hasHeights && edits) {
     terrainMesh.updateMatrixWorld(true);
     const invWorld = terrainMesh.matrixWorld.clone().invert();
     const tmp = new THREE.Vector3();
     const count = posAttr.count;
     const baseL = state.baseLocalPositions;
     const baseW = state.baseWorldPositions;
+    const deltaGrid = buildTerrainHeightDeltaGrid(edits);
+    const rect = opts?.dirtyRect;
 
-    for (let i = 0; i < count; i++) {
-      const i3 = i * 3;
-      const wx = baseW[i3];
-      const wy = baseW[i3 + 1];
-      const wz = baseW[i3 + 2];
-      const dy = sampleTerrainHeightDelta(edits, wx, wz);
-      if (dy === 0) {
-        posAttr.setXYZ(i, baseL[i3], baseL[i3 + 1], baseL[i3 + 2]);
-      } else {
-        tmp.set(wx, wy + dy, wz).applyMatrix4(invWorld);
-        posAttr.setXYZ(i, tmp.x, tmp.y, tmp.z);
+    if (rect) {
+      const { minX, maxX, minZ, maxZ } = rect;
+      for (let i = 0; i < count; i++) {
+        const i3 = i * 3;
+        const wx = baseW[i3];
+        const wz = baseW[i3 + 2];
+        if (wx < minX || wx > maxX || wz < minZ || wz > maxZ) continue;
+        const dy = sampleTerrainHeightDeltaFast(deltaGrid, wx, wz);
+        if (dy === 0) {
+          posAttr.setXYZ(i, baseL[i3], baseL[i3 + 1], baseL[i3 + 2]);
+        } else {
+          tmp.set(wx, baseW[i3 + 1] + dy, wz).applyMatrix4(invWorld);
+          posAttr.setXYZ(i, tmp.x, tmp.y, tmp.z);
+        }
+      }
+      state.lastHeightSig = '__dirty__';
+    } else {
+      for (let i = 0; i < count; i++) {
+        const i3 = i * 3;
+        const wx = baseW[i3];
+        const wy = baseW[i3 + 1];
+        const wz = baseW[i3 + 2];
+        const dy = sampleTerrainHeightDeltaFast(deltaGrid, wx, wz);
+        if (dy === 0) {
+          posAttr.setXYZ(i, baseL[i3], baseL[i3 + 1], baseL[i3 + 2]);
+        } else {
+          tmp.set(wx, wy + dy, wz).applyMatrix4(invWorld);
+          posAttr.setXYZ(i, tmp.x, tmp.y, tmp.z);
+        }
       }
     }
     posAttr.needsUpdate = true;
     terrainMesh.geometry.computeVertexNormals();
-    terrainMesh.geometry.computeBoundingBox();
-    terrainMesh.geometry.computeBoundingSphere();
+    if (!opts?.skipRockFloor) {
+      terrainMesh.geometry.computeBoundingBox();
+      terrainMesh.geometry.computeBoundingSphere();
+    }
     state.heightDirtyApplied = true;
-  } else if (posAttr && state.heightDirtyApplied) {
+    modifiedHeights = true;
+  } else if (posAttr && heightWorkNeeded && state.heightDirtyApplied && !hasHeights) {
     const baseL = state.baseLocalPositions;
     for (let i = 0; i < posAttr.count; i++) {
       const i3 = i * 3;
@@ -736,9 +802,18 @@ export function applyTerrainEditsToMesh(
     terrainMesh.geometry.computeBoundingBox();
     terrainMesh.geometry.computeBoundingSphere();
     state.heightDirtyApplied = false;
+    state.lastHeightSig = '';
+    modifiedHeights = true;
+  } else if (opts?.finalize && posAttr && state.heightDirtyApplied) {
+    terrainMesh.geometry.computeBoundingBox();
+    terrainMesh.geometry.computeBoundingSphere();
+    state.lastHeightSig = hasHeights ? computeHeightSig(edits?.heightDeltas) : '';
+    modifiedHeights = true;
   }
 
-  if (heightChanged) updateRockFloor(terrainMesh);
+  if ((modifiedHeights || opts?.finalize) && !opts?.skipRockFloor) {
+    updateRockFloor(terrainMesh);
+  }
 
   if (hasSplats && edits) {
     const packed = packTerrainSplatBuffers(edits);

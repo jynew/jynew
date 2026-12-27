@@ -36,11 +36,16 @@ const vertexShader = /* glsl */ `
     return fract((p3.x + p3.y) * p3.z);
   }
 
-  float sampleGroundY(vec2 xz) {
-    if (uHasGround < 0.5) return uFocus.y;
+  vec2 sampleGround(vec2 xz) {
+    if (uHasGround < 0.5) return vec2(uFocus.y, 0.0);
     vec2 huv = (xz - uGroundRect.xy) * uGroundRect.zw;
-    if (huv.x < 0.0 || huv.x > 1.0 || huv.y < 0.0 || huv.y > 1.0) return uFocus.y;
-    return textureLod(uGroundHeights, clamp(huv, uGroundBase.y, 1.0 - uGroundBase.y), 0.0).r + uGroundBase.x;
+    if (huv.x < 0.0 || huv.x > 1.0 || huv.y < 0.0 || huv.y > 1.0) return vec2(uFocus.y, 0.0);
+    vec2 s = textureLod(uGroundHeights, clamp(huv, uGroundBase.y, 1.0 - uGroundBase.y), 0.0).rg;
+    return vec2(s.r + uGroundBase.x, s.g);
+  }
+
+  float sampleGroundY(vec2 xz) {
+    return sampleGround(xz).x;
   }
 
   void main() {
@@ -59,7 +64,9 @@ const vertexShader = /* glsl */ `
     );
     vec2 local = fract((rnd - (uFocus.xz / spanXZ)) + 0.5);
     vec2 wxz = uFocus.xz + (local - 0.5) * spanXZ;
-    float hC = sampleGroundY(wxz);
+    vec2 gSampleC = sampleGround(wxz);
+    float hC = gSampleC.x;
+    float roofOutdoor = 1.0 - smoothstep(0.15, 0.75, gSampleC.y);
 
     // Derive world texel step from existing uGroundRect / uGroundBase (zero new uniforms).
     vec3 surfN = vec3(0.0, 1.0, 0.0);
@@ -112,7 +119,7 @@ const vertexShader = /* glsl */ `
     }
 
     vLife = life;
-    vFade = edge * outdoor * slopeFade;
+    vFade = edge * outdoor * roofOutdoor * slopeFade;
     vSeed = fract(aSeed.w * 7.13 + cycle * 0.37);
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
   }

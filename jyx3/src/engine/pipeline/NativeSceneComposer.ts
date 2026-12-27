@@ -46,6 +46,7 @@ import {
   terrainGrid,
   type TerrainHeightField,
 } from './TerrainGrid';
+import { FoliageScatterSystem } from './FoliageScatterSystem';
 
 export interface ComposedSceneHandle {
   root: THREE.Group;
@@ -56,6 +57,7 @@ export interface ComposedSceneHandle {
   terrainMeshes?: THREE.Mesh[];
   terrainHeightField?: TerrainHeightField | null;
   groundFoliageMaterials?: THREE.Material[];
+  foliageSystem?: FoliageScatterSystem;
   sceneMixer: THREE.AnimationMixer | null;
   nodeByPath: Map<string, THREE.Object3D>;
   nodesByPath: Map<string, THREE.Object3D[]>;
@@ -93,8 +95,33 @@ function spatialKey(mesh: THREE.Mesh, size: number): string {
   return `${Math.floor(e[12] / size)},${Math.floor(e[14] / size)}`;
 }
 
+function findCommonTreeContainer(meshes: THREE.Mesh[], glbRoot: THREE.Object3D): THREE.Object3D | null {
+  if (meshes.length === 0) return null;
+  // Walk up from first mesh to find a named container like TerrainTrees that holds the whole bucket
+  let candidate: THREE.Object3D | null = meshes[0].parent;
+  while (candidate && candidate !== glbRoot) {
+    if (/TerrainTrees/i.test(candidate.name)) {
+      const target = candidate;
+      const allInside = meshes.every((m) => {
+        let p: THREE.Object3D | null = m.parent;
+        while (p) {
+          if (p === target) return true;
+          p = p.parent;
+        }
+        return false;
+      });
+      if (allInside) return target;
+    }
+    candidate = candidate.parent;
+  }
+  return null;
+}
+
 function batchBillboardTrees(
-  glbRoot: THREE.Object3D, protectedNodes: Set<THREE.Object3D>, batchParent: THREE.Group
+  glbRoot: THREE.Object3D,
+  protectedNodes: Set<THREE.Object3D>,
+  batchParent: THREE.Group,
+  opts?: { parentUnderSourceGroup?: boolean }
 ): void {
   glbRoot.updateMatrixWorld(true);
   const buckets = new Map<string, { geom: THREE.BufferGeometry; mat: THREE.Material; meshes: THREE.Mesh[] }>();
@@ -104,6 +131,7 @@ function batchBillboardTrees(
     if (
       !mesh.isMesh ||
       protectedNodes.has(mesh) ||
+      mesh.userData?._jyx3StaticBatch ||
       !isVisibleInHierarchy(mesh, glbRoot) ||
       mesh.userData?.isJyx2Outline ||
       mesh.userData?.isJyx2GhostDepth ||
@@ -128,32 +156,51 @@ function batchBillboardTrees(
 
   if (buckets.size === 0) return;
 
-  const batchGroup = new THREE.Group();
-  batchGroup.name = 'BillboardTreesBatch';
+  const fallbackBatchGroup = new THREE.Group();
+  fallbackBatchGroup.name = 'BillboardTreesBatch';
   let batchIdx = 0;
+  const invParent = new THREE.Matrix4();
+  const localMat = new THREE.Matrix4();
 
   for (const bucket of buckets.values()) {
     if (bucket.meshes.length < 3) continue;
+    const targetParent =
+      opts?.parentUnderSourceGroup
+        ? (findCommonTreeContainer(bucket.meshes, glbRoot) ?? fallbackBatchGroup)
+        : fallbackBatchGroup;
+    const useLocal = targetParent !== fallbackBatchGroup;
+    if (useLocal) {
+      targetParent.updateMatrixWorld(true);
+      invParent.copy(targetParent.matrixWorld).invert();
+    }
+
     const inst = new THREE.InstancedMesh(bucket.geom, bucket.mat, bucket.meshes.length);
     inst.name = `BatchedBillboardTrees_${batchIdx++}`;
     inst.castShadow = false;
     inst.receiveShadow = false;
+    inst.userData._jyx3StaticBatch = true;
+    inst.raycast = NOOP_BATCH_RAYCAST;
 
     let maxScale = 1;
     for (let i = 0; i < bucket.meshes.length; i++) {
       const src = bucket.meshes[i];
-      inst.setMatrixAt(i, src.matrixWorld);
+      if (useLocal) {
+        localMat.multiplyMatrices(invParent, src.matrixWorld);
+        inst.setMatrixAt(i, localMat);
+      } else {
+        inst.setMatrixAt(i, src.matrixWorld);
+      }
       maxScale = Math.max(maxScale, src.matrixWorld.getMaxScaleOnAxis());
       src.visible = false;
     }
     inst.instanceMatrix.needsUpdate = true;
     inst.computeBoundingSphere();
     if (inst.boundingSphere) inst.boundingSphere.radius += Math.max(2.5, maxScale * 0.75); // billboard rotation and wind
-    batchGroup.add(inst);
+    targetParent.add(inst);
   }
 
-  if (batchGroup.children.length > 0) {
-    batchParent.add(batchGroup);
+  if (fallbackBatchGroup.children.length > 0) {
+    batchParent.add(fallbackBatchGroup);
   }
 }
 
@@ -1507,18 +1554,28 @@ export async function composeNativeScene(
       }
       optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24);
     } else {
-      // In editor mode, still batch ultra-dense static scenes (>2,500 visible meshes) so the
-      // viewport never stalls on 20k+ raw draw calls, while keeping protected nodes editable.
+      // In editor mode, batch billboard trees (parented under TerrainTrees so toggling TerrainTrees
+      // visibility in Hierarchy remains O(1) instant) and batch ultra-dense static scenes (>2,500 meshes)
+      // so giant world maps run smoothly at 60 FPS without thousands of raw draw calls.
       let visibleMeshCount = 0;
+      let billboardCount = 0;
       glbRoot.traverseVisible((o) => {
-        if ((o as THREE.Mesh).isMesh && !o.userData?.isJyx2Outline && !o.userData?.isJyx2GhostDepth) {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && !m.userData?.isJyx2Outline && !m.userData?.isJyx2GhostDepth) {
           visibleMeshCount++;
+          const mat = Array.isArray(m.material) ? null : m.material;
+          if (mat?.userData?.jyx2Converted === 'billboard') billboardCount++;
         }
       });
-      if (visibleMeshCount > 2500) {
+      if (sceneDef.isWorldMap || billboardCount >= 128 || visibleMeshCount > 2500) {
         const editorProtected = collectProtectedNodes(glbRoot, nodesByPath, explicitIndividualPaths, gltf.animations);
         for (const tm of terrainMeshes) editorProtected.add(tm);
-        optimizeStaticSceneBatches(glbRoot, editorProtected, root, 28);
+        if (sceneDef.isWorldMap || billboardCount >= 128) {
+          batchBillboardTrees(glbRoot, editorProtected, root, { parentUnderSourceGroup: true });
+        }
+        if (visibleMeshCount > 2500) {
+          optimizeStaticSceneBatches(glbRoot, editorProtected, root, 28);
+        }
       }
     }
 
@@ -1588,6 +1645,7 @@ export async function composeNativeScene(
       terrainMesh,
       baseTerrainGrid,
       isWorldMap: sceneDef.isWorldMap,
+      weatherBlockers: meta?.weatherBlockers,
     });
   }
 
@@ -1614,6 +1672,12 @@ export async function composeNativeScene(
     return matched.slice();
   };
 
+  const foliageSystem = new FoliageScatterSystem(matAnims);
+  if (sceneDef.foliage?.layers?.length) {
+    foliageSystem.sync(sceneDef.foliage);
+  }
+  root.add(foliageSystem.group);
+
   const groundFoliageMaterials = collectGroundFoliageMaterials(root);
 
   return {
@@ -1625,6 +1689,7 @@ export async function composeNativeScene(
     terrainMeshes,
     terrainHeightField,
     groundFoliageMaterials,
+    foliageSystem,
     sceneMixer,
     nodeByPath,
     nodesByPath,
@@ -1638,6 +1703,7 @@ export async function composeNativeScene(
       sceneMixer?.stopAllAction();
       matAnims.clear();
       waterSystem.clear();
+      foliageSystem.dispose();
       terrainHeightField?.dispose();
       disposeEditableTerrainOverlay(terrainMesh);
       disposeObjectSubtree(root);

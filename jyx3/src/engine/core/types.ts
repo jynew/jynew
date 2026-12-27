@@ -157,6 +157,7 @@ export interface EditorMarqueeRect {
 
 export type EditorWalkablePaintMode = 'off' | 'walkable' | 'blocked' | 'erase';
 export type EditorTerrainBrushMode = TerrainBrushMode;
+export type EditorFoliageBrushMode = 'off' | 'scatter' | 'erase';
 export type EditorGizmoMode = 'hand' | 'translate' | 'rotate' | 'scale';
 export type EditorGizmoSpace = 'world' | 'local';
 export type EditorShadingMode = 'shaded' | 'wireframe';
@@ -221,7 +222,10 @@ export interface WuxiaEngineCallbacks {
   onEditorCancelPlace?: () => void;
   onEditorPaintCell?: (coord: GridCoord) => void;
   onEditorPaintWalkable?: (pos: { x: number; y: number; z: number }) => void;
+  onEditorCommitWalkable?: (area: import('../../core/schema/modSchema').WalkableAreaConfig | undefined) => void;
   onEditorPaintTerrain?: (pos: { x: number; y: number; z: number }, phase: 'start' | 'move') => void;
+  onEditorCommitTerrain?: (edits: import('../../core/schema/modSchema').TerrainEditConfig | undefined) => void;
+  onEditorCommitFoliage?: (foliage: import('../../core/schema/modSchema').SceneFoliageConfig | undefined) => void;
   onEditorModelError?: (entityKey: string, url: string, message: string) => void;
   onEditorContextMenu?: (info: {
     clientX: number;
@@ -307,6 +311,7 @@ export interface Jyx2SceneMeta {
   events: Array<{
     name: string;
     eventIndex: number;
+    nodePath?: string;
     x: number;
     y: number;
     z: number;
@@ -364,7 +369,29 @@ export interface Jyx2SceneMeta {
   }>;
   battleSpawns: Array<{ group?: string; name: string; x: number; y: number; z: number }>;
   navObstacles?: Jyx2NavObstacleMeta[];
+  /**
+   * Invisible overhead roof / shelter colliders (e.g. Unity `Roof` volumes with
+   * MeshRenderer disabled and BoxCollider/SphereCollider enabled) that block
+   * precipitation particles and weather ground decals inside interiors.
+   */
+  weatherBlockers?: Jyx2WeatherBlocker[];
   navMesh: { vertices: number[]; indices: number[]; areas?: number[] } | null;
+}
+
+export interface Jyx2WeatherBlocker {
+  nodePath?: string;
+  shape: 'box' | 'sphere';
+  center: [number, number, number];
+  /** Half-extents for `box` blockers in local axis frame `[hx, hy, hz]`. */
+  halfExtents?: [number, number, number];
+  /** Normalized XZ local X axis for rotated `box` blockers (defaults to `[1, 0]`). */
+  axisX?: [number, number];
+  /** Normalized XZ local Z axis for rotated `box` blockers (defaults to `[0, 1]`). */
+  axisZ?: [number, number];
+  /** Radius for `sphere` blockers (or XZ ellipse radii `radiusX` / `radiusZ` under non-uniform scale). */
+  radius?: number;
+  radiusX?: number;
+  radiusZ?: number;
 }
 
 export interface Jyx2NavObstacleMeta {
@@ -445,5 +472,10 @@ export interface AnimatedCharacterHandle {
     onFinished?: () => void,
     opts?: PlayClipOptions
   ) => void;
-  update: (dt: number) => void;
+  setSpringConfig?: (
+    springBones?: import('../../core/schema/modSchema').SpringBoneConfig[],
+    springColliders?: import('../../core/schema/modSchema').SpringColliderConfig[]
+  ) => void;
+  resetSpringBones?: () => void;
+  update: (dt: number, windStrength?: number) => void;
 }

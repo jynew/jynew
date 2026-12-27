@@ -12,10 +12,16 @@ import {
   RotateCw,
   ShieldAlert,
   Sparkles,
+  Sprout,
   UserPlus,
   Zap,
   MapPin,
 } from 'lucide-react';
+import {
+  FOLIAGE_SPECIES,
+  countFoliageInstances,
+  type FoliageBrushMode,
+} from '../../../core/editor/foliageBrush';
 import {
   TERRAIN_LAYERS,
   type TerrainBrushMode,
@@ -38,6 +44,12 @@ interface SceneTerrainPanelProps {
   walkableBrushRadius: number;
   showWalkableOverlay: boolean;
   showColliders: boolean;
+  foliageBrushMode: FoliageBrushMode;
+  foliageBrushRadius: number;
+  foliageBrushDensity: number;
+  foliageScaleMin: number;
+  foliageScaleMax: number;
+  foliageSelectedSpecies: string[];
   placementTool: EditorPlacementTool | null;
   continuousPlace: boolean;
   placementYawDeg: number;
@@ -67,6 +79,13 @@ interface SceneTerrainPanelProps {
   onRefreshWalkableAndColliders: () => void;
   onClearWalkableEdits: () => void;
 
+  onSetFoliageBrushMode: (mode: FoliageBrushMode) => void;
+  onSetFoliageBrushRadius: (r: number) => void;
+  onSetFoliageBrushDensity: (d: number) => void;
+  onSetFoliageScaleRange: (min: number, max: number) => void;
+  onToggleFoliageSpecies: (speciesId: string) => void;
+  onClearFoliage: () => void;
+
   onSetPlacementTool: (tool: EditorPlacementTool | null) => void;
   onSetContinuousPlace: (v: boolean) => void;
   onSetPlacementYawDeg: (deg: number) => void;
@@ -84,7 +103,7 @@ interface SceneTerrainPanelProps {
   onOpenBattlefieldEditor: () => void;
 }
 
-type TerrainSubTab = 'sculpt' | 'paint' | 'navmesh' | 'brush';
+type TerrainSubTab = 'sculpt' | 'paint' | 'foliage' | 'navmesh' | 'brush';
 
 export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   mod,
@@ -98,6 +117,12 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   walkableBrushRadius,
   showWalkableOverlay,
   showColliders,
+  foliageBrushMode,
+  foliageBrushRadius,
+  foliageBrushDensity,
+  foliageScaleMin,
+  foliageScaleMax,
+  foliageSelectedSpecies,
   placementTool,
   continuousPlace,
   placementYawDeg,
@@ -124,6 +149,12 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   onSetWalkableBrushRadius,
   onRefreshWalkableAndColliders,
   onClearWalkableEdits,
+  onSetFoliageBrushMode,
+  onSetFoliageBrushRadius,
+  onSetFoliageBrushDensity,
+  onSetFoliageScaleRange,
+  onToggleFoliageSpecies,
+  onClearFoliage,
   onSetPlacementTool,
   onSetContinuousPlace,
   onSetPlacementYawDeg,
@@ -147,6 +178,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   const terrainTileRepeat = scene.terrainEdits?.tileRepeat ?? 10;
   const walkableCellsCount = Object.keys(scene.walkableArea?.cells ?? {}).length;
   const walkableAutoObstacles = scene.walkableArea?.autoUpdateFromObstacles ?? true;
+  const foliageCount = countFoliageInstances(scene.foliage);
 
   return (
     <div
@@ -154,11 +186,12 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
       className="flex h-full w-full min-h-0 flex-col bg-stone-900/95 text-xs text-stone-200"
     >
       {/* Unity Terrain / Level Design Mode Ribbon */}
-      <div className="grid grid-cols-4 gap-1 border-b border-stone-800 bg-stone-950/80 p-1.5 select-none">
+      <div className="grid grid-cols-5 gap-1 border-b border-stone-800 bg-stone-950/80 p-1.5 select-none">
         {(
           [
             ['sculpt', t('地形雕琢'), Mountain, terrainBrushMode === 'raise' || terrainBrushMode === 'lower' || terrainBrushMode === 'flatten' || terrainBrushMode === 'smooth'],
             ['paint', t('地表涂刷'), Paintbrush, terrainBrushMode === 'paint' || terrainBrushMode === 'blend' || terrainBrushMode === 'erase'],
+            ['foliage', t('植被散布'), Sprout, foliageBrushMode !== 'off'],
             ['navmesh', t('寻路碰撞'), Footprints, walkablePaintTool !== 'off'],
             ['brush', t('实体/氛围'), Sparkles, Boolean(placementTool)],
           ] as const
@@ -445,6 +478,177 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                 className="w-full rounded-lg border border-stone-700 bg-stone-900 py-1.5 text-[11px] text-stone-300 hover:border-emerald-500 disabled:opacity-40"
               >
                 {t('清除地表涂刷')}
+              </button>
+            </ComponentSection>
+          </>
+        )}
+
+        {/* Sub-tab 2.5: Foliage Scatter Brush (#1545) */}
+        {subTab === 'foliage' && (
+          <>
+            <ComponentSection
+              title={t('植被散布笔刷 (Foliage)')}
+              icon={<Sprout className="h-3.5 w-3.5 text-emerald-400" />}
+              accent="emerald"
+              rightSlot={
+                <span className="font-mono text-[10px] text-stone-400">
+                  {t('已种')} {foliageCount} {t('株')}
+                </span>
+              }
+            >
+              <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                {(
+                  [
+                    ['off', t('关闭笔刷'), 'bg-stone-700 text-stone-100'],
+                    ['scatter', t('随机散布'), 'bg-emerald-500 text-stone-950'],
+                    ['erase', t('橡皮擦'), 'bg-rose-500 text-white'],
+                  ] as const
+                ).map(([mode, lbl, activeCls]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-testid={`foliage-tool-${mode}`}
+                    onClick={() =>
+                      onSetFoliageBrushMode(
+                        mode === 'off' ? 'off' : foliageBrushMode === mode ? 'off' : mode
+                      )
+                    }
+                    className={`rounded-lg border py-1.5 font-medium transition ${
+                      foliageBrushMode === mode
+                        ? `border-transparent font-bold ${activeCls}`
+                        : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-emerald-500/50'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-stone-400">
+                  {t('选择散布植被（可多选混播）')}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {FOLIAGE_SPECIES.map((sp) => {
+                    const active = foliageSelectedSpecies.includes(sp.id);
+                    return (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        data-testid={`foliage-species-${sp.id}`}
+                        onClick={() => onToggleFoliageSpecies(sp.id)}
+                        className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition ${
+                          active
+                            ? 'border-emerald-400 bg-emerald-500/15 ring-1 ring-emerald-400/40'
+                            : 'border-stone-800 bg-stone-900/90 hover:border-stone-600'
+                        }`}
+                      >
+                        <span
+                          className="relative h-5 w-5 shrink-0 rounded-md border border-white/25 shadow-inner"
+                          style={{ backgroundColor: sp.swatch }}
+                        >
+                          {sp.accentSwatch && (
+                            <span
+                              className="absolute right-0.5 bottom-0.5 h-2 w-2 rounded-full border border-black/30"
+                              style={{ backgroundColor: sp.accentSwatch }}
+                            />
+                          )}
+                        </span>
+                        <span
+                          className={`truncate text-[11px] font-medium ${
+                            active ? 'text-emerald-200 font-semibold' : 'text-stone-300'
+                          }`}
+                        >
+                          {t(sp.label)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1 text-[11px]">
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-stone-300">
+                    <span>{t('笔刷半径（快捷键 [ / ]）')}</span>
+                    <span className="font-mono text-emerald-300">
+                      {foliageBrushRadius.toFixed(1)} m
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={16}
+                    step={0.5}
+                    value={foliageBrushRadius}
+                    onChange={(e) => onSetFoliageBrushRadius(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-stone-300">
+                    <span>{t('散布密度')}</span>
+                    <span className="font-mono text-amber-300">{foliageBrushDensity} / 10</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={foliageBrushDensity}
+                    onChange={(e) => onSetFoliageBrushDensity(Number(e.target.value))}
+                    className="w-full accent-amber-400"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-stone-400">
+                      <span>{t('最小缩放')}</span>
+                      <span className="font-mono text-stone-200">{foliageScaleMin.toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.3}
+                      max={2.2}
+                      step={0.05}
+                      value={foliageScaleMin}
+                      onChange={(e) =>
+                        onSetFoliageScaleRange(Number(e.target.value), Math.max(Number(e.target.value), foliageScaleMax))
+                      }
+                      className="w-full accent-sky-400"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-stone-400">
+                      <span>{t('最大缩放')}</span>
+                      <span className="font-mono text-stone-200">{foliageScaleMax.toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={2.5}
+                      step={0.05}
+                      value={foliageScaleMax}
+                      onChange={(e) =>
+                        onSetFoliageScaleRange(Math.min(foliageScaleMin, Number(e.target.value)), Number(e.target.value))
+                      }
+                      className="w-full accent-sky-400"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-stone-800 bg-stone-950/60 px-2.5 py-1.5 text-[10px] leading-relaxed text-stone-400">
+                {t('植被使用 GPU InstancedMesh 批量绘制，自动随风摆动且不产生寻路碰撞阻挡；冬季积雪天气时自动隐藏。')}
+              </div>
+
+              <button
+                type="button"
+                disabled={foliageCount === 0}
+                onClick={onClearFoliage}
+                className="w-full rounded-lg border border-rose-800/60 bg-rose-950/35 py-1.5 text-[11px] text-rose-300 hover:bg-rose-900/50 disabled:opacity-40"
+              >
+                {t('清空全部植被')}
               </button>
             </ComponentSection>
           </>
