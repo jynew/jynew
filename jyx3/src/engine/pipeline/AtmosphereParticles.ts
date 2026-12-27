@@ -88,8 +88,9 @@ const vertexShader = /* glsl */ `
         hash12(vec2(position.x * 73.1 + cycle * 19.3, position.z * 47.9 + 7.1)),
         hash12(vec2(position.z * 61.7 + cycle * 29.7, position.x * 37.3 + 13.7))
       );
-      local = vec3(fract((baseRnd - (uFocus.xz / span.xz)) + .5), .5);
-      vec2 hitXZ = uFocus.xz + (local.xz - .5) * span.xz;
+      vec2 localXZ = fract((baseRnd - (uFocus.xz / span.xz)) + .5);
+      local = vec3(localXZ.x, .5, localXZ.y);
+      vec2 hitXZ = uFocus.xz + (localXZ - .5) * span.xz;
       float g0 = sampleGroundY(hitXZ);
       float ang = hash12(vec2(seed, cycle * 13.1)) * 6.2831853;
       vec2 bDir = vec2(cos(ang), sin(ang));
@@ -122,7 +123,6 @@ const vertexShader = /* glsl */ `
         extraFade = 1. - s;
       }
       world = vec3(currXZ.x, currY, currXZ.y);
-      local.y = .5;
     } else {
       float drift = precip ? .22 : falling ? .56 : uMode == 3 ? .075 : .14;
       float rise = uMode == 6 ? -7.5 : uMode == 7 ? -5.2 : uMode == 1 ? -.53 : uMode == 2 ? -1.05 : uMode == 4 ? .57 : .043;

@@ -41,6 +41,8 @@ export interface TerrainHeightField {
   texture: THREE.DataTexture;
   rect: THREE.Vector4;
   base: THREE.Vector2;
+  /** Optional O(1) CPU surface elevation lookup (returns null outside bounds or on empty cells). */
+  sampleHeight?: (wx: number, wz: number) => number | null;
   dispose(): void;
 }
 
@@ -93,6 +95,7 @@ export function buildTerrainHeightField(terrain: THREE.Mesh | null | undefined):
     texture,
     rect,
     base,
+    sampleHeight: (wx, wz) => grid.sample(wx, wz),
     dispose() {
       texture.dispose();
     },
@@ -413,10 +416,22 @@ export function buildSceneSurfaceHeightField(
 
   const rect = new THREE.Vector4(minX, minZ, 1 / spanX, 1 / spanZ);
   const base = new THREE.Vector2(minValidY, 0.5 / side);
+  const invSpanX = 1 / spanX;
+  const invSpanZ = 1 / spanZ;
+  const sampleHeight = (wx: number, wz: number): number | null => {
+    const u = (wx - minX) * invSpanX * side - 0.5;
+    const v = (wz - minZ) * invSpanZ * side - 0.5;
+    if (u < -0.5 || v < -0.5 || u > side - 0.5 || v > side - 0.5) return null;
+    const ix = Math.max(0, Math.min(side - 1, Math.round(u)));
+    const iz = Math.max(0, Math.min(side - 1, Math.round(v)));
+    const h = heights[iz * side + ix];
+    return Number.isFinite(h) ? h : null;
+  };
   return {
     texture,
     rect,
     base,
+    sampleHeight,
     dispose() {
       texture.dispose();
     },

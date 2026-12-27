@@ -209,6 +209,8 @@ const messages: TranslationCatalog = {
   "敌方阵容 (": "敵編成 (",
   "敌方阵容 JSON": "敵編成 JSON",
   "敌人·掉落·场景": "敵・ドロップ・シーン",
+  "第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略": "{lineNum} 行目 ({rawId}) の _extraJson がオブジェクトではないため無視しました",
+  "第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略扩展字段": "{lineNum} 行目 ({rawId}) の _extraJson がオブジェクトではないため拡張フィールドを無視しました",
   "第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略": "{lineNum} 行目 ({rawId}) の _extraJson 解析に失敗したため無視しました",
   "第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略扩展字段": "{lineNum} 行目 ({rawId}) の _extraJson 解析に失敗したため拡張フィールドを無視しました",
   "第 {lineNum} 行 ({rawId}) 敌方阵容为空，已保留默认敌人配置": "{lineNum} 行目 ({rawId}) の敵編成が空のため、デフォルトの敵設定を維持しました",

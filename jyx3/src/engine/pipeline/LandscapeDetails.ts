@@ -196,7 +196,7 @@ export function addLandscapeDetails(
         const x = pivot.x + Math.cos(angle) * r, z = pivot.z + Math.sin(angle) * r;
         const y = grid.sample(x, z);
         if (y === null || Math.abs(y - pivot.y) > 1.1) continue;
-        const p = new THREE.Vector3(x, y + (grass ? -0.015 : 0.021), z);
+        const p = new THREE.Vector3(x, y + (grass ? 0.005 : 0.045), z);
         const shade = grass ? new THREE.Color(0x4a9556).lerp(new THREE.Color(0xabca68), random())
           : new THREE.Color(gold ? 0xfbbb32 : 0xffabac);
         if (!grass && i % 2 === 0) {
@@ -224,6 +224,8 @@ export function addLandscapeDetails(
       const p = a.clone().lerp(b, random() * 0.6 + 0.2).lerp(c, 0.19 + random() * 0.33).applyMatrix4(obj.matrixWorld);
       const h = (p.y - box.min.y) / height;
       if (h < 0.32) continue;
+      // Slight outward/upward offset prevents coplanar Z-fighting with tree canopy cards on mobile depth buffers.
+      p.y += 0.055;
       const lit = THREE.MathUtils.clamp((h - 0.42) * 1.32 + (random() - 0.47) * 0.54, 0, 1);
       const tint = dark.clone().lerp(mid, Math.min(1, lit * 1.55)).lerp(light, Math.max(0, lit - 0.64) * 2.75);
       place('sprig', p, tint, (bamboo ? 0.58 : Math.min(1.27, height * 0.165)) * (0.65 + random() * 0.64));
@@ -259,21 +261,30 @@ export function addLandscapeDetails(
   }
   if (!cells.size) return;
   const shapes = new Map<Shape, THREE.BufferGeometry>();
-  const material = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, vertexColors: true });
-  patchStylizedWuxiaLambert(material, {
-    wrap: 0.36, normalLift: 0.66, windSway: true,
-    onUniforms({ uTime, uWindStrength }) {
-      if (uTime && uWindStrength) anims.windMaterials.push({ uTime, uWindStrength });
-    },
-  });
-  protectActorView(material, anims.viewTarget, anims.cutoutWeight, anims.actorScale);
+  const makeDetailMaterial = (isGroundFoliage: boolean) => {
+    const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, vertexColors: true });
+    patchStylizedWuxiaLambert(m, {
+      wrap: 0.36, normalLift: 0.66, windSway: true,
+      onUniforms({ uTime, uWindStrength }) {
+        if (uTime && uWindStrength) anims.windMaterials.push({ uTime, uWindStrength });
+      },
+    });
+    protectActorView(m, anims.viewTarget, anims.cutoutWeight, anims.actorScale);
+    if (isGroundFoliage) m.userData.jyx3GroundFoliage = true;
+    return m;
+  };
+  const canopyMaterial = makeDetailMaterial(false);
+  const groundMaterial = makeDetailMaterial(true);
+  if (shoots) shoots.userData.jyx3GroundFoliage = true;
   let flutter: THREE.MeshBasicMaterial | undefined;
   const matrix = new THREE.Matrix4();
   for (const { shape, items } of cells.values()) {
     if (!shapes.has(shape)) shapes.set(shape, foliageGeometry(shape));
     const falling = shape === 'petal';
+    const isGround = shape === 'tuft' || shape === 'litter';
     const mat = falling ? flutter ??= petalMaterial(anims) :
-      shape === 'shoot' && shoots ? shoots : material;
+      shape === 'shoot' && shoots ? shoots :
+      isGround ? groundMaterial : canopyMaterial;
     const mesh = new THREE.InstancedMesh(shapes.get(shape), mat, items.length);
     mesh.name = 'Landscape_' + shape;
     mesh.userData.isLandscapeDetail = true;
@@ -290,7 +301,7 @@ export function addLandscapeDetails(
       mesh.setColorAt(i, color);
     }
     mesh.computeBoundingSphere();
-    if (mesh.boundingSphere) mesh.boundingSphere.radius += falling ? 7 : 0.15;
+    if (mesh.boundingSphere) mesh.boundingSphere.radius += falling ? 7 : 2.0;
     parent.add(mesh);
   }
 }

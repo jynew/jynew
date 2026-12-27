@@ -5,7 +5,13 @@ import type { ModelProfile } from '../../core/schema/modSchema';
 import { loadCachedTexture, loadNativeModelAsset } from '../core/AssetCache';
 import type { AnimatedCharacterHandle } from '../core/types';
 import { createCharacterMotion } from './CharacterMotion';
-import { connectJyx2Motions, jyx2ModelName, loadJyx2MotionBank } from './Jyx2MotionBank';
+import {
+  connectJyx2Motions,
+  jyx2ModelName,
+  loadJyx2MotionBank,
+  peekJyx2MotionBank,
+  type Jyx2MotionBank,
+} from './Jyx2MotionBank';
 import {
   applyNativeWuxiaMaterials,
   type NativeShaderUniformRef,
@@ -85,9 +91,16 @@ export async function loadNativeCharacter(
 ): Promise<AnimatedCharacterHandle> {
   const profile = getModelProfile(modelUrl);
   const model = profile?.motionRig ?? jyx2ModelName(modelUrl);
+  // In exploration scenes, do NOT block character GLB visibility on the 3.7 MB motion.bin download;
+  // mount the character immediately and hot-attach the JYX2 motion bank when it arrives.
+  const bankNow = model ? peekJyx2MotionBank() : null;
+  const needBlockingBank = Boolean(model && opts.battle && !bankNow);
+  if (model && !bankNow && !needBlockingBank) {
+    void loadJyx2MotionBank();
+  }
   const [loaded, bank, materialTextures] = await Promise.all([
     loadNativeModelAsset(stripModelVariant(modelUrl)),
-    model ? loadJyx2MotionBank() : null,
+    needBlockingBank ? loadJyx2MotionBank() : Promise.resolve(bankNow),
     resolveMaterialTextures(profile?.materialTextures),
   ]);
   const wrapper = new THREE.Group();
@@ -152,7 +165,7 @@ export async function loadNativeCharacter(
 
   const motion = createCharacterMotion(cloned, loaded.animations);
   const { mixer, actions } = motion;
-  const source = model && bank && mixer ? connectJyx2Motions(model, bank, mixer, actions) : null;
+  let source = model && bank && mixer ? connectJyx2Motions(model, bank, mixer, actions) : null;
   if (source?.locomotion) motion.play('idle', false, undefined, { fadeDuration: 0 });
   let turn = 0;
 
@@ -230,6 +243,19 @@ export async function loadNativeCharacter(
       }
     },
   };
+
+  if (model && !bank && mixer) {
+    void loadJyx2MotionBank().then((loadedBank: Jyx2MotionBank | null) => {
+      if (!loadedBank || !wrapper.parent) return;
+      source = connectJyx2Motions(model, loadedBank, mixer, actions);
+      handle.equipBattleSkill = source.equip;
+      handle.bindStoryController = source.controller;
+      if (source.locomotion) {
+        const cur = motion.currentAnim;
+        motion.play(cur === 'walk' || cur === 'run' ? cur : 'idle', false, undefined, { fadeDuration: 0.15 });
+      }
+    });
+  }
 
   return handle;
 }

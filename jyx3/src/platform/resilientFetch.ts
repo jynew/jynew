@@ -223,8 +223,16 @@ export async function forceCacheBustReload(): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
     if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.allSettled(regs.map((r) => r.update()));
+      const regs = await Promise.race([
+        navigator.serviceWorker.getRegistrations(),
+        new Promise<readonly ServiceWorkerRegistration[]>((resolve) => setTimeout(() => resolve([]), 1000)),
+      ]);
+      if (regs.length > 0) {
+        await Promise.race([
+          Promise.allSettled(regs.map((r) => r.update())),
+          new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      }
     }
   } catch {
     // Ignore SW update failures

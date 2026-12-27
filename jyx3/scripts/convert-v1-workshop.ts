@@ -103,6 +103,7 @@ interface ModSettingDump {
   PlayerName?: string;
   AutoBattleOnly?: number;
   BattleTimeScale?: number;
+  LuaFilePatten?: string;
   StoryIdNameFixes?: Array<{ Id: number; Name: string }>;
 }
 
@@ -235,6 +236,11 @@ async function main(): Promise<void> {
     },
   };
 
+  const rawPattern = (setting.LuaFilePatten ?? 'ka{0}').trim();
+  const luaPrefixMatch = /^([A-Za-z0-9_]+)\{0\}$/.exec(rawPattern);
+  const luaPrefix = luaPrefixMatch ? luaPrefixMatch[1] : 'ka';
+  const luaFilePattern = new RegExp(`^${luaPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\d+\\.lua$`, 'i');
+
   const pkg = await buildJyxModPackage({
     modFolder: 'JYX2',
     modId,
@@ -253,7 +259,8 @@ async function main(): Promise<void> {
     rules,
     external: {
       luaDir: path.join(srcDir, 'lua'),
-      luaFilePattern: /^ka\d+\.lua$/i,
+      luaFilePattern,
+      luaEventPrefix: luaPrefix,
       sceneDir: sceneDir || path.join(outDir, '__no_scenes__'),
       sceneUrlPrefix: 'assets/scenes/',
       skipScriptTranspile: true,

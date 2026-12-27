@@ -328,7 +328,7 @@ export function Vitals({
   styles,
 }: {
   role: { hp: number; maxHp: number; mp: number; maxMp: number; tili: number; mpType?: string };
-  styles?: Partial<Record<'hp' | 'mp' | 'tili', { labelColor?: string; valueColor?: string; hint?: string }>>;
+  styles?: Partial<Record<'hp' | 'mp' | 'tili', { label?: string; labelColor?: string; valueColor?: string; hint?: string }>>;
 }) {
   useLocale();
   const hooks = useGameStore((s) => s.modExtensionRuntime);
@@ -345,7 +345,7 @@ export function Vitals({
         const st = styles?.[key];
         return (
           <div key={kind} title={st?.hint ? tMod(st.hint) : undefined}>
-            <span style={st?.labelColor ? { color: st.labelColor } : undefined}>{name}</span>
+            <span style={st?.labelColor ? { color: st.labelColor } : undefined}>{st?.label ? tMod(st.label) : name}</span>
             <Meter {...{ value, total, kind }} />
             <span style={st?.valueColor ? { color: st.valueColor } : undefined}>
               {value} / {total}

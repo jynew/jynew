@@ -173,10 +173,19 @@ export class MartialArtsVfxEngine {
   private readonly active: ActiveVfx[] = [];
   private readonly jyx2Vfx: Jyx2VfxRuntime;
   private readonly scheduled: ScheduledPrefabSpawn[] = [];
+  /** Persistent slash flash light (avoids adding/removing PointLights which triggers full shader recompiles). */
+  private readonly slashLight: THREE.PointLight;
+  private slashLightAge = 0;
+  private slashLightDuration = 0;
+  private slashLightBaseIntensity = 0;
 
   constructor(hostGroup: THREE.Group) {
     this.hostGroup = hostGroup;
     this.jyx2Vfx = new Jyx2VfxRuntime(hostGroup);
+    this.slashLight = new THREE.PointLight(0xffffff, 0, 7, 1.5);
+    this.slashLight.name = 'MartialArtsSlashPooledLight';
+    this.slashLight.userData._vfxPooledLight = true;
+    this.hostGroup.add(this.slashLight);
     preloadJyx2VfxCatalog();
   }
 
@@ -563,16 +572,22 @@ export class MartialArtsVfxEngine {
     arc2.scale.setScalar(0.86);
     grp.add(arc2);
 
-    const light = new THREE.PointLight(colorHex, isFlame ? 3.8 : 2.8, 6.5 * s, 1.5);
-    grp.add(light);
+    const baseIntensity = isFlame ? 3.8 : 2.8;
+    const duration = 0.46 / speedMult;
+    this.slashLight.color.setHex(colorHex);
+    this.slashLight.position.set(target.x, target.y + 1.05, target.z);
+    this.slashLight.distance = 6.5 * s;
+    this.slashLight.intensity = baseIntensity;
+    this.slashLightAge = 0;
+    this.slashLightDuration = duration;
+    this.slashLightBaseIntensity = baseIntensity;
 
-    this.addEffect(grp, 0.46 / speedMult, (t) => {
+    this.addEffect(grp, duration, (t) => {
       arc1.rotation.z = -1.1 + t * 2.5;
       arc2.rotation.z = 1.15 - t * 2.4;
       grp.scale.setScalar(0.75 + t * 0.55);
       arcMat.opacity = (1 - t) * 0.96;
       arcMat2.opacity = (1 - t) * 0.84;
-      light.intensity = (1 - t) * (isFlame ? 3.8 : 2.8);
     });
   }
 
@@ -930,6 +945,17 @@ export class MartialArtsVfxEngine {
     }
     this.jyx2Vfx.update(dt, camera);
 
+    if (this.slashLightDuration > 0) {
+      this.slashLightAge += dt;
+      if (this.slashLightAge >= this.slashLightDuration) {
+        this.slashLight.intensity = 0;
+        this.slashLightDuration = 0;
+      } else {
+        const t = this.slashLightAge / this.slashLightDuration;
+        this.slashLight.intensity = (1 - t) * this.slashLightBaseIntensity;
+      }
+    }
+
     for (let i = this.active.length - 1; i >= 0; i--) {
       const vfx = this.active[i];
       vfx.age += dt;
@@ -946,6 +972,9 @@ export class MartialArtsVfxEngine {
   public clear(): void {
     this.scheduled.length = 0;
     this.jyx2Vfx.clear();
+    this.slashLight.intensity = 0;
+    this.slashLightDuration = 0;
+    this.slashLightAge = 0;
     for (const vfx of this.active) {
       this.hostGroup.remove(vfx.mesh);
       disposeObjectSubtree(vfx.mesh);

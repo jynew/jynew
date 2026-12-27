@@ -26,6 +26,7 @@ import {
 } from './Ink';
 import { useGameStore } from '../../store/gameStore';
 import { canUseItem } from '../../core/rpg/roleLogic';
+import { sexName } from '../../core/rpg/sex';
 import type { ModPackage } from '../../core/schema/modSchema';
 import './inventory.css';
 import {
@@ -102,7 +103,7 @@ export const SelectRolePickerModal: React.FC<{
               item &&
               ['weapon', 'armor', 'manual'].includes(item.type) &&
               !modExtensionRuntime?.hasHook('rpg.canUseItem')
-                ? canUseItem(member, item)
+                ? canUseItem(member, item, modExtensionRuntime, itemsById)
                 : null;
             const equipped =
               item && [member.weaponId, member.armorId, member.xiulianItemId].includes(item.id);
@@ -240,9 +241,9 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
   const weapon = role.weaponId ? itemsById.get(role.weaponId) : undefined;
   const armor = role.armorId ? itemsById.get(role.armorId) : undefined;
   const manual = role.xiulianItemId ? itemsById.get(role.xiulianItemId) : undefined;
-  const canHeal = role.heal >= 20 && role.tili >= 50;
+  const canHeal = eff.heal >= 20 && role.tili >= 50;
   const leaveGate = getLeavePartyGate(runtime.party.indexOf(role));
-  const canDepoison = role.dePoison >= 20 && role.tili >= 10;
+  const canDepoison = eff.dePoison >= 20 && role.tili >= 10;
 
   const required = expNeededForLevel(role.level, role, modExtensionRuntime);
   const attrs = [
@@ -250,20 +251,21 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
     [tr('防御'), eff.defence],
     [tr('轻功'), eff.qinggong],
     [tr('资质'), role.iq],
-    [tr('拳掌'), role.quanzhang],
-    [tr('御剑'), role.yujian],
-    [tr('耍刀'), role.shuadao],
-    [tr('特殊'), role.qimen],
-    [tr('暗器'), role.anqi],
-    [tr('医疗'), role.heal],
-    [tr('用毒'), role.usePoison],
-    [tr('解毒'), role.dePoison],
-    [tr('抗毒'), role.antiPoison],
+    [tr('拳掌'), eff.quanzhang],
+    [tr('御剑'), eff.yujian],
+    [tr('耍刀'), eff.shuadao],
+    [tr('特殊'), eff.qimen],
+    [tr('暗器'), eff.anqi],
+    [tr('医疗'), eff.heal],
+    [tr('用毒'), eff.usePoison],
+    [tr('解毒'), eff.dePoison],
+    [tr('抗毒'), eff.antiPoison],
     [tr('攻击带毒'), eff.attackPoison],
     [tr('中毒'), role.poison],
-    [tr('品德'), role.pinde],
+    [tr('品德'), eff.pinde],
     [tr('声望'), role.shengwang],
-    [tr('武学'), role.wuxuechangshi],
+    [tr('武学'), eff.wuxuechangshi],
+    [tr('性别'), sexName(role.sex)],
     [tr('互搏'), role.zuoyouhubo ? tr('是') : tr('否')],
   ];
   return (

@@ -1,4 +1,3 @@
-import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
 import { resolveRemoteModAsset } from '../assets/remoteModAssets';
 import {
   deserializeProjectFilesToMod,
@@ -1136,7 +1135,6 @@ export async function createLocalModProject(
   error?: string;
 }> {
   const normalizedMod = JSON.parse(JSON.stringify(mod)) as ModPackage;
-  normalizeBattleScenesInMod(normalizedMod);
   const folderName = sanitizeModId(opts.folderName || normalizedMod.meta.id);
   const files = serializeModToProjectFiles(normalizedMod, { clonedFrom: opts.clonedFrom });
 
@@ -2193,6 +2191,7 @@ let activeAssetContext: {
 };
 
 const activeBlobUrlCache = new Map<string, string>();
+const pendingBlobUrlLoads = new Map<string, Promise<string>>();
 
 export function encodeProjectPathToken(rawPath: string): string {
   const bytes = new TextEncoder().encode(rawPath);
@@ -2344,6 +2343,7 @@ export function clearAssetBlobUrlCache(): void {
     }
   }
   activeBlobUrlCache.clear();
+  pendingBlobUrlLoads.clear();
 }
 
 export function resolveLocalProjectAssetUrlSync(
@@ -2791,21 +2791,37 @@ export async function resolveLocalProjectAssetUrl(
   }::${normRel}`;
   const cachedUrl = activeBlobUrlCache.get(cacheKey);
   if (cachedUrl) return cachedUrl;
+  const inflight = pendingBlobUrlLoads.get(cacheKey);
+  if (inflight) return inflight;
 
-  const raw = await readBinaryAssetRaw(binding, modId, normRel);
-  if (!raw) return trimmed;
+  const loadPromise = (async () => {
+    const raw = await readBinaryAssetRaw(binding, modId, normRel);
+    if (!raw) return trimmed;
 
-  let blob: Blob;
-  if (normRel.toLowerCase().endsWith('.gltf')) {
-    const txt = new TextDecoder().decode(raw.buffer);
-    const rewritten = await rewriteGltfRelativeUrisToBlob(txt, normRel, binding, modId);
-    blob = new Blob([rewritten], { type: 'model/gltf+json' });
-  } else {
-    blob = new Blob([raw.buffer], { type: raw.mimeType || guessAssetMimeType(normRel) });
+    let blob: Blob;
+    if (normRel.toLowerCase().endsWith('.gltf')) {
+      const txt = new TextDecoder().decode(raw.buffer);
+      const rewritten = await rewriteGltfRelativeUrisToBlob(txt, normRel, binding, modId);
+      blob = new Blob([rewritten], { type: 'model/gltf+json' });
+    } else {
+      const mime =
+        raw.mimeType && raw.mimeType !== 'application/octet-stream'
+          ? raw.mimeType
+          : guessAssetMimeType(normRel);
+      blob = new Blob([raw.buffer], { type: mime });
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    activeBlobUrlCache.set(cacheKey, objectUrl);
+    return objectUrl;
+  })();
+  pendingBlobUrlLoads.set(cacheKey, loadPromise);
+  try {
+    return await loadPromise;
+  } finally {
+    if (pendingBlobUrlLoads.get(cacheKey) === loadPromise) {
+      pendingBlobUrlLoads.delete(cacheKey);
+    }
   }
-  const objectUrl = URL.createObjectURL(blob);
-  activeBlobUrlCache.set(cacheKey, objectUrl);
-  return objectUrl;
 }
 
 export async function importExternalModelFiles(

@@ -30,13 +30,14 @@ describe('Separated 3D Battle Scenes & Standalone Battlefield Editor', () => {
     expect(validateMod(updated).valid).toBe(true);
   });
 
-  it('automatically lists and links deduplicated 3D battle scenes on MOD load and stays idempotent', () => {
+  it('preserves original battle arena URLs on MOD load and deduplicates them only on explicit extraction', () => {
     const mod = createBlankMod();
     mod.battles = [
       {
         ...mod.battles[0],
         id: 'b1',
         name: '斗何云多',
+        sceneId: '70',
         battleSceneGltfUrl: '/assets/jyx2-3d/scenes/sample/00_Battle.glb',
         battleSceneMetaUrl: '/assets/jyx2-3d/scenes/sample/00_Battle.meta.json',
       },
@@ -44,6 +45,7 @@ describe('Separated 3D Battle Scenes & Standalone Battlefield Editor', () => {
         ...mod.battles[0],
         id: 'b2',
         name: '斗刘灯剑',
+        sceneId: '70',
         battleSceneGltfUrl: '/assets/jyx2-3d/scenes/sample/00_Battle.glb',
         battleSceneMetaUrl: '/assets/jyx2-3d/scenes/sample/00_Battle.meta.json',
       },
@@ -51,13 +53,22 @@ describe('Separated 3D Battle Scenes & Standalone Battlefield Editor', () => {
         ...mod.battles[0],
         id: 'b3',
         name: '斗寿眉大师',
+        sceneId: '71',
         battleSceneGltfUrl: '/assets/jyx2-3d/scenes/sample/04_Battle.glb',
         battleSceneMetaUrl: '/assets/jyx2-3d/scenes/sample/04_Battle.meta.json',
       },
     ];
     useEditorStore.getState().loadModIntoEditor(mod);
 
-    // Immediately listed & auto-linked upon load without requiring manual extraction
+    // Loading a MOD must NOT silently mutate battle.sceneId or strip battleSceneGltfUrl/battleSceneMetaUrl
+    const loadedMod = useEditorStore.getState().mod;
+    expect(loadedMod.battles[0].sceneId).toBe('70');
+    expect(loadedMod.battles[0].battleSceneGltfUrl).toBe('/assets/jyx2-3d/scenes/sample/00_Battle.glb');
+    expect(loadedMod.battles[0].battleSceneMetaUrl).toBe('/assets/jyx2-3d/scenes/sample/00_Battle.meta.json');
+    expect(loadedMod.scenes.filter((s) => s.isBattleScene)).toHaveLength(0);
+
+    // Explicit extraction creates deduplicated 3D battle scenes and links them
+    expect(useEditorStore.getState().extractBattleScenesFromBattles()).toBe(2);
     const nextMod = useEditorStore.getState().mod;
     const battleScenes = nextMod.scenes.filter((s) => s.isBattleScene);
     expect(battleScenes).toHaveLength(2);

@@ -11,6 +11,7 @@ import type {
   BattleUnit,
   CharacterDef,
   CombatPopup,
+  ConsumableEffectHookResult,
   CustomPanelSpec,
   DamageHookResult,
   GridCoord,
@@ -108,6 +109,17 @@ export interface CoreHookMap {
       maxHp: number;
       maxMp: number;
       attackPoison: number;
+      quanzhang?: number;
+      yujian?: number;
+      shuadao?: number;
+      qimen?: number;
+      anqi?: number;
+      heal?: number;
+      usePoison?: number;
+      dePoison?: number;
+      antiPoison?: number;
+      wuxuechangshi?: number;
+      pinde?: number;
     }
   >;
   'rpg.canUseItem': HookEntry<
@@ -335,6 +347,31 @@ export interface CoreHookMap {
       isEstimate: boolean;
     },
     DamageHookResult
+  >;
+  /**
+   * In-battle consumable item (`type: 'consumable'`) used on an ally or self. `base` holds the
+   * engine's computed deltas (`hp`, `maxHp`, `mp`, `maxMp`, `tili`, `hurt`, `poison`, where `hurt`
+   * and `poison` are non-positive reductions). Return the deltas to use instead (omitted keys keep
+   * the default), plus optional `extraPopups` and `logs`.
+   */
+  'battle.calcConsumableEffect': HookEntry<
+    {
+      state: BattleState;
+      caster: BattleUnit;
+      target: BattleUnit;
+      item: ItemDef;
+      base: {
+        hp: number;
+        maxHp: number;
+        mp: number;
+        maxMp: number;
+        tili: number;
+        hurt: number;
+        poison: number;
+      };
+      isEstimate: boolean;
+    },
+    ConsumableEffectHookResult
   >;
   /**
    * Rules of the party-select screen before a battle (only shown when the party has optional
@@ -693,7 +730,15 @@ export interface CoreHookMap {
     { battle?: BattleState; unit: BattleUnit },
     BattleInspectExtraData | null | undefined
   >;
-  'ui.getMainHudExtra': HookEntry<{ sceneId?: string }, MainHudExtraData>;
+  'ui.getMainHudExtra': HookEntry<
+    {
+      sceneId?: string;
+      playerPos?: { x: number; y: number; z: number; rotY: number } | null;
+      runtime?: Record<string, unknown>;
+      scene?: Record<string, unknown>;
+    },
+    MainHudExtraData
+  >;
   /**
    * Shop contents and currency. `shopId` may name no `mod.shops` entry (opened with
    * `ctx.openShop(id)` / `sdk.ui.openShop(id)`): then `items` here is the whole stock.

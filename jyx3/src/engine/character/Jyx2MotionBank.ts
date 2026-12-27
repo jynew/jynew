@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { withBasePath } from '../../platform/basePath';
+import { fetchWithRetry } from '../../platform/resilientFetch';
 import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
 
 interface Binding {
@@ -189,10 +190,25 @@ export class Jyx2MotionBank {
 }
 
 let bankPromise: Promise<Jyx2MotionBank | null> | undefined;
+let resolvedBank: Jyx2MotionBank | null = null;
+
+export function peekJyx2MotionBank(): Jyx2MotionBank | null {
+  return resolvedBank;
+}
+
 export function loadJyx2MotionBank() {
-  return bankPromise ??= fetch(withBasePath('/assets/jyx2-3d/motion.bin'))
+  return bankPromise ??= fetchWithRetry(
+    withBasePath('/assets/jyx2-3d/motion.bin'),
+    undefined,
+    { retries: 3, timeoutMs: 45_000 }
+  )
     .then(Jyx2MotionBank.fromResponse)
+    .then((bank) => {
+      resolvedBank = bank;
+      return bank;
+    })
     .catch(err => {
+      bankPromise = undefined;
       console.warn('JYX2 动作包不可用，沿用模型内置动作', err);
       return null;
     });

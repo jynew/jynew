@@ -1186,6 +1186,8 @@ interface BuildModOptions {
     luaDir: string;
     /** Only Lua files whose name matches are story events (helper modules are skipped). */
     luaFilePattern?: RegExp;
+    /** Prefix stripped from story Lua filenames (default `'ka'`; e.g. `'plus'` for `plus<id>.lua`). */
+    luaEventPrefix?: string;
     /** Folder holding the MOD's exported `<scene>.glb` + `<scene>.meta.json`. */
     sceneDir: string;
     /** URL prefix the MOD serves those files under (e.g. `assets/scenes/`). */
@@ -1226,7 +1228,8 @@ export async function buildJyxModPackage(opts: BuildModOptions): Promise<ModPack
       if (!file.endsWith('.lua')) continue;
       if (opts.external?.luaFilePattern && !opts.external.luaFilePattern.test(file)) continue;
       const stem = file.replace(/\.lua$/i, '');
-      const key = stem.startsWith('ka') ? stem.slice(2) : stem;
+      const prefix = (opts.external?.luaEventPrefix ?? 'ka').toLowerCase();
+      const key = stem.toLowerCase().startsWith(prefix) ? stem.slice(prefix.length) : stem;
       const code = fs
         .readFileSync(path.join(luaDir, file), 'utf-8')
         .replace(/^\uFEFF/, '');

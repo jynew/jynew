@@ -441,7 +441,6 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
 
     loadProjectIntoEditor: (mod, binding) => {
       const cloned = deepClone(mod);
-      normalizeBattleScenesInMod(cloned);
       audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
       lastCoalesceKey = null;
       lastCoalesceAt = 0;
@@ -508,7 +507,6 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     applyModReplacement: (nextMod, recordHistory = true, focus) => {
       const prev = get().mod;
       const cloned = deepClone(nextMod);
-      normalizeBattleScenesInMod(cloned);
       const validation = validateMod(cloned);
       lastCoalesceKey = null;
       lastCoalesceAt = 0;

@@ -209,6 +209,8 @@ const messages: TranslationCatalog = {
   "敌方阵容 (": "敵方陣容 (",
   "敌方阵容 JSON": "敵方陣容 JSON",
   "敌人·掉落·场景": "敵人·掉落·場景",
+  "第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略": "第 {lineNum} 列 ({rawId}) 的 _extraJson 不是物件，已忽略",
+  "第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略扩展字段": "第 {lineNum} 列 ({rawId}) 的 _extraJson 不是物件，已忽略擴充欄位",
   "第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略": "第 {lineNum} 列 ({rawId}) 的 _extraJson 解析失敗，已忽略",
   "第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略扩展字段": "第 {lineNum} 列 ({rawId}) 的 _extraJson 解析失敗，已忽略擴充欄位",
   "第 {lineNum} 行 ({rawId}) 敌方阵容为空，已保留默认敌人配置": "第 {lineNum} 列 ({rawId}) 敵方陣容為空，已保留預設敵人設定",

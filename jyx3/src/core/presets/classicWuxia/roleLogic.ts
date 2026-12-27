@@ -30,6 +30,17 @@ export interface EffectiveStats {
   maxHp: number;
   maxMp: number;
   attackPoison: number;
+  quanzhang: number;
+  yujian: number;
+  shuadao: number;
+  qimen: number;
+  anqi: number;
+  heal: number;
+  usePoison: number;
+  dePoison: number;
+  antiPoison: number;
+  wuxuechangshi: number;
+  pinde: number;
 }
 
 export const JYX2_LEVEL_UP_EXP = [
@@ -374,6 +385,17 @@ function getEffectiveStatsImpl(
       role.attackPoison +
       (weapon?.poisonAttack ?? 0) +
       (armor?.poisonAttack ?? 0),
+    quanzhang: role.quanzhang + (weapon?.quanzhangGain ?? 0) + (armor?.quanzhangGain ?? 0),
+    yujian: role.yujian + (weapon?.yujianGain ?? 0) + (armor?.yujianGain ?? 0),
+    shuadao: role.shuadao + (weapon?.shuadaoGain ?? 0) + (armor?.shuadaoGain ?? 0),
+    qimen: role.qimen + (weapon?.qimenGain ?? 0) + (armor?.qimenGain ?? 0),
+    anqi: role.anqi + (weapon?.anqiGain ?? 0) + (armor?.anqiGain ?? 0),
+    heal: role.heal + (weapon?.healGain ?? 0) + (armor?.healGain ?? 0),
+    usePoison: role.usePoison + (weapon?.usePoisonGain ?? 0) + (armor?.usePoisonGain ?? 0),
+    dePoison: role.dePoison + (weapon?.dePoisonGain ?? 0) + (armor?.dePoisonGain ?? 0),
+    antiPoison: role.antiPoison + (weapon?.antiPoisonGain ?? 0) + (armor?.antiPoisonGain ?? 0),
+    wuxuechangshi: role.wuxuechangshi + (weapon?.wuxueGain ?? 0) + (armor?.wuxueGain ?? 0),
+    pinde: role.pinde + (weapon?.pindeGain ?? 0) + (armor?.pindeGain ?? 0),
   });
   if (hooks?.hasHook('rpg.getEffectiveStats')) {
     const out = hooks.invokeHookSync(
@@ -384,13 +406,25 @@ function getEffectiveStatsImpl(
     if (out && typeof out === 'object') {
       const fb = defaultEff();
       const o = out as Partial<EffectiveStats>;
+      const pick = (k: keyof EffectiveStats) => (typeof o[k] === 'number' ? o[k]! : fb[k]);
       return {
-        attack: typeof o.attack === 'number' ? o.attack : fb.attack,
-        defence: typeof o.defence === 'number' ? o.defence : fb.defence,
-        qinggong: typeof o.qinggong === 'number' ? o.qinggong : fb.qinggong,
-        maxHp: typeof o.maxHp === 'number' ? o.maxHp : fb.maxHp,
-        maxMp: typeof o.maxMp === 'number' ? o.maxMp : fb.maxMp,
-        attackPoison: typeof o.attackPoison === 'number' ? o.attackPoison : fb.attackPoison,
+        attack: pick('attack'),
+        defence: pick('defence'),
+        qinggong: pick('qinggong'),
+        maxHp: pick('maxHp'),
+        maxMp: pick('maxMp'),
+        attackPoison: pick('attackPoison'),
+        quanzhang: pick('quanzhang'),
+        yujian: pick('yujian'),
+        shuadao: pick('shuadao'),
+        qimen: pick('qimen'),
+        anqi: pick('anqi'),
+        heal: pick('heal'),
+        usePoison: pick('usePoison'),
+        dePoison: pick('dePoison'),
+        antiPoison: pick('antiPoison'),
+        wuxuechangshi: pick('wuxuechangshi'),
+        pinde: pick('pinde'),
       };
     }
   }
@@ -795,12 +829,22 @@ const STAT_LABEL_ZH: Record<string, string> = {
   iq: '资质',
 };
 
+const CONDITION_BASE_ONLY_STATS = new Set(['attack', 'qinggong', 'iq']);
+
 function canUseItemImpl(
   role: RoleInstance,
   item: ItemDef,
-  hooks?: CoreHookInvoker | null
+  hooks?: CoreHookInvoker | null,
+  itemsById?: Map<string, ItemDef>
 ): { ok: boolean; needsCastration?: boolean; reason?: string } {
   const defaultCheck = (): { ok: boolean; needsCastration?: boolean; reason?: string } => {
+    const eff = itemsById ? getEffectiveStats(role, itemsById, hooks) : null;
+    const readConditionStat = (key: string): number => {
+      if (eff && !CONDITION_BASE_ONLY_STATS.has(key) && key in eff) {
+        return Number((eff as unknown as Record<string, unknown>)[key] ?? 0);
+      }
+      return Number((role as Record<string, unknown>)[key] ?? 0);
+    };
     let needsCastration = false;
     if (item.type === 'quest' || item.type === 'hidden_weapon') {
       return { ok: false, reason: t('该物品无法直接装备或修炼') };
@@ -846,7 +890,7 @@ function canUseItemImpl(
     }
 
     if (item.requiredStat) {
-      const val = role[item.requiredStat.stat];
+      const val = readConditionStat(item.requiredStat.stat);
       if (val < item.requiredStat.min) {
         return {
           ok: false,
@@ -861,7 +905,7 @@ function canUseItemImpl(
 
     if (item.conditions) {
       for (const [statKey, need] of Object.entries(item.conditions)) {
-        const curVal = Number((role as Record<string, unknown>)[statKey] ?? 0);
+        const curVal = readConditionStat(statKey);
         const label = STAT_LABEL_ZH[statKey] ? t(STAT_LABEL_ZH[statKey]) : statKey;
         if (need > 0 && curVal < need) {
           return { ok: false, reason: t('需要 {label} ≥ {need}（当前 {curVal}）', { label, need, curVal }) };
@@ -895,12 +939,13 @@ export const canUseItem = overridable('rpg.canUseItem', canUseItemImpl);
 export function canCultivateManual(
   role: RoleInstance,
   item: ItemDef,
-  hooks?: CoreHookInvoker | null
+  hooks?: CoreHookInvoker | null,
+  itemsById?: Map<string, ItemDef>
 ): { ok: boolean; needsCastration?: boolean; reason?: string } {
   if (item.type !== 'manual') {
     return { ok: false, reason: t('该物品并非武功秘籍') };
   }
-  return canUseItem(role, item, hooks);
+  return canUseItem(role, item, hooks, itemsById);
 }
 
 function useItemOnRoleImpl(
@@ -922,7 +967,7 @@ function useItemOnRoleImpl(
       const isEquip =
         item.type === 'weapon' ? role.weaponId !== item.id : role.armorId !== item.id;
       if (isEquip) {
-        const check = canUseItem(role, item, hooks);
+        const check = canUseItem(role, item, hooks, itemsById);
         if (!check.ok) {
           return {
             ok: false,
@@ -941,9 +986,13 @@ function useItemOnRoleImpl(
         const prev = itemsById.get(role.weaponId);
         if (prev) hooks?.emitHookSync('rpg.onUnequipItem', { role, item: prev, slot: 'weapon' });
       }
+      const nextRole: RoleInstance = { ...role, weaponId: unequipping ? undefined : item.id };
+      const nextEff = getEffectiveStats(nextRole, itemsById, hooks);
+      nextRole.hp = Math.min(nextRole.hp, Math.max(1, nextEff.maxHp));
+      nextRole.mp = Math.min(nextRole.mp, Math.max(0, nextEff.maxMp));
       return {
         ok: true,
-        role: { ...role, weaponId: unequipping ? undefined : item.id },
+        role: nextRole,
         consumed: false,
         message: unequipping
           ? t('{name} 卸下了【{name2}】', { name: tMod(role.name), name2: tMod(item.name) })
@@ -958,9 +1007,13 @@ function useItemOnRoleImpl(
         const prev = itemsById.get(role.armorId);
         if (prev) hooks?.emitHookSync('rpg.onUnequipItem', { role, item: prev, slot: 'armor' });
       }
+      const nextRole: RoleInstance = { ...role, armorId: unequipping ? undefined : item.id };
+      const nextEff = getEffectiveStats(nextRole, itemsById, hooks);
+      nextRole.hp = Math.min(nextRole.hp, Math.max(1, nextEff.maxHp));
+      nextRole.mp = Math.min(nextRole.mp, Math.max(0, nextEff.maxMp));
       return {
         ok: true,
-        role: { ...role, armorId: unequipping ? undefined : item.id },
+        role: nextRole,
         consumed: false,
         message: unequipping
           ? t('{name} 卸下了【{name2}】', { name: tMod(role.name), name2: tMod(item.name) })
@@ -970,7 +1023,7 @@ function useItemOnRoleImpl(
     if (item.type === 'manual') {
       const unequipping = role.xiulianItemId === item.id;
       if (!unequipping) {
-        const check = canCultivateManual(role, item, hooks);
+        const check = canCultivateManual(role, item, hooks, itemsById);
         if (!check.ok) {
           return {
             ok: false,
@@ -1149,6 +1202,7 @@ export function evaluateOutOfBattleSupport(
   opts?: { isEstimate?: boolean; state?: unknown; casterUnit?: unknown; targetUnit?: unknown }
 ): OutOfBattleSupportEval {
   const itemsById = buildItemMap(mod);
+  const healerEff = getEffectiveStats(healer, itemsById, hooks);
   const eff = getEffectiveStats(target, itemsById, hooks);
   if (mode === 'heal') {
     const empty: SupportEffectDelta & { popupText?: string; logs: string[] } = {
@@ -1162,9 +1216,9 @@ export function evaluateOutOfBattleSupport(
     if (target.hp >= eff.maxHp && target.hurt <= 0) {
       return { usable: false, urgency: 0, reason: t('生命已满'), effect: empty };
     }
-    const amount = Math.max(15, Math.round(healer.heal * 1.4));
+    const amount = Math.max(15, Math.round(healerEff.heal * 1.4));
     const defaultHp = Math.min(eff.maxHp, target.hp + amount) - target.hp;
-    const defaultHurt = -Math.min(target.hurt, Math.floor(healer.heal / 3));
+    const defaultHurt = -Math.min(target.hurt, Math.floor(healerEff.heal / 3));
     const effect = resolveSupportEffect(
       {
         mode: 'heal',
@@ -1203,7 +1257,7 @@ export function evaluateOutOfBattleSupport(
   if (target.poison <= 0) {
     return { usable: false, urgency: 0, reason: t('未中毒'), effect: empty };
   }
-  const detox = Math.min(target.poison, Math.max(15, Math.floor(healer.dePoison * 0.8)));
+  const detox = Math.min(target.poison, Math.max(15, Math.floor(healerEff.dePoison * 0.8)));
   const effect = resolveSupportEffect(
     {
       mode: 'depoison',
@@ -1235,7 +1289,9 @@ export function healAllyOutOfBattle(
   mod: ModPackage,
   hooks?: CoreHookInvoker | null
 ): { ok: boolean; healer: RoleInstance; target: RoleInstance; message: string } {
-  if (healer.heal < 20) {
+  const itemsById = buildItemMap(mod);
+  const healerEff = getEffectiveStats(healer, itemsById, hooks);
+  if (healerEff.heal < 20) {
     return { ok: false, healer, target, message: t('{name} 医疗不足 20', { name: tMod(healer.name) }) };
   }
   if (healer.tili < 50) {
@@ -1245,7 +1301,7 @@ export function healAllyOutOfBattle(
   if (!ev.usable) {
     return { ok: false, healer, target, message: ev.reason ?? t('无法医疗') };
   }
-  const eff = getEffectiveStats(target, buildItemMap(mod), hooks);
+  const eff = getEffectiveStats(target, itemsById, hooks);
   const nextTarget = { ...target };
   applySupportDelta(nextTarget, ev.effect, eff.maxHp);
   const nextHealer = { ...healer, tili: Math.max(0, healer.tili - ev.effect.tili) };
@@ -1263,7 +1319,11 @@ export function depoisonAllyOutOfBattle(
   hooks?: CoreHookInvoker | null,
   mod?: ModPackage
 ): { ok: boolean; healer: RoleInstance; target: RoleInstance; message: string } {
-  if (healer.dePoison < 20) {
+  const itemsById = mod ? buildItemMap(mod) : null;
+  const healerDePoison = itemsById
+    ? getEffectiveStats(healer, itemsById, hooks).dePoison
+    : healer.dePoison;
+  if (healerDePoison < 20) {
     return { ok: false, healer, target, message: t('{name} 解毒不足 20', { name: tMod(healer.name) }) };
   }
   if (healer.tili < 10) {

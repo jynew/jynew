@@ -38,6 +38,7 @@ const HOOK_KEY_MAP: Record<CoreHookName, true> = {
   'battle.calcSkillDamage': true,
   'battle.calcSkillSupport': true,
   'battle.calcItemDamage': true,
+  'battle.calcConsumableEffect': true,
   'battle.getPartySelectConfig': true,
   'battle.onPartySelected': true,
   'battle.afterSkillHit': true,

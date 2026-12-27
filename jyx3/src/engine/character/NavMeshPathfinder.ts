@@ -553,7 +553,7 @@ export class NavMeshPathfinder {
       const area = direct.triIdx >= 0 ? this.tris[direct.triIdx].area : 0;
       return { x: pos.x, y: direct.y, z: pos.z, area };
     }
-    if (this.hasDynamicWalkableEdits()) {
+    if (this.hasDynamicWalkableEdits() || this.isBlockedByObstacle(pos.x, pos.z, pos.y)) {
       const near = this.findNearestWalkablePoint(pos.x, pos.z, pos.y, maxDistance, areaMask);
       if (near) return { x: near.x, y: near.y, z: near.z, area: 0 };
     }
@@ -580,13 +580,13 @@ export class NavMeshPathfinder {
   ): THREE.Vector3 | null {
     const direct = this.sampleAt(x, z, refY, areaMask);
     if (direct.inside) return new THREE.Vector3(x, direct.y, z);
-    const step = 0.55;
+    const step = 0.35;
     const maxRings = Math.max(1, Math.ceil(maxRadius / step));
     let best: THREE.Vector3 | null = null;
     let bestD2 = Infinity;
     for (let ring = 1; ring <= maxRings; ring++) {
       const r = ring * step;
-      const samples = Math.max(8, ring * 8);
+      const samples = Math.max(12, ring * 10);
       for (let i = 0; i < samples; i++) {
         const ang = (i / samples) * Math.PI * 2;
         const cx = x + Math.cos(ang) * r;

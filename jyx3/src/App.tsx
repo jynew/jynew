@@ -226,7 +226,7 @@ export const App: React.FC = () => {
     return (
       <>
         <GameControls />
-        <ChunkErrorBoundary onBack={() => useGameStore.getState().exitToStore()}>
+        <ChunkErrorBoundary resetKey={appMode} onBack={() => useGameStore.getState().exitToStore()}>
           <Suspense fallback={<InkBootFallback label={t('正在载入游戏引擎…')} />}>
             <LazyGamePlayView />
           </Suspense>
@@ -241,7 +241,7 @@ export const App: React.FC = () => {
   if (appMode === 'editor') {
     return (
       <>
-        <ChunkErrorBoundary onBack={() => useGameStore.getState().exitToStore()}>
+        <ChunkErrorBoundary resetKey={appMode} onBack={() => useGameStore.getState().exitToStore()}>
           <StudioWorkspaceHost />
         </ChunkErrorBoundary>
         {toastOverlay}
@@ -255,7 +255,7 @@ export const App: React.FC = () => {
   if (appMode === 'assets') {
     return (
       <>
-        <ChunkErrorBoundary onBack={() => useGameStore.getState().exitToStore()}>
+        <ChunkErrorBoundary resetKey={appMode} onBack={() => useGameStore.getState().exitToStore()}>
           <Suspense fallback={<InkBootFallback label={t('正在进入资产中心…')} />}>
             <LazyGlobalAssetCenterView />
           </Suspense>
@@ -272,7 +272,7 @@ export const App: React.FC = () => {
     return (
       <>
         <GameControls />
-        <ChunkErrorBoundary onBack={() => useGameStore.getState().exitToStore()}>
+        <ChunkErrorBoundary resetKey={appMode} onBack={() => useGameStore.getState().exitToStore()}>
           <Suspense fallback={<InkBootFallback label={t('正在打开 Steam 创意工坊…')} />}>
             <LazySteamWorkshopPage />
           </Suspense>

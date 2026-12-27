@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { getActiveUnit, getUnitAt, type GridCoord } from '../../core/battle/battleEngine';
+import { getActiveUnit, getUnitAt, isUnitAIControlled, type GridCoord } from '../../core/battle/battleEngine';
 import {
   cellKey,
   enemyReach,
@@ -42,10 +42,9 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
   const manual = !!(
     battle &&
     unit &&
-    unit.team === 'player' &&
+    !isUnitAIControlled(unit, autoBattle) &&
     !unit.hasActed &&
     battle.status === 'ongoing' &&
-    !autoBattle &&
     !battleResultSummary &&
     battleUi.mode !== 'animating'
   );

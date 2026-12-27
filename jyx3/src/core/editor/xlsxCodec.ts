@@ -268,10 +268,12 @@ function readXmlAttr(tag: string, attrName: string): string | undefined {
 }
 
 function extractInlineText(innerXml: string): string {
+  // Strip Excel IME phonetic guides (<rPh>...</rPh>) so CJK furigana/pinyin annotations are never concatenated into text.
+  const withoutPhonetic = innerXml.replace(/<(?:\w+:)?rPh\b[\s\S]*?<\/(?:\w+:)?rPh>/g, '');
   const parts: string[] = [];
   const tRe = /<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g;
   let m: RegExpExecArray | null;
-  while ((m = tRe.exec(innerXml)) !== null) {
+  while ((m = tRe.exec(withoutPhonetic)) !== null) {
     parts.push(unescapeXml(m[1]));
   }
   return parts.join('');

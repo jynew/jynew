@@ -59,6 +59,7 @@ export type SceneAtmosphereOverrides = SceneAtmosphere & {
   groundCover?: number;
   groundTint?: string;
   groundTileScale?: number;
+  hideGroundFoliage?: boolean;
   applyInBattle?: boolean;
 };
 

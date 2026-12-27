@@ -185,6 +185,12 @@ class WuxiaAudioEngine {
   private fadeTimer: number | null = null;
   private previewEl: HTMLAudioElement | null = null;
   private voiceEl: HTMLAudioElement | null = null;
+  private voiceVolMul = 1;
+  private ambientTracks = new Map<
+    string,
+    { el: HTMLAudioElement | null; raw: string; volMul: number; loop: boolean; token: number }
+  >();
+  private nextAmbientToken = 1;
   private savedMuted = false;
   private muted = false;
   private bgmVolume = DEFAULT_BGM_VOLUME;
@@ -523,6 +529,14 @@ class WuxiaAudioEngine {
 
   public setSfxVolume(vol: number, opts?: { persist?: boolean }): void {
     this.sfxVolume = clampVolume(vol, DEFAULT_SFX_VOLUME);
+    if (this.voiceEl) {
+      this.voiceEl.volume = this.muted ? 0 : Math.max(0, Math.min(1, this.sfxVolume * this.voiceVolMul));
+    }
+    for (const track of this.ambientTracks.values()) {
+      if (track.el) {
+        track.el.volume = this.muted ? 0 : Math.max(0, Math.min(1, this.sfxVolume * track.volMul));
+      }
+    }
     if (opts?.persist !== false) {
       this.persistSettings();
     }
@@ -544,6 +558,13 @@ class WuxiaAudioEngine {
       }
       this.stopBgmTimer();
       this.stopPreview();
+      this.stopVoice();
+      for (const track of this.ambientTracks.values()) {
+        if (track.el) {
+          track.el.volume = 0;
+          track.el.pause();
+        }
+      }
     } else {
       if (this.bgmAudio) {
         this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
@@ -552,6 +573,14 @@ class WuxiaAudioEngine {
       if (this.currentTrack && !/^\d+$/.test(this.currentTrack) && !isDirectAudioSource(this.currentTrack)) {
         this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
         this.startBgmTimer(this.currentTrack as BgmTrack);
+      }
+      for (const [channel, track] of Array.from(this.ambientTracks.entries())) {
+        if (track.el) {
+          track.el.volume = Math.max(0, Math.min(1, this.sfxVolume * track.volMul));
+          void track.el.play().catch(() => {});
+        } else {
+          this.playAmbient(track.raw, { channel, volume: track.volMul, loop: track.loop });
+        }
       }
     }
   }
@@ -882,10 +911,12 @@ class WuxiaAudioEngine {
     const raw = relPath.trim();
     if (!raw) return;
     const volMul = Math.max(0, Math.min(1.5, opts.volume ?? 1));
+    this.voiceVolMul = volMul;
 
     const start = (url: string) => {
       if (this.muted || !url || isLocalModAssetPath(url)) return;
       this.stopVoice();
+      this.voiceVolMul = volMul;
       const audio = new Audio(url);
       audio.volume = Math.max(0, Math.min(1, this.sfxVolume * volMul));
       this.voiceEl = audio;
@@ -898,6 +929,103 @@ class WuxiaAudioEngine {
       void audio.play().catch(() => {
         if (this.voiceEl === audio) this.voiceEl = null;
       });
+    };
+
+    if (isLocalModAssetPath(raw)) {
+      const syncUrl = resolveModAssetUrlSync(raw);
+      if (syncUrl && !isLocalModAssetPath(syncUrl)) {
+        start(syncUrl);
+      } else {
+        void resolveModAssetUrlAsync(raw).then((resolved) => {
+          if (resolved && !isLocalModAssetPath(resolved)) start(resolved);
+        });
+      }
+      return;
+    }
+    if (/^(https?:|blob:|data:|jyx3mod:|\/)/i.test(raw)) {
+      start(withBasePath(raw));
+      return;
+    }
+    start(withBasePath(`/assets/${raw.replace(/^\/+/, '')}`));
+  }
+
+  /** Stops one ambient channel (or all channels when `channel` is omitted). */
+  public stopAmbient(channel?: string): void {
+    const targets = channel ? [channel] : Array.from(this.ambientTracks.keys());
+    for (const ch of targets) {
+      const entry = this.ambientTracks.get(ch);
+      if (!entry) continue;
+      this.ambientTracks.delete(ch);
+      if (entry.el) {
+        try {
+          entry.el.pause();
+          entry.el.src = '';
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  /**
+   * Plays an independent ambient audio channel (e.g. weather wind/rain, night chimes, festival fireworks).
+   * Supports `pack://`, `assets/...`, and URLs; defaults to `loop: true` and `channel: 'default'`.
+   */
+  public playAmbient(
+    relPath: string | undefined,
+    opts: { channel?: string; volume?: number; loop?: boolean } = {}
+  ): void {
+    const channel = (opts.channel?.trim() || 'default').slice(0, 64);
+    const raw = (relPath ?? '').trim();
+    if (!raw) {
+      this.stopAmbient(channel);
+      return;
+    }
+    const volMul = Math.max(0, Math.min(1.5, opts.volume ?? 0.7));
+    const loop = opts.loop !== false;
+
+    const existing = this.ambientTracks.get(channel);
+    if (existing && existing.raw === raw && existing.el) {
+      existing.volMul = volMul;
+      existing.loop = loop;
+      existing.el.loop = loop;
+      existing.el.volume = this.muted ? 0 : Math.max(0, Math.min(1, this.sfxVolume * volMul));
+      if (!this.muted && existing.el.paused) {
+        void existing.el.play().catch(() => {});
+      }
+      return;
+    }
+
+    this.stopAmbient(channel);
+    const token = this.nextAmbientToken++;
+    const entry: { el: HTMLAudioElement | null; raw: string; volMul: number; loop: boolean; token: number } = {
+      el: null,
+      raw,
+      volMul,
+      loop,
+      token,
+    };
+    this.ambientTracks.set(channel, entry);
+    if (this.muted || typeof window === 'undefined') return;
+
+    const start = (url: string) => {
+      const cur = this.ambientTracks.get(channel);
+      if (!cur || cur.token !== token || this.muted || !url || isLocalModAssetPath(url)) return;
+      const audio = new Audio(url);
+      audio.loop = cur.loop;
+      audio.volume = Math.max(0, Math.min(1, this.sfxVolume * cur.volMul));
+      cur.el = audio;
+      audio.onended = () => {
+        if (!audio.loop && this.ambientTracks.get(channel)?.token === token) {
+          this.ambientTracks.delete(channel);
+        }
+      };
+      audio.onerror = () => {
+        if (this.ambientTracks.get(channel)?.token === token) {
+          this.ambientTracks.delete(channel);
+        }
+      };
+      void audio.play().catch(() => {});
     };
 
     if (isLocalModAssetPath(raw)) {

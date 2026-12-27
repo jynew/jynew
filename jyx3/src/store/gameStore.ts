@@ -703,9 +703,27 @@ let pendingVisualReadyBattleKey: string | null = null;
 let activeBattleSessionId = 0;
 let interruptReplay: (() => void) | null = null;
 const playbackNow = () => typeof performance === 'undefined' ? Date.now() : performance.now();
+type BattleTurnPhase =
+  | 'idle'
+  | 'turn_start_delay'
+  | 'manual'
+  | 'manual_moving'
+  | 'ai_scheduled'
+  | 'ai_moving'
+  | 'acting'
+  | 'advancing';
+
 const activeBattleTimers = new Set<ReturnType<typeof setTimeout>>();
 let scheduledAdvanceTurnKey: string | null = null;
 let aiTurnInFlightKey: string | null = null;
+let battleTurnPhase: BattleTurnPhase = 'idle';
+let pendingAiSchedule: {
+  timer: ReturnType<typeof setTimeout>;
+  sessionId: number;
+  turnKey: string;
+  token: number;
+} | null = null;
+let nextAiScheduleToken = 1;
 /** Re-decisions within one AI turn after a custom action kept it open (`endTurn: false`). */
 let aiCustomRedecide = { key: '', count: 0 };
 let cutsceneWaitResolver: (() => void) | null = null;
@@ -1001,17 +1019,18 @@ function createModExtensionHostAdapter(
     },
     getFlag: (k) => String(get().runtime?.flags[k] ?? ''),
     setFlag: (k, v) => {
-      set((s) =>
-        s.runtime ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: v } } } : s
-      );
+      set((s) => {
+        if (!s.runtime || s.runtime.flags[k] === v) return s;
+        return { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: v } } };
+      });
     },
     getFlagInt: (k) => Number(get().runtime?.flags[k] ?? 0) || 0,
     setFlagInt: (k, v) => {
-      set((s) =>
-        s.runtime
-          ? { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: Math.trunc(v) } } }
-          : s
-      );
+      const iv = Math.trunc(v);
+      set((s) => {
+        if (!s.runtime || s.runtime.flags[k] === iv) return s;
+        return { runtime: { ...s.runtime, flags: { ...s.runtime.flags, [k]: iv } } };
+      });
     },
     getModData: (k) => get().runtime?.modData?.[k],
     setModData: (k, v) => {
@@ -1045,6 +1064,10 @@ function createModExtensionHostAdapter(
         spawn: opts?.spawn,
         pos: opts?.pos,
       });
+    },
+    getPlayerPos: () => {
+      const p = get().runtime?.playerPos;
+      return p ? { x: p.x, y: p.y, z: p.z, rotY: p.rotY } : null;
     },
     getWorldBoat: () => {
       const b = get().runtime?.worldBoat;
@@ -1232,10 +1255,12 @@ function createModExtensionHostAdapter(
     updateBattleUnit: (uid, patch) => {
       const battle = get().battle;
       if (!battle?.units.some((u) => u.unitId === uid)) return false;
+      const mod = get().activeMod;
+      const hooks = get().modExtensionRuntime;
       const units = battle.units.map((u) => {
         if (u.unitId !== uid) return u;
         const next = { ...u, role: { ...u.role, skills: u.role.skills.map((s) => ({ ...s })) } };
-        applyBattleUnitPatch(next, patch);
+        applyBattleUnitPatch(next, patch, mod, hooks);
         return next;
       });
       set({ battle: { ...battle, units } });
@@ -1350,6 +1375,12 @@ function createModExtensionHostAdapter(
     },
     stopAudioVoice: () => {
       audioEngine.stopVoice();
+    },
+    playAudioAmbient: (path, opts) => {
+      audioEngine.playAmbient(path, opts);
+    },
+    stopAudioAmbient: (channel) => {
+      audioEngine.stopAmbient(channel);
     },
 
     // Optional external media packs (`jyx3.mediaPacks.*`)
@@ -1507,16 +1538,26 @@ function getBattleTurnKey(battle: BattleState): string {
   return `${battle.sessionId ?? 0}:${battle.turnSeq ?? 1}:${battle.turnOrder[0] ?? ''}`;
 }
 
+function clearPendingAiSchedule(): void {
+  if (!pendingAiSchedule) return;
+  clearTimeout(pendingAiSchedule.timer);
+  activeBattleTimers.delete(pendingAiSchedule.timer);
+  pendingAiSchedule = null;
+}
+
 function clearBattleTimers(): void {
   const interrupt = interruptReplay;
   interruptReplay = null;
   interrupt?.();
+  clearPendingAiSchedule();
   for (const timer of activeBattleTimers) {
     clearTimeout(timer);
   }
   activeBattleTimers.clear();
   scheduledAdvanceTurnKey = null;
   aiTurnInFlightKey = null;
+  aiCustomRedecide = { key: '', count: 0 };
+  battleTurnPhase = 'idle';
 }
 
 function scheduleBattleTimeout(sessionId: number, delayMs: number, fn: () => void): void {
@@ -1976,13 +2017,17 @@ function setDebugInvincible(on: boolean): void {
   debugInvincibleUnsub = useGameStore.subscribe((s) => {
     const b = s.battle;
     if (!b || b.status !== 'ongoing') return;
-    if (!b.units.some((u) => u.team === 'player' && u.alive && u.role.hp < u.role.maxHp)) return;
+    const itemsById = buildItemMap(s.activeMod);
+    const maxHpOf = (u: BattleUnit) =>
+      Math.max(u.role.maxHp, getEffectiveStats(u.role, itemsById, s.modExtensionRuntime).maxHp);
+    if (!b.units.some((u) => u.team === 'player' && u.alive && u.role.hp < maxHpOf(u))) return;
     useGameStore.setState({
       battle: {
         ...b,
-        units: b.units.map((u) =>
-          u.team === 'player' && u.alive && u.role.hp < u.role.maxHp ? { ...u, role: { ...u.role, hp: u.role.maxHp } } : u
-        ),
+        units: b.units.map((u) => {
+          const cap = maxHpOf(u);
+          return u.team === 'player' && u.alive && u.role.hp < cap ? { ...u, role: { ...u.role, hp: cap } } : u;
+        }),
       },
     });
   });
@@ -2128,8 +2173,20 @@ async function runBuiltinDebugCommand(
     }
     case 'heal': {
       if (needRuntime()) return false;
+      const itemsById = buildItemMap(get().activeMod);
+      const hooks = get().modExtensionRuntime;
       for (const member of get().runtime?.party ?? []) {
-        patchConsoleRole(get, set, member.characterId, (r) => ({ ...r, hp: r.maxHp, mp: r.maxMp, hurt: 0, poison: 0, tili: getModRules().attrCaps.tili }));
+        patchConsoleRole(get, set, member.characterId, (r) => {
+          const eff = getEffectiveStats(r, itemsById, hooks);
+          return {
+            ...r,
+            hp: Math.max(1, eff.maxHp),
+            mp: Math.max(0, eff.maxMp),
+            hurt: 0,
+            poison: 0,
+            tili: getRoleMaxTili(r, hooks),
+          };
+        });
       }
       pushToast(tr('全队已恢复'), 'success');
       return false;
@@ -2994,6 +3051,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     battlePromiseResolver = null;
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
+    audioEngine.stopVoice();
+    audioEngine.stopAmbient();
     const mod = get().activeMod;
     audioEngine.setMusicPrefix(resolveModMusicPrefix(mod));
     audioEngine.playBgm(mod.jyx2Meta?.titleMusicId ?? '16');
@@ -3032,6 +3091,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     endStorySession();
     activeBattleSessionId++;
     battlePromiseResolver = null;
+    audioEngine.stopVoice();
+    audioEngine.stopAmbient();
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
     audioEngine.stopBgm();
@@ -3674,6 +3735,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               });
             }
           });
+          audioEngine.stopVoice();
           set({ dialogue: null });
         },
         askYesNo: async (prompt) => {
@@ -4216,7 +4278,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           if (v !== 0) get().pushToast(tr('声望{val} {num}', { val: v >= 0 ? tr('增加') : tr('减少'), num: Math.abs(v) }), 'info');
         },
         judgeEthics: (rid, low, high) => {
-          const v = findPartyOrDef(rid)?.pinde ?? 50;
+          const r = findPartyOrDef(rid);
+          const v = r
+            ? getEffectiveStats('characterId' in r ? r : createRoleInstance(r), buildItemMap(get().activeMod), get().modExtensionRuntime).pinde
+            : 50;
           return v >= low && v <= high;
         },
         judgeAttack: (rid, low, high) => {
@@ -4228,31 +4293,52 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return v >= low && v <= high;
         },
         judgeHeal: (rid, low, high) => {
-          const v = findPartyOrDef(rid)?.heal ?? 0;
+          const r = findPartyOrDef(rid);
+          const v = r
+            ? getEffectiveStats('characterId' in r ? r : createRoleInstance(r), buildItemMap(get().activeMod), get().modExtensionRuntime).heal
+            : 0;
           return v >= low && v <= high;
         },
         judgeQuanzhang: (rid, low, high) => {
-          const v = findPartyOrDef(rid)?.quanzhang ?? 0;
+          const r = findPartyOrDef(rid);
+          const v = r
+            ? getEffectiveStats('characterId' in r ? r : createRoleInstance(r), buildItemMap(get().activeMod), get().modExtensionRuntime).quanzhang
+            : 0;
           return v >= low && v <= high;
         },
         judgeYujian: (rid, low, high) => {
-          const v = findPartyOrDef(rid)?.yujian ?? 0;
+          const r = findPartyOrDef(rid);
+          const v = r
+            ? getEffectiveStats('characterId' in r ? r : createRoleInstance(r), buildItemMap(get().activeMod), get().modExtensionRuntime).yujian
+            : 0;
           return v >= low && v <= high;
         },
         judgeQimen: (rid, low, high) => {
-          const v = findPartyOrDef(rid)?.qimen ?? 0;
+          const r = findPartyOrDef(rid);
+          const v = r
+            ? getEffectiveStats('characterId' in r ? r : createRoleInstance(r), buildItemMap(get().activeMod), get().modExtensionRuntime).qimen
+            : 0;
           return v >= low && v <= high;
         },
         judgeDefence: (rid, low, high) => {
-          const v = findPartyOrDef(rid)?.defence ?? 0;
+          const r = findPartyOrDef(rid);
+          const v = r
+            ? getEffectiveStats('characterId' in r ? r : createRoleInstance(r), buildItemMap(get().activeMod), get().modExtensionRuntime).defence
+            : 0;
           return v >= low && v <= high;
         },
         judgeWch: (rid, low, high) => {
-          const v = findPartyOrDef(rid)?.wuxuechangshi ?? 0;
+          const r = findPartyOrDef(rid);
+          const v = r
+            ? getEffectiveStats('characterId' in r ? r : createRoleInstance(r), buildItemMap(get().activeMod), get().modExtensionRuntime).wuxuechangshi
+            : 0;
           return v >= low && v <= high;
         },
         judgeAttackPoison: (rid, low, high) => {
-          const v = findPartyOrDef(rid)?.attackPoison ?? 0;
+          const r = findPartyOrDef(rid);
+          const v = r
+            ? getEffectiveStats('characterId' in r ? r : createRoleInstance(r), buildItemMap(get().activeMod), get().modExtensionRuntime).attackPoison
+            : 0;
           return v >= low && v <= high;
         },
         judgeSexual: (sex) =>
@@ -4295,10 +4381,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         addHp: (rid, v, showHint = true) => {
           const name = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('角色'); })();
+          const itemsById = buildItemMap(get().activeMod);
+          const hooks = get().modExtensionRuntime;
           mutatePartyRole(rid, (r) => {
             const cap = getModRules().attrCaps.maxHp;
             r.maxHp = Math.min(cap, Math.max(1, r.maxHp + v));
-            r.hp = Math.min(r.maxHp, Math.max(0, r.hp + v));
+            const effMaxHp = Math.max(r.maxHp, getEffectiveStats(r, itemsById, hooks).maxHp);
+            r.hp = Math.min(effMaxHp, Math.max(0, r.hp + v));
           });
           if (showHint && v !== 0 && isInParty(rid)) {
             get().pushToast(tr('{name} 生命上限{val}{v}', { name, val: v >= 0 ? '+' : '', v }), v >= 0 ? 'success' : 'warn');
@@ -4306,9 +4395,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         addMp: (rid, v, showHint = true) => {
           const name = (() => { const n = findPartyOrDef(rid)?.name; return n ? tMod(n) : tr('角色'); })();
+          const itemsById = buildItemMap(get().activeMod);
+          const hooks = get().modExtensionRuntime;
           mutatePartyRole(rid, (r) => {
             r.maxMp = clampAttr('maxMp', r.maxMp + v);
-            r.mp = Math.min(r.maxMp, Math.max(0, r.mp + v));
+            const effMaxMp = Math.max(r.maxMp, getEffectiveStats(r, itemsById, hooks).maxMp);
+            r.mp = Math.min(effMaxMp, Math.max(0, r.mp + v));
           });
           if (showHint && v !== 0 && isInParty(rid)) {
             get().pushToast(tr('{name} 内力上限{val}{v}', { name, val: v >= 0 ? '+' : '', v }), v >= 0 ? 'success' : 'warn');
@@ -4430,9 +4522,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               if (key in rules.attrCaps) {
                 rec[mapped] = Math.max(rules.attrMins[key], Math.min(rules.attrCaps[key], next));
               } else if (mapped === 'hp') {
-                rec[mapped] = Math.max(0, Math.min(r.maxHp, next));
+                const effMaxHp = Math.max(r.maxHp, getEffectiveStats(r, buildItemMap(get().activeMod), get().modExtensionRuntime).maxHp);
+                rec[mapped] = Math.max(0, Math.min(effMaxHp, next));
               } else if (mapped === 'mp') {
-                rec[mapped] = Math.max(0, Math.min(r.maxMp, next));
+                const effMaxMp = Math.max(r.maxMp, getEffectiveStats(r, buildItemMap(get().activeMod), get().modExtensionRuntime).maxMp);
+                rec[mapped] = Math.max(0, Math.min(effMaxMp, next));
               } else {
                 rec[mapped] = next;
               }
@@ -6129,42 +6223,58 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const next = !get().autoBattle;
     set({ autoBattle: next });
     const battle = get().battle;
-    if (next && battle && battle.status === 'ongoing') {
-      const active = getActiveUnit(battle);
-      if (
-        active &&
-        active.team === 'player' &&
-        !active.hasActed &&
-        get().battleUi.mode !== 'animating'
-      ) {
-        let curBattle = battle;
-        if (active.hasMoved && active.turnStartPos) {
-          const rev = revertMove(battle, active.unitId);
-          if (rev.ok) {
-            curBattle = rev.state;
-            const revActive = getActiveUnit(curBattle);
-            set({
-              battle: curBattle,
-              lastMovePath: null,
-              battleSnapCue: revActive
-                ? {
-                    unitId: revActive.unitId,
-                    coord: { col: revActive.col, row: revActive.row },
-                    facingRotY: revActive.facingRotY,
-                    key: Date.now(),
-                  }
-                : null,
-            });
-          }
+    if (!battle || battle.status !== 'ongoing') return;
+    const active = getActiveUnit(battle);
+    const turnKey = getBattleTurnKey(battle);
+    if (!next) {
+      // Player cancelled auto-battle: if a player unit's AI turn was merely scheduled (not yet executing)
+      // and is not force-AI (e.g. fear/charm), cancel that timer immediately and hand control back to menu.
+      if (active && !active.hasActed && !isUnitAIControlled(active, false)) {
+        if (battleTurnPhase === 'ai_scheduled' || pendingAiSchedule?.turnKey === turnKey) {
+          clearPendingAiSchedule();
+          battleTurnPhase = 'manual';
+          set({ battleUi: { mode: 'menu' } });
+        } else if (battleTurnPhase === 'manual' && get().battleUi.mode === 'animating') {
+          set({ battleUi: { mode: 'menu' } });
         }
-        set({ battleUi: { mode: 'animating' } });
-        scheduleAiTurn(
-          get,
-          set,
-          curBattle.sessionId ?? activeBattleSessionId,
-          Math.round(220 * battleSpeedFactor(get().battleSpeed))
-        );
       }
+      return;
+    }
+    if (
+      active &&
+      active.team === 'player' &&
+      !active.hasActed &&
+      !isUnitAIControlled(active, false) &&
+      (battleTurnPhase === 'manual' || battleTurnPhase === 'idle') &&
+      get().battleUi.mode !== 'animating'
+    ) {
+      let curBattle = battle;
+      if (active.hasMoved && active.turnStartPos) {
+        const rev = revertMove(battle, active.unitId);
+        if (rev.ok) {
+          curBattle = rev.state;
+          const revActive = getActiveUnit(curBattle);
+          set({
+            battle: curBattle,
+            lastMovePath: null,
+            battleSnapCue: revActive
+              ? {
+                  unitId: revActive.unitId,
+                  coord: { col: revActive.col, row: revActive.row },
+                  facingRotY: revActive.facingRotY,
+                  key: Date.now(),
+                }
+              : null,
+          });
+        }
+      }
+      set({ battleUi: { mode: 'animating' } });
+      scheduleAiTurn(
+        get,
+        set,
+        curBattle.sessionId ?? activeBattleSessionId,
+        Math.round(220 * battleSpeedFactor(get().battleSpeed))
+      );
     }
   },
 
@@ -6205,6 +6315,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const steps = Math.max(1, (res.path?.length ?? 2) - 1);
     const moveWaitMs = Math.max(180, Math.round(steps * 150 * speedFactor) + 80);
 
+    battleTurnPhase = 'manual_moving';
     set({
       battle: res.state,
       battlePopupDelayMs: 0,
@@ -6224,6 +6335,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       ) {
         return;
       }
+      const curActive = getActiveUnit(latest);
+      if (!curActive || curActive.hasActed) {
+        schedulePostActionAdvance(get, set, Math.round(250 * battleSpeedFactor(get().battleSpeed)));
+        return;
+      }
+      if (isUnitAIControlled(curActive, get().autoBattle)) {
+        scheduleAiTurn(get, set, sessionId, Math.round(120 * battleSpeedFactor(get().battleSpeed)));
+        return;
+      }
+      battleTurnPhase = 'manual';
       set({ battleUi: { mode: 'menu' } });
     });
   },
@@ -6272,6 +6393,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const hadKill = (res.killedUnitIds?.length ?? 0) > 0;
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
 
+    battleTurnPhase = 'acting';
     set({
       battle: res.state,
       battleUi: { mode: 'animating' },
@@ -6392,6 +6514,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const hadKill = (result.killedUnitIds?.length ?? 0) > 0;
     const sessionId = result.state.sessionId ?? activeBattleSessionId;
 
+    battleTurnPhase = 'acting';
     set({
       battle: result.state,
       runtime: { ...runtime, inventory },
@@ -6443,7 +6566,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
-    const res = executeUsePoison(battle, active.unitId, targetPos, hooks);
+    const res = executeUsePoison(battle, active.unitId, targetPos, hooks, activeMod);
     if (!res.ok) {
       pushToast(res.reason ?? tr('无法用毒'), 'warn');
       return;
@@ -6453,6 +6576,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const behitDelayMs = Math.round(450 * speedFactor);
     const durationMs = Math.round(1050 * speedFactor);
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
+    battleTurnPhase = 'acting';
     set({
       battle: res.state,
       battleUi: { mode: 'animating' },
@@ -6493,6 +6617,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const behitDelayMs = Math.round(450 * speedFactor);
     const durationMs = Math.round(1050 * speedFactor);
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
+    battleTurnPhase = 'acting';
     set({
       battle: res.state,
       battleUi: { mode: 'animating' },
@@ -6522,7 +6647,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!battle || battle.status !== 'ongoing' || battleUi.mode === 'animating') return;
     const active = getActiveUnit(battle);
     if (!active || active.team !== 'player' || active.hasActed) return;
-    const res = executeDepoisonAction(battle, active.unitId, targetPos, Math.random, hooks);
+    const res = executeDepoisonAction(battle, active.unitId, targetPos, Math.random, hooks, activeMod);
     if (!res.ok) {
       pushToast(res.reason ?? tr('无法解毒'), 'warn');
       return;
@@ -6532,6 +6657,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const behitDelayMs = Math.round(450 * speedFactor);
     const durationMs = Math.round(1050 * speedFactor);
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
+    battleTurnPhase = 'acting';
     set({
       battle: res.state,
       battleUi: { mode: 'animating' },
@@ -6565,6 +6691,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const res = deferTurnWait(battle, active.unitId, activeMod, get().modExtensionRuntime);
     if (!res.deferred) return;
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
+    clearPendingAiSchedule();
+    battleTurnPhase = 'advancing';
     set({
       battle: res.state,
       lastMovePath: null,
@@ -6584,6 +6712,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       audioEngine.playSfx('heal');
       const speedFactor = battleSpeedFactor(battleSpeed);
       const sessionId = res.state.sessionId ?? activeBattleSessionId;
+      battleTurnPhase = 'acting';
       set({
         battle: res.state,
         battlePopupDelayMs: 0,
@@ -6601,6 +6730,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!active || active.hasActed) return;
     const next = advanceTurn(battle, activeMod, hooks);
     const sessionId = next.sessionId ?? activeBattleSessionId;
+    clearPendingAiSchedule();
+    battleTurnPhase = 'advancing';
     set({
       battle: next,
       lastMovePath: null,
@@ -6613,6 +6744,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   performBattleRetreat: () => {
     const { battle } = get();
     if (!battle || battle.status !== 'ongoing' || !battle.canRetreat) return;
+    clearPendingAiSchedule();
+    battleTurnPhase = 'idle';
     const next = retreatBattle(battle);
     set({ battle: next, battleUi: { mode: 'animating' } });
     checkBattleResolution(get, set, 120);
@@ -7164,21 +7297,27 @@ function beginActiveTurn(
   set: (partial: Partial<GameStoreState>) => void,
   sessionId: number
 ): void {
+  clearPendingAiSchedule();
   const battle = get().battle;
   if (!battle || (battle.sessionId ?? activeBattleSessionId) !== sessionId) return;
   if (battle.status !== 'ongoing') {
+    battleTurnPhase = 'idle';
     checkBattleResolution(get, set, 120);
     return;
   }
-  const active = getActiveUnit(battle);
-  if (!active) return;
-
   const speedFactor = battleSpeedFactor(get().battleSpeed);
-  const ph = applyStartOfTurnPoisonHurt(battle, get().modExtensionRuntime);
+  const active = getActiveUnit(battle);
+  if (!active) {
+    schedulePostActionAdvance(get, set, Math.round(350 * speedFactor));
+    return;
+  }
+
+  const ph = applyStartOfTurnPoisonHurt(battle, get().modExtensionRuntime, get().activeMod);
   const proceed = () => {
     const latest = get().battle;
     if (!latest || (latest.sessionId ?? activeBattleSessionId) !== sessionId) return;
     if (latest.status !== 'ongoing') {
+      battleTurnPhase = 'idle';
       checkBattleResolution(get, set, 120);
       return;
     }
@@ -7201,11 +7340,13 @@ function beginActiveTurn(
         Math.round(220 * battleSpeedFactor(get().battleSpeed))
       );
     } else {
+      battleTurnPhase = 'manual';
       set({ battleUi: { mode: 'menu' } });
     }
   };
 
   if (ph.triggered || ph.skipTurn) {
+    battleTurnPhase = 'turn_start_delay';
     set({ battle: ph.state, battleUi: { mode: 'animating' }, battlePopupDelayMs: 0 });
     scheduleBattleTimeout(sessionId, Math.round(300 * speedFactor), proceed);
   } else {
@@ -7221,6 +7362,7 @@ function scheduleAiTurn(
   sessionId: number,
   delayMs: number
 ): void {
+  clearPendingAiSchedule();
   const battle = get().battle;
   if (!battle || battle.status !== 'ongoing' || (battle.sessionId ?? activeBattleSessionId) !== sessionId) {
     return;
@@ -7229,7 +7371,17 @@ function scheduleAiTurn(
   if (aiTurnInFlightKey === turnKey || scheduledAdvanceTurnKey === turnKey) {
     return;
   }
-  scheduleBattleTimeout(sessionId, delayMs, () => runEnemyTurnLoop(get, set, sessionId));
+  const token = nextAiScheduleToken++;
+  battleTurnPhase = 'ai_scheduled';
+  const timer = setTimeout(() => {
+    activeBattleTimers.delete(timer);
+    if (pendingAiSchedule?.token !== token) return;
+    pendingAiSchedule = null;
+    if (activeBattleSessionId !== sessionId) return;
+    runEnemyTurnLoop(get, set, sessionId);
+  }, delayMs);
+  activeBattleTimers.add(timer);
+  pendingAiSchedule = { timer, sessionId, turnKey, token };
 }
 
 function finishActionAfterCast(
@@ -7259,12 +7411,14 @@ function schedulePostActionAdvance(
   set: (partial: Partial<GameStoreState>) => void,
   delayMs: number
 ): void {
+  clearPendingAiSchedule();
   const { battle, activeMod } = get();
   if (!battle || battle.status !== 'ongoing') return;
   const sessionId = battle.sessionId ?? activeBattleSessionId;
   const turnKey = getBattleTurnKey(battle);
   if (scheduledAdvanceTurnKey === turnKey) return;
   scheduledAdvanceTurnKey = turnKey;
+  battleTurnPhase = 'advancing';
 
   scheduleBattleTimeout(sessionId, delayMs, () => {
     const latest = get().battle;
@@ -7309,7 +7463,20 @@ function runAITurnForUnit(
   aiTurnInFlightKey = turnKey;
 
   const hooks = get().modExtensionRuntime;
-  const decision = computeBestAIAction(battle, unit.unitId, activeMod, hooks);
+  let decision: ReturnType<typeof computeBestAIAction>;
+  try {
+    decision = computeBestAIAction(battle, unit.unitId, activeMod, hooks);
+  } catch (err) {
+    console.error('[BattleAI] computeBestAIAction failed:', err);
+    aiTurnInFlightKey = null;
+    if (!isUnitAIControlled(unit, get().autoBattle) && !unit.hasActed) {
+      battleTurnPhase = 'manual';
+      set({ battleUi: { mode: 'menu' } });
+    } else {
+      schedulePostActionAdvance(get, set, Math.round(350 * battleSpeedFactor(battleSpeed)));
+    }
+    return;
+  }
   let cur = battle;
   let movedSteps = 0;
 
@@ -7318,6 +7485,7 @@ function runAITurnForUnit(
     if (moveRes.ok) {
       cur = moveRes.state;
       movedSteps = Math.max(1, (moveRes.path?.length ?? 2) - 1);
+      battleTurnPhase = 'ai_moving';
       set({
         battle: cur,
         battleUi: { mode: 'animating' },
@@ -7338,11 +7506,27 @@ function runAITurnForUnit(
     ) {
       return;
     }
+    const curActive = getActiveUnit(curBattle);
+    if (!curActive) {
+      aiTurnInFlightKey = null;
+      schedulePostActionAdvance(get, set, Math.round(350 * battleSpeedFactor(get().battleSpeed)));
+      return;
+    }
+    // Player cancelled auto-battle while AI was walking their unit: immediately hand control back
+    // (turnStartPos is already saved, so the player can choose an action or undo the move).
+    if (movedSteps > 0 && !curActive.hasActed && !isUnitAIControlled(curActive, get().autoBattle)) {
+      aiTurnInFlightKey = null;
+      battleTurnPhase = 'manual';
+      set({ battleUi: { mode: 'menu' } });
+      return;
+    }
+    battleTurnPhase = 'acting';
     let after = curBattle;
     let acted = false;
     let hadKill = false;
     const speedNow = get().battleSpeed;
     const speedFactor = battleSpeedFactor(speedNow);
+    try {
 
     if (decision.actionKind === 'wait') {
       const res = deferTurnWait(after, unit.unitId, activeMod, hooks);
@@ -7363,9 +7547,15 @@ function runAITurnForUnit(
         if (res.state.units.find((u) => u.unitId === unit.unitId)?.hasActed || aiCustomRedecide.count > 8) {
           finishActionAfterCast(get, set, sessionId, res.state, killed, durationMs);
         } else {
-          // The MOD kept the turn open: decide again on the new state.
+          // The MOD kept the turn open: decide again on the new state (respecting auto-battle cancellation).
           aiTurnInFlightKey = null;
-          scheduleBattleTimeout(sessionId, durationMs, () => runAITurnForUnit(get, set, sessionId));
+          const afterActive = getActiveUnit(res.state);
+          if (afterActive && !afterActive.hasActed && !isUnitAIControlled(afterActive, get().autoBattle)) {
+            battleTurnPhase = 'manual';
+            set({ battleUi: { mode: 'menu' } });
+          } else {
+            scheduleAiTurn(get, set, sessionId, durationMs);
+          }
         }
         return;
       }
@@ -7448,7 +7638,7 @@ function runAITurnForUnit(
         return;
       }
     } else if (decision.actionKind === 'depoison' && decision.targetPos) {
-      const depRes = executeDepoisonAction(after, unit.unitId, decision.targetPos, Math.random, hooks);
+      const depRes = executeDepoisonAction(after, unit.unitId, decision.targetPos, Math.random, hooks, activeMod);
       if (depRes.ok) {
         after = depRes.state;
         acted = true;
@@ -7479,7 +7669,7 @@ function runAITurnForUnit(
         return;
       }
     } else if (decision.actionKind === 'use_poison' && decision.targetPos) {
-      const psnRes = executeUsePoison(after, unit.unitId, decision.targetPos, hooks);
+      const psnRes = executeUsePoison(after, unit.unitId, decision.targetPos, hooks, activeMod);
       if (psnRes.ok) {
         after = psnRes.state;
         acted = true;
@@ -7625,6 +7815,18 @@ function runAITurnForUnit(
     }
 
     finishActionAfterCast(get, set, sessionId, after, hadKill, Math.round(500 * speedFactor));
+    } catch (err) {
+      console.error('[BattleAI] executeStep2 failed:', err);
+      aiTurnInFlightKey = null;
+      const latest = get().battle;
+      const latestActive = latest ? getActiveUnit(latest) : null;
+      if (latest && latest.status === 'ongoing' && latestActive && !latestActive.hasActed && !isUnitAIControlled(latestActive, get().autoBattle)) {
+        battleTurnPhase = 'manual';
+        set({ battleUi: { mode: 'menu' } });
+      } else {
+        schedulePostActionAdvance(get, set, Math.round(350 * speedFactor));
+      }
+    }
   };
 
   if (movedSteps > 0) {
@@ -7650,8 +7852,26 @@ function runEnemyTurnLoop(
     return;
   }
   const unit = getActiveUnit(battle);
-  if (!unit) return;
-  if (!isUnitAIControlled(unit, autoBattle)) return;
+  if (!unit) {
+    schedulePostActionAdvance(get, set, Math.round(350 * battleSpeedFactor(get().battleSpeed)));
+    return;
+  }
+  const turnKey = getBattleTurnKey(battle);
+  if (unit.hasActed) {
+    if (scheduledAdvanceTurnKey !== turnKey) {
+      schedulePostActionAdvance(get, set, Math.round(250 * battleSpeedFactor(get().battleSpeed)));
+    }
+    return;
+  }
+  if (!isUnitAIControlled(unit, autoBattle)) {
+    // Safety net: if auto-battle was cancelled before this callback fired, restore manual menu
+    // instead of leaving battleUi permanently stuck in 'animating'.
+    if (aiTurnInFlightKey !== turnKey && scheduledAdvanceTurnKey !== turnKey) {
+      battleTurnPhase = 'manual';
+      set({ battleUi: { mode: 'menu' } });
+    }
+    return;
+  }
   runAITurnForUnit(get, set, sessionId);
 }
 
@@ -7810,6 +8030,7 @@ function checkBattleResolution(
             activeBattleDef: null,
             battleBanner: null,
             autoBattle: false,
+            battleUi: { mode: 'menu' },
           });
           battlePromiseResolver?.(outcome);
           battlePromiseResolver = null;

@@ -115,11 +115,26 @@ function UnitLines({ unit, extra }: { unit: BattleUnit; extra: BattleHudExtraDat
 
 function formatEquipHint(item: ItemDef, hooks?: CoreHookInvoker | null): string | undefined {
   const bonuses: string[] = [];
-  if (item.attack) bonuses.push(`${tr('攻击')}${item.attack > 0 ? '+' : ''}${item.attack}`);
-  if (item.defence) bonuses.push(`${tr('防御')}${item.defence > 0 ? '+' : ''}${item.defence}`);
-  if (item.qinggong) bonuses.push(`${tr('轻功')}${item.qinggong > 0 ? '+' : ''}${item.qinggong}`);
-  if (item.maxHp) bonuses.push(`${tr('生命')}${item.maxHp > 0 ? '+' : ''}${item.maxHp}`);
-  if (item.maxMp) bonuses.push(`${tr('内力')}${item.maxMp > 0 ? '+' : ''}${item.maxMp}`);
+  const push = (label: string, val?: number) => {
+    if (val) bonuses.push(`${tr(label)}${val > 0 ? '+' : ''}${val}`);
+  };
+  push('攻击', item.attack);
+  push('防御', item.defence);
+  push('轻功', item.qinggong);
+  push('生命', item.maxHp);
+  push('内力', item.maxMp);
+  push('拳掌', item.quanzhangGain);
+  push('御剑', item.yujianGain);
+  push('耍刀', item.shuadaoGain);
+  push('特殊', item.qimenGain);
+  push('暗器', item.anqiGain);
+  push('医疗', item.healGain);
+  push('用毒', item.usePoisonGain);
+  push('解毒', item.dePoisonGain);
+  push('抗毒', item.antiPoisonGain);
+  push('攻击带毒', item.poisonAttack);
+  push('武学', item.wuxueGain);
+  push('品德', item.pindeGain);
   const desc = item.description ? tMod(item.description) : '';
   const defaultText = [desc, bonuses.join(' ')].filter(Boolean).join('\n');
   const raw = hooks?.hasHook('ui.getItemDescription')
@@ -203,17 +218,23 @@ function PredictedHit({
   hit,
   index,
   extra,
+  items,
+  hooks,
 }: {
   hit: Forecast;
   index: number;
   extra: BattleHudExtraData | null;
+  items: Map<string, ItemDef>;
+  hooks?: CoreHookInvoker | null;
 }) {
   useLocale();
   const { unit, hpLoss, mpLoss } = hit;
   const role = unit.role;
+  const eff = getEffectiveStats(role, items, hooks);
   const mp = mpLoss !== undefined;
   const loss = mpLoss ?? hpLoss;
   const val = mp ? role.mp : role.hp;
+  const total = mp ? eff.maxMp : eff.maxHp;
   return (
     <div className="forecast-hit">
       <div className="ink-row">
@@ -230,10 +251,10 @@ function PredictedHit({
             <strong>{tr('约')} {Math.max(0, val - loss)}</strong>
           </>
         ) : (
-          <> / {mp ? role.maxMp : role.maxHp}</>
+          <> / {total}</>
         )}
       </div>
-      <Meter value={val} total={mp ? role.maxMp : role.maxHp} kind={mp ? mpMeterKind(role.mpType) : 'hp'} delta={loss} />
+      <Meter value={val} total={total} kind={mp ? mpMeterKind(role.mpType) : 'hp'} delta={loss} />
       {loss !== undefined && (
         <div className="ink-row forecast-loss">
           {mp ? tr('预计削减') : tr('预估伤害')}
@@ -260,22 +281,24 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
   const { battleUi: ui, activeMod, modExtensionRuntime: hooks, runtime } = useGameStore();
   const device = useControls((s) => s.device);
   const { unit, options: o, preview: p } = t;
+  const aimItems = useMemo(() => buildItemMap(activeMod), [activeMod]);
   if (!unit || !o || !p) return null;
   const move = ui.mode === 'move',
-    role = unit.role;
+    role = unit.role,
+    eff = getEffectiveStats(role, aimItems, hooks);
   const count = Math.max(0, p.path.length - 1);
   const danger = p.valid && t.overlay.danger?.some((c) => cellKey(c) === cellKey(p.valid!));
   const steps = move ? getMovePoints(unit, activeMod, hooks) : 0;
   const item = ui.mode === 'item' ? activeMod.items.find((i) => i.id === ui.selectedItemId) : null;
   const range =
     ui.mode === 'item'
-      ? getActionRange(role.anqi, 'anqi', unit, hooks)
+      ? getActionRange(eff.anqi, 'anqi', unit, hooks)
       : ui.mode === 'heal'
-        ? getActionRange(role.heal, 'heal', unit, hooks)
+        ? getActionRange(eff.heal, 'heal', unit, hooks)
         : ui.mode === 'use_poison'
-          ? getActionRange(role.usePoison, 'use_poison', unit, hooks)
+          ? getActionRange(eff.usePoison, 'use_poison', unit, hooks)
           : ui.mode === 'depoison'
-            ? getActionRange(role.dePoison, 'depoison', unit, hooks)
+            ? getActionRange(eff.dePoison, 'depoison', unit, hooks)
             : 0;
   const title =
     (o.skill?.name ? tMod(o.skill.name) : '') ||
@@ -358,7 +381,7 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
             )}
             <div data-scroll="" className="forecast-list">
               {p.hits.map((hit, i) => (
-                <PredictedHit key={hit.unit.unitId} hit={hit} index={i} extra={extra} />
+                <PredictedHit key={hit.unit.unitId} hit={hit} index={i} extra={extra} items={aimItems} hooks={hooks} />
               ))}
               {!p.hits.length && (
                 <div className="forecast-empty">
@@ -580,6 +603,7 @@ export function BattleHUD({
   const index = skills.findIndex((s) => s.ok);
   const message = battleBanner || (!autoBattle && u?.team === 'enemy' && turn ? tr('敌方回合') : '');
   const role = u?.role;
+  const activeEff = role ? getEffectiveStats(role, items, hooks) : null;
 
   return (
     <>
@@ -709,6 +733,10 @@ export function BattleHUD({
         {inspect && (() => {
           const inspectEff = getEffectiveStats(inspect.role, items, hooks);
           const showInspectGear = sheet?.showEquipment !== false;
+          const inspectVitalsStyles =
+            extra?.unitVitalsStyles?.[inspect.unitId] || sheet?.vitalsStyles
+              ? { ...extra?.unitVitalsStyles?.[inspect.unitId], ...sheet?.vitalsStyles }
+              : undefined;
           return (
           <aside className={'inspect-card tactical-card ink-paper' + (sheet ? ' inspect-sheet' : '')}>
             <div className="ink-row">
@@ -724,7 +752,10 @@ export function BattleHUD({
               </b>
               {tr('轻功')} {inspectEff.qinggong}
             </div>
-            <Vitals role={{ ...inspect.role, maxHp: inspectEff.maxHp, maxMp: inspectEff.maxMp }} />
+            <Vitals
+              role={{ ...inspect.role, maxHp: inspectEff.maxHp, maxMp: inspectEff.maxMp }}
+              styles={inspectVitalsStyles}
+            />
             <Tags unit={inspect} extra={extra} />
             <BuffList unit={inspect} />
             <UnitLines unit={inspect} extra={extra} />
@@ -796,19 +827,19 @@ export function BattleHUD({
                 <KeyHint keyName="M" />
               </button>
             )}
-            {role.usePoison >= 20 && role.tili >= 10 && shown('use_poison') && (
+            {(activeEff?.usePoison ?? role.usePoison) >= 20 && role.tili >= 10 && shown('use_poison') && (
               <button disabled={off('use_poison')} onClick={() => setBattleMode({ mode: 'use_poison' })}>
                 <SkillArt name="用毒" />
                 {tr('用毒')}
               </button>
             )}
-            {role.dePoison >= 20 && role.tili >= 10 && shown('depoison') && (
+            {(activeEff?.dePoison ?? role.dePoison) >= 20 && role.tili >= 10 && shown('depoison') && (
               <button disabled={off('depoison')} onClick={() => setBattleMode({ mode: 'depoison' })}>
                 <SkillArt name="解毒" />
                 {tr('解毒')}
               </button>
             )}
-            {role.heal >= 20 && role.tili >= 50 && shown('heal') && (
+            {(activeEff?.heal ?? role.heal) >= 20 && role.tili >= 50 && shown('heal') && (
               <button disabled={off('heal')} onClick={() => setBattleMode({ mode: 'heal' })}>
                 <SkillArt name="医疗" />
                 {tr('医疗')}
@@ -903,7 +934,14 @@ export function BattleHUD({
                     } as React.CSSProperties
                   }
                 >
-                  <Vitals role={role} />
+                  <Vitals
+                    role={
+                      activeEff
+                        ? { ...role, maxHp: activeEff.maxHp, maxMp: activeEff.maxMp }
+                        : role
+                    }
+                    styles={extra?.unitVitalsStyles?.[u.unitId]}
+                  />
                 </div>
               </div>
             </div>

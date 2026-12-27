@@ -15,41 +15,49 @@ interface Jyx3BootHandle {
 declare global {
   interface Window {
     __JYX3_BOOT__?: Jyx3BootHandle;
+    __JYX3_MAIN_BOOTED__?: boolean;
   }
 }
 
 window.__JYX3_BOOT__?.markScriptStarted?.();
-installVitePreloadErrorRecovery();
 
-// Clean up any cache-bypass reload stamp once the fresh document has booted.
-try {
-  const url = new URL(window.location.href);
-  if (url.searchParams.has('__jyx3_reload')) {
-    url.searchParams.delete('__jyx3_reload');
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-  }
-} catch {
-  // Ignore restricted History environments
-}
+if (!window.__JYX3_MAIN_BOOTED__) {
+  window.__JYX3_MAIN_BOOTED__ = true;
+  installVitePreloadErrorRecovery();
 
-async function bootstrap() {
-  window.__JYX3_BOOT__?.setStage?.('i18n', 88);
+  // Clean up any cache-bypass reload stamp once the fresh document has booted.
   try {
-    await initPlatformI18n();
-  } catch (err) {
-    console.warn('[i18n] Failed to initialize platform locale, falling back to default:', err);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('__jyx3_reload')) {
+      url.searchParams.delete('__jyx3_reload');
+      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  } catch {
+    // Ignore restricted History environments
   }
-  window.__JYX3_BOOT__?.setStage?.('mounting', 95);
-  createRoot(document.getElementById('root')!).render(
-    <StrictMode>
-      <App />
-    </StrictMode>
-  );
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      window.__JYX3_BOOT__?.markReady?.();
-    });
-  });
-}
 
-void bootstrap();
+  const bootstrap = async () => {
+    window.__JYX3_BOOT__?.setStage?.('i18n', 88);
+    try {
+      await initPlatformI18n();
+    } catch (err) {
+      console.warn('[i18n] Failed to initialize platform locale, falling back to default:', err);
+    }
+    window.__JYX3_BOOT__?.setStage?.('mounting', 95);
+    createRoot(document.getElementById('root')!).render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.__JYX3_BOOT__?.markReady?.();
+        // Clear the bright boot-screen inline background so src/index.css (#000) applies once mounted.
+        document.documentElement.style.backgroundColor = '';
+        document.body.style.backgroundColor = '';
+      });
+    });
+  };
+
+  void bootstrap();
+}

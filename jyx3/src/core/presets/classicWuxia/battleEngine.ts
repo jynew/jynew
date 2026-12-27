@@ -723,19 +723,23 @@ function applyDamageMpDeltas(
   caster: BattleUnit,
   target: BattleUnit,
   extra: Partial<DamageHookResult>,
-  popups: CombatPopup[]
+  popups: CombatPopup[],
+  casterMaxMp?: number,
+  targetMaxMp?: number
 ): void {
   const caps = getModRules().attrCaps;
   const maxMpDelta = finiteInt(extra.casterMaxMpDelta) ?? 0;
   if (maxMpDelta !== 0) caster.role.maxMp = Math.max(0, Math.min(caps.maxMp, caster.role.maxMp + maxMpDelta));
+  const tMax = Math.max(target.role.maxMp, targetMaxMp ?? target.role.maxMp);
+  const cMax = Math.max(caster.role.maxMp, (casterMaxMp ?? caster.role.maxMp) + maxMpDelta);
   const tDelta = finiteInt(extra.targetMpDelta) ?? 0;
   if (tDelta !== 0) {
-    target.role.mp = Math.max(0, Math.min(target.role.maxMp, target.role.mp + tDelta));
+    target.role.mp = Math.max(0, Math.min(tMax, target.role.mp + tDelta));
     popups.push({ id: `tmp_${Date.now()}_${target.unitId}`, col: target.col, row: target.row, text: `${tDelta > 0 ? '+' : ''}${tDelta}`, tone: 'mp' });
   }
   const cDelta = finiteInt(extra.casterMpDelta) ?? 0;
   if (cDelta !== 0) {
-    caster.role.mp = Math.max(0, Math.min(caster.role.maxMp, caster.role.mp + cDelta));
+    caster.role.mp = Math.max(0, Math.min(cMax, caster.role.mp + cDelta));
     popups.push({ id: `cmp_${Date.now()}_${caster.unitId}`, col: caster.col, row: caster.row, text: `${cDelta > 0 ? '+' : ''}${cDelta}`, tone: 'mp' });
   }
 }
@@ -882,7 +886,12 @@ export interface BattleUnitPatch {
 const NUMERIC_ROLE_KEYS_NOT_PATCHABLE = new Set(['characterId']);
 
 /** Applies a `BattleUnitPatch` in place (the unit belongs to a working copy of the battle). */
-export function applyBattleUnitPatch(unit: BattleUnit, patch: BattleUnitPatch): void {
+export function applyBattleUnitPatch(
+  unit: BattleUnit,
+  patch: BattleUnitPatch,
+  mod?: ModPackage,
+  hooks?: CoreHookInvoker | null
+): void {
   if (patch.role && typeof patch.role === 'object') {
     const role = unit.role as unknown as Record<string, unknown>;
     for (const [k, v] of Object.entries(patch.role)) {
@@ -907,8 +916,11 @@ export function applyBattleUnitPatch(unit: BattleUnit, patch: BattleUnitPatch): 
       }
     }
     unit.role.maxHp = Math.max(1, unit.role.maxHp);
-    unit.role.hp = Math.max(0, Math.min(unit.role.maxHp, unit.role.hp));
-    unit.role.mp = Math.max(0, Math.min(unit.role.maxMp, unit.role.mp));
+    const eff = mod ? getEffectiveStats(unit.role, cachedItemMap(mod), hooks) : null;
+    const maxHpCap = Math.max(unit.role.maxHp, eff?.maxHp ?? unit.role.maxHp);
+    const maxMpCap = Math.max(unit.role.maxMp, eff?.maxMp ?? unit.role.maxMp);
+    unit.role.hp = Math.max(0, Math.min(maxHpCap, unit.role.hp));
+    unit.role.mp = Math.max(0, Math.min(maxMpCap, unit.role.mp));
     if (unit.role.hp <= 0) unit.alive = false;
   }
   if (patch.tags && typeof patch.tags === 'object') {
@@ -988,12 +1000,16 @@ function tickUnitBuffs(
   units: BattleUnit[],
   unitId: string,
   phase: 'turnStart' | 'turnEnd',
-  hooks?: CoreHookInvoker | null
+  hooks?: CoreHookInvoker | null,
+  mod?: ModPackage
 ): { popups: CombatPopup[]; logs: string[] } {
   const popups: CombatPopup[] = [];
   const logs: string[] = [];
   const unit = units.find((u) => u.unitId === unitId);
   if (!unit?.alive || !unit.buffs) return { popups, logs };
+  const unitEff = mod ? getEffectiveStats(unit.role, cachedItemMap(mod), hooks) : null;
+  const maxHpCap = Math.max(unit.role.maxHp, unitEff?.maxHp ?? unit.role.maxHp);
+  const maxMpCap = Math.max(unit.role.maxMp, unitEff?.maxMp ?? unit.role.maxMp);
   const working: BattleState = { ...state, units };
   for (const [id, stacks] of Object.entries({ ...unit.buffs })) {
     if (!(stacks > 0)) continue;
@@ -1024,7 +1040,7 @@ function tickUnitBuffs(
         logs.push(t('{name} 受【{buff}】影响，损失 {n} 点生命。', { name, buff: buffName, n: loss }));
       }
     } else if (res.hp > 0) {
-      const gain = Math.min(res.hp, Math.max(0, unit.role.maxHp - unit.role.hp));
+      const gain = Math.min(res.hp, Math.max(0, maxHpCap - unit.role.hp));
       if (gain > 0) {
         unit.role.hp += gain;
         popups.push({ id: `buff_${id}_hp_${Date.now()}`, ...at, text: `+${gain}`, tone: 'heal' });
@@ -1032,7 +1048,7 @@ function tickUnitBuffs(
       }
     }
     if (res.mp) {
-      const mp = Math.max(0, Math.min(unit.role.maxMp, unit.role.mp + res.mp));
+      const mp = Math.max(0, Math.min(maxMpCap, unit.role.mp + res.mp));
       if (mp !== unit.role.mp) {
         popups.push({ id: `buff_${id}_mp_${Date.now()}`, ...at, text: (mp > unit.role.mp ? '+' : '') + (mp - unit.role.mp), tone: 'mp' });
         unit.role.mp = mp;
@@ -1188,16 +1204,21 @@ export function buildSpawnRole(
     }
   }
   role.maxHp = Math.max(1, role.maxHp);
-  role.hp = Math.max(1, Math.min(role.maxHp, role.hp));
-  role.mp = Math.max(0, Math.min(role.maxMp, role.mp));
+  const spawnItems = cachedItemMap(mod);
+  const preEff = getEffectiveStats(role, spawnItems);
+  role.hp = Math.max(1, Math.min(Math.max(role.maxHp, preEff.maxHp), role.hp));
+  role.mp = Math.max(0, Math.min(Math.max(role.maxMp, preEff.maxMp), role.mp));
   if (opts.role && typeof opts.role === 'object') {
     const patch = opts.role as Record<string, unknown>;
     // Keep current hp / mp unless the override changes them or their max.
     const keepHp = patch.hp === undefined && patch.maxHp === undefined ? role.hp : undefined;
     const keepMp = patch.mp === undefined && patch.maxMp === undefined ? role.mp : undefined;
     role = applyEnemyRoleOverride(role, patch);
-    if (keepHp !== undefined) role.hp = Math.max(1, Math.min(role.maxHp, keepHp));
-    if (keepMp !== undefined) role.mp = Math.max(0, Math.min(role.maxMp, keepMp));
+    const postEff = getEffectiveStats(role, spawnItems);
+    const maxHpCap = Math.max(role.maxHp, postEff.maxHp);
+    const maxMpCap = Math.max(role.maxMp, postEff.maxMp);
+    if (keepHp !== undefined) role.hp = Math.max(1, Math.min(maxHpCap, keepHp));
+    if (keepMp !== undefined) role.mp = Math.max(0, Math.min(maxMpCap, keepMp));
     if (Array.isArray(patch.skills)) {
       // Keep the exp of skills given as full entries.
       role.skills = role.skills.map((s, i) => {
@@ -1209,7 +1230,8 @@ export function buildSpawnRole(
   }
   if (opts.name) role.name = String(opts.name);
   if (typeof opts.hpRatio === 'number' && opts.hpRatio > 0 && opts.hpRatio <= 1) {
-    role.hp = Math.max(1, Math.round(role.maxHp * opts.hpRatio));
+    const ratioEff = getEffectiveStats(role, spawnItems);
+    role.hp = Math.max(1, Math.round(Math.max(role.maxHp, ratioEff.maxHp) * opts.hpRatio));
   }
   return role;
 }
@@ -2164,12 +2186,20 @@ export function deferTurnWait(
   };
 }
 
-function getTotalWuXueChangShi(units: BattleUnit[], team: 'player' | 'enemy'): number {
+function getTotalWuXueChangShi(
+  units: BattleUnit[],
+  team: 'player' | 'enemy',
+  itemsById?: Map<string, ItemDef>,
+  hooks?: CoreHookInvoker | null
+): number {
   let total = 0;
   for (const u of units) {
     if (!u.alive || u.role.hp <= 0 || u.team !== team) continue;
-    if (u.role.wuxuechangshi < 80) continue;
-    total += u.role.wuxuechangshi;
+    const wuxue = itemsById
+      ? getEffectiveStats(u.role, itemsById, hooks).wuxuechangshi
+      : u.role.wuxuechangshi;
+    if (wuxue < 80) continue;
+    total += wuxue;
   }
   return total * 2;
 }
@@ -2290,15 +2320,17 @@ function estimateSkillDamageImpl(
         ? calMaxLevelByMp(caster.role.mp, skillLevel, skill.mpCost)
         : skillLevel;
     const params = getSkillParamsForLevel(skill, effectiveLevel);
+    const casterWuxue = getEffectiveStats(caster.role, itemsById, hooks).wuxuechangshi;
+    const targetWuxue = getEffectiveStats(target.role, itemsById, hooks).wuxuechangshi;
     const totalWuxue = opts?.units
-      ? getTotalWuXueChangShi(opts.units, caster.team)
-      : caster.role.wuxuechangshi >= 80
-        ? caster.role.wuxuechangshi * 2
+      ? getTotalWuXueChangShi(opts.units, caster.team, itemsById, hooks)
+      : casterWuxue >= 80
+        ? casterWuxue * 2
         : 0;
     const totalWuxue2 = opts?.units
-      ? getTotalWuXueChangShi(opts.units, target.team)
-      : target.role.wuxuechangshi >= 80
-        ? target.role.wuxuechangshi * 2
+      ? getTotalWuXueChangShi(opts.units, target.team, itemsById, hooks)
+      : targetWuxue >= 80
+        ? targetWuxue * 2
         : 0;
     const defaultExtra = getWeaponSkillExtraAttack(weapon?.name, skill.name);
     const extraAtk =
@@ -2724,7 +2756,11 @@ function executeSkillImpl(
           caster.role.maxMp = Math.max(0, Math.min(9999, getModRules().attrCaps.maxMp, caster.role.maxMp + maxDelta));
         }
         const tBefore = target.role.mp;
-        target.role.mp = Math.max(0, Math.min(target.role.maxMp, target.role.mp + (finiteInt(res.targetMpDelta) ?? 0)));
+        const targetDrainEff = getEffectiveStats(target.role, itemsById, hooks);
+        target.role.mp = Math.max(
+          0,
+          Math.min(Math.max(target.role.maxMp, targetDrainEff.maxMp), target.role.mp + (finiteInt(res.targetMpDelta) ?? 0))
+        );
         const realDrain = tBefore - target.role.mp;
         if (realDrain > 0) {
           popups.push({ id: `mpd_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text: t('内力-{drained}', { drained: realDrain }), tone: 'mp' });
@@ -3061,20 +3097,21 @@ function executeSkillImpl(
         caster.expGot = (caster.expGot ?? 0) + 2 + Math.floor(damage / 5);
 
         let poisonInflicted = 0;
+        const targetEff = getEffectiveStats(target.role, itemsById, hooks);
         const poisonOverride = finiteInt(extra.poison);
         if (poisonOverride !== undefined) {
           poisonInflicted = Math.max(0, poisonOverride);
         } else {
           const addPoison = effectiveLevel * skill.poisonPower + casterEff.attackPoison;
           const antiCap = getModRules().attrCaps.antiPoison;
-          if (addPoison > 0 && target.role.antiPoison <= addPoison && target.role.antiPoison <= Math.floor(antiCap * 0.9)) {
+          if (addPoison > 0 && targetEff.antiPoison <= addPoison && targetEff.antiPoison <= Math.floor(antiCap * 0.9)) {
             poisonInflicted = Math.min(getModRules().attrCaps.poison, Math.max(0, Math.floor(addPoison / 15)));
           }
         }
         if (poisonInflicted > 0) {
           target.role.poison = Math.min(getModRules().attrCaps.poison, target.role.poison + poisonInflicted);
         }
-        applyDamageMpDeltas(caster, target, extra, popups);
+        applyDamageMpDeltas(caster, target, extra, popups, casterEff.maxMp, targetEff.maxMp);
 
         if (poisonInflicted > 0) {
           popups.push({
@@ -3274,17 +3311,22 @@ export function executeUsePoison(
   state: BattleState,
   unitId: string,
   targetPos: GridCoord,
-  hooks?: CoreHookInvoker | null
+  hooks?: CoreHookInvoker | null,
+  mod?: ModPackage
 ): ActionResult {
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId || active.hasActed) {
     return { state, ok: false, reason: t('当前无法用毒') };
   }
   if (isActionBlocked(state, active, ['use_poison'], hooks)) return blockedActionResult(state);
-  if (active.role.usePoison < 20 || active.role.tili < 10) {
+  const itemsById = mod ? cachedItemMap(mod) : null;
+  const activeUsePoison = itemsById
+    ? getEffectiveStats(active.role, itemsById, hooks).usePoison
+    : active.role.usePoison;
+  if (activeUsePoison < 20 || active.role.tili < 10) {
     return { state, ok: false, reason: t('用毒修为或体力不足') };
   }
-  const range = getActionRange(active.role.usePoison, 'use_poison', active, hooks);
+  const range = getActionRange(activeUsePoison, 'use_poison', active, hooks);
   if (manhattan({ col: active.col, row: active.row }, targetPos) > range) {
     return { state, ok: false, reason: t('目标超出用毒距离（{range}格）', { range }) };
   }
@@ -3294,15 +3336,18 @@ export function executeUsePoison(
   if (!target || target.team === caster.team) {
     return { state, ok: false, reason: t('请选择敌方目标') };
   }
+  const targetEff = itemsById ? getEffectiveStats(target.role, itemsById, hooks) : null;
+  const targetAntiPoison = targetEff ? targetEff.antiPoison : target.role.antiPoison;
+  const targetMaxHp = targetEff ? targetEff.maxHp : target.role.maxHp;
   const effect = runWithBattle(hooks, state, () =>
     resolveSupportEffect(
       { mode: 'use_poison', inBattle: true, caster: caster.role, target: target.role, state, casterUnit: caster, targetUnit: target },
-      { hp: 0, hurt: 0, poison: Math.max(0, Math.floor((caster.role.usePoison - target.role.antiPoison) / 4)), mp: 0, tili: 2 },
+      { hp: 0, hurt: 0, poison: Math.max(0, Math.floor((activeUsePoison - targetAntiPoison) / 4)), mp: 0, tili: 2 },
       hooks
     )
   );
   const poisonBefore = target.role.poison;
-  applySupportDelta(target.role, effect, target.role.maxHp);
+  applySupportDelta(target.role, effect, targetMaxHp);
   const inflict = target.role.poison - poisonBefore;
   caster.role.tili = Math.max(0, caster.role.tili - effect.tili);
   caster.expGot = (caster.expGot ?? 0) + (inflict > 0 ? 1 : 0);
@@ -3337,10 +3382,12 @@ export function executeHealAction(
     return { state, ok: false, reason: t('当前无法医疗') };
   }
   if (isActionBlocked(state, active, ['heal'], hooks)) return blockedActionResult(state);
-  if (active.role.heal < 20 || active.role.tili < 50) {
+  const itemsById = cachedItemMap(mod);
+  const casterHeal = getEffectiveStats(active.role, itemsById, hooks).heal;
+  if (casterHeal < 20 || active.role.tili < 50) {
     return { state, ok: false, reason: t('医术或体力不足') };
   }
-  const range = getActionRange(active.role.heal, 'heal', active, hooks);
+  const range = getActionRange(casterHeal, 'heal', active, hooks);
   if (manhattan({ col: active.col, row: active.row }, targetPos) > range) {
     return { state, ok: false, reason: t('目标超出医疗距离（{range}格）', { range }) };
   }
@@ -3351,11 +3398,11 @@ export function executeHealAction(
     return { state, ok: false, reason: t('请选择我方目标') };
   }
 
-  const targetMaxHp = getEffectiveStats(target.role, buildItemMap(mod), hooks).maxHp;
+  const targetMaxHp = getEffectiveStats(target.role, itemsById, hooks).maxHp;
   const base = { hp: 0, hurt: 0, poison: 0, mp: 0, tili: 4 };
-  if (target.role.hurt <= caster.role.heal + 20) {
+  if (target.role.hurt <= casterHeal + 20) {
     const a = Math.max(1, Math.ceil(target.role.hurt / 25));
-    const addHp = Math.floor((caster.role.heal * (5 - a)) / (6 - a)) + Math.floor(rng() * 5);
+    const addHp = Math.floor((casterHeal * (5 - a)) / (6 - a)) + Math.floor(rng() * 5);
     base.hp = Math.min(targetMaxHp, target.role.hp + addHp) - target.role.hp;
     base.hurt = -Math.min(target.role.hurt, addHp);
   }
@@ -3401,17 +3448,22 @@ export function executeDepoisonAction(
   unitId: string,
   targetPos: GridCoord,
   rng: () => number = Math.random,
-  hooks?: CoreHookInvoker | null
+  hooks?: CoreHookInvoker | null,
+  mod?: ModPackage
 ): ActionResult {
   const active = getActiveUnit(state);
   if (!active || active.unitId !== unitId || active.hasActed) {
     return { state, ok: false, reason: t('当前无法解毒') };
   }
   if (isActionBlocked(state, active, ['depoison'], hooks)) return blockedActionResult(state);
-  if (active.role.dePoison < 20 || active.role.tili < 10) {
+  const itemsById = mod ? cachedItemMap(mod) : null;
+  const casterDePoison = itemsById
+    ? getEffectiveStats(active.role, itemsById, hooks).dePoison
+    : active.role.dePoison;
+  if (casterDePoison < 20 || active.role.tili < 10) {
     return { state, ok: false, reason: t('解毒修为或体力不足') };
   }
-  const range = getActionRange(active.role.dePoison, 'depoison', active, hooks);
+  const range = getActionRange(casterDePoison, 'depoison', active, hooks);
   if (manhattan({ col: active.col, row: active.row }, targetPos) > range) {
     return { state, ok: false, reason: t('目标超出解毒距离（{range}格）', { range }) };
   }
@@ -3422,10 +3474,13 @@ export function executeDepoisonAction(
     return { state, ok: false, reason: t('请选择我方目标') };
   }
 
+  const targetMaxHp = itemsById
+    ? getEffectiveStats(target.role, itemsById, hooks).maxHp
+    : target.role.maxHp;
   const base = { hp: 0, hurt: 0, poison: 0, mp: 0, tili: 2 };
-  if (target.role.poison <= caster.role.dePoison + 20) {
+  if (target.role.poison <= casterDePoison + 20) {
     const raw =
-      Math.floor(caster.role.dePoison / 3) +
+      Math.floor(casterDePoison / 3) +
       Math.floor(rng() * 10) -
       Math.floor(rng() * 10);
     base.poison = -Math.max(0, Math.min(target.role.poison, raw));
@@ -3438,7 +3493,7 @@ export function executeDepoisonAction(
     )
   );
   const poisonBefore = target.role.poison;
-  applySupportDelta(target.role, effect, target.role.maxHp);
+  applySupportDelta(target.role, effect, targetMaxHp);
   const detox = poisonBefore - target.role.poison;
   let popupText = t('毒深难解');
   let tone: CombatPopup['tone'] = 'info';
@@ -3508,27 +3563,78 @@ export function executeItemInBattle(
   const logs: string[] = [];
 
   if (item.type === 'consumable' && target.team === caster.team) {
-    const itemsById = buildItemMap(mod);
-    const eff = getEffectiveStats(target.role, itemsById);
+    const itemsById = cachedItemMap(mod);
+    const eff = getEffectiveStats(target.role, itemsById, hooks);
+    const caps = getModRules().attrCaps;
+    const maxTiliCap = Math.max(target.role.tili, getRoleMaxTili(target.role, hooks));
     const prevHp = target.role.hp;
+    const prevMaxHp = target.role.maxHp;
     const prevMp = target.role.mp;
+    const prevMaxMp = target.role.maxMp;
     const prevTili = target.role.tili;
+    const prevHurt = target.role.hurt;
+    const prevPoison = target.role.poison;
 
-    let hpDelta = 0;
+    let baseHpDelta = 0;
+    let hurtAfterHp = prevHurt;
     if (item.hpRestore > 0) {
-      let add = item.hpRestore - Math.floor(target.role.hurt / 2) + Math.floor(rng() * 10);
+      let add = item.hpRestore - Math.floor(prevHurt / 2) + Math.floor(rng() * 10);
       if (add <= 0) add = 5 + Math.floor(rng() * 5);
-      target.role.hurt = Math.max(0, target.role.hurt - Math.floor(item.hpRestore / 4));
-      target.role.hp = Math.min(eff.maxHp, target.role.hp + add);
-      hpDelta = target.role.hp - prevHp;
+      hurtAfterHp = Math.max(0, prevHurt - Math.floor(item.hpRestore / 4));
+      baseHpDelta = Math.min(eff.maxHp, prevHp + add) - prevHp;
     }
-    target.role.maxHp = Math.min(getModRules().attrCaps.maxHp, target.role.maxHp + item.maxHp);
-    target.role.mp = Math.min(eff.maxMp + item.maxMp, target.role.mp + item.mpRestore);
-    target.role.maxMp = Math.min(9999, target.role.maxMp + item.maxMp);
-    target.role.tili = Math.min(Math.max(target.role.tili, getRoleMaxTili(target.role, hooks)), target.role.tili + item.tiliRestore);
-    target.role.hurt = Math.max(0, target.role.hurt - item.hurtRestore);
-    target.role.poison = Math.max(0, target.role.poison - Math.floor(item.poisonRestore / 2));
+    const base = {
+      hp: baseHpDelta,
+      maxHp: Math.min(caps.maxHp, prevMaxHp + item.maxHp) - prevMaxHp,
+      mp: Math.min(eff.maxMp + item.maxMp, prevMp + item.mpRestore) - prevMp,
+      maxMp: Math.min(9999, prevMaxMp + item.maxMp) - prevMaxMp,
+      tili: Math.min(maxTiliCap, prevTili + item.tiliRestore) - prevTili,
+      hurt: Math.max(0, hurtAfterHp - item.hurtRestore) - prevHurt,
+      poison: Math.max(0, prevPoison - Math.floor(item.poisonRestore / 2)) - prevPoison,
+    };
 
+    let res: {
+      hp?: number;
+      maxHp?: number;
+      mp?: number;
+      maxMp?: number;
+      tili?: number;
+      hurt?: number;
+      poison?: number;
+      extraPopups?: unknown;
+      logs?: unknown;
+    } = base;
+    if (hooks?.hasHook('battle.calcConsumableEffect')) {
+      const hookState: BattleState = { ...state, units, logs, lastPopups: popups };
+      const out = runWithBattle(hooks, hookState, () =>
+        hooks.invokeHookSync(
+          'battle.calcConsumableEffect',
+          { state: hookState, caster, target, item, base, isEstimate: false },
+          () => base
+        )
+      );
+      if (out && typeof out === 'object') {
+        res = out as typeof res;
+      }
+    }
+
+    const finalMaxHpDelta = finiteInt(res.maxHp) ?? base.maxHp;
+    const finalMaxMpDelta = finiteInt(res.maxMp) ?? base.maxMp;
+    const finalHpDelta = finiteInt(res.hp) ?? base.hp;
+    const finalMpDelta = finiteInt(res.mp) ?? base.mp;
+    const finalTiliDelta = finiteInt(res.tili) ?? base.tili;
+    const finalHurtDelta = finiteInt(res.hurt) ?? base.hurt;
+    const finalPoisonDelta = finiteInt(res.poison) ?? base.poison;
+
+    target.role.maxHp = Math.max(1, Math.min(caps.maxHp, prevMaxHp + finalMaxHpDelta));
+    target.role.maxMp = Math.max(0, Math.min(9999, prevMaxMp + finalMaxMpDelta));
+    target.role.hp = Math.max(0, Math.min(eff.maxHp + Math.max(0, finalMaxHpDelta), prevHp + finalHpDelta));
+    target.role.mp = Math.max(0, Math.min(eff.maxMp + Math.max(0, finalMaxMpDelta), prevMp + finalMpDelta));
+    target.role.tili = Math.max(0, Math.min(maxTiliCap, prevTili + finalTiliDelta));
+    target.role.hurt = Math.max(0, Math.min(caps.hurt, prevHurt + finalHurtDelta));
+    target.role.poison = Math.max(0, Math.min(caps.poison, prevPoison + finalPoisonDelta));
+
+    const hpDelta = target.role.hp - prevHp;
     const mpDelta = target.role.mp - prevMp;
     const tiliDelta = target.role.tili - prevTili;
 
@@ -3566,9 +3672,16 @@ export function executeItemInBattle(
         tone: 'hurt',
       });
     }
+    if (res.extraPopups) {
+      popups.push(...normalizePopupsFromHook(res.extraPopups, `xc_${target.unitId}`, { col: target.col, row: target.row }));
+    }
     logs.push(t('{name} 使用了【{name2}】', { name: tMod(caster.role.name), name2: tMod(item.name) }));
+    if (res.logs) logs.push(...toLuaArray<string>(res.logs).map(String));
   } else if (item.type === 'hidden_weapon' && target.team !== caster.team) {
-    const anqiRange = getActionRange(caster.role.anqi, 'anqi', caster, hooks);
+    const itemsById = cachedItemMap(mod);
+    const casterEff = getEffectiveStats(caster.role, itemsById, hooks);
+    const targetEff = getEffectiveStats(target.role, itemsById, hooks);
+    const anqiRange = getActionRange(casterEff.anqi, 'anqi', caster, hooks);
     if (manhattan({ col: caster.col, row: caster.row }, targetPos) > anqiRange) {
       return {
         result: { state, ok: false, reason: t('目标超出暗器射程（{anqiRange}格）', { anqiRange }) },
@@ -3578,13 +3691,13 @@ export function executeItemInBattle(
     const a = Math.min(3, Math.ceil(target.role.hurt / 33));
     const anqiAddHp = item.hpRestore < 0 ? item.hpRestore : -Math.max(30, Math.abs(item.attack));
     const v = Math.trunc(
-      (Math.trunc(anqiAddHp / (4 - a)) - Math.floor(rng() * 5) - caster.role.anqi * 2) / 3
+      (Math.trunc(anqiAddHp / (4 - a)) - Math.floor(rng() * 5) - casterEff.anqi * 2) / 3
     );
     const baseDamage = Math.max(1, -v);
     const caps = getModRules().attrCaps;
     const basePoison =
-      item.poisonAttack > 0 && target.role.antiPoison < caps.antiPoison
-        ? Math.max(0, Math.min(caps.poison, Math.floor((Math.floor((item.poisonAttack + caster.role.anqi) / 2) - target.role.antiPoison) / 2)))
+      item.poisonAttack > 0 && targetEff.antiPoison < caps.antiPoison
+        ? Math.max(0, Math.min(caps.poison, Math.floor((Math.floor((item.poisonAttack + casterEff.anqi) / 2) - targetEff.antiPoison) / 2)))
         : 0;
     let res: Partial<DamageHookResult> = { damage: baseDamage };
     if (hooks?.hasHook('battle.calcItemDamage')) {
@@ -3620,7 +3733,7 @@ export function executeItemInBattle(
       caster.expGot = (caster.expGot ?? 0) + 2 + Math.floor(dmg / 5);
       poisonAdd = Math.max(0, finiteInt(res.poison) ?? basePoison);
       if (poisonAdd > 0) target.role.poison = Math.min(caps.poison, target.role.poison + poisonAdd);
-      applyDamageMpDeltas(caster, target, res, popups);
+      applyDamageMpDeltas(caster, target, res, popups, casterEff.maxMp, targetEff.maxMp);
       const reflect = finiteInt(res.reflectDamage) ?? 0;
       if (reflect > 0) {
         caster.role.hp = Math.max(1, caster.role.hp - reflect);
@@ -3628,7 +3741,7 @@ export function executeItemInBattle(
       }
       const lifesteal = finiteInt(res.lifestealHp) ?? 0;
       if (lifesteal > 0) {
-        caster.role.hp = Math.min(caster.role.maxHp, caster.role.hp + lifesteal);
+        caster.role.hp = Math.min(casterEff.maxHp, caster.role.hp + lifesteal);
         popups.push({ id: `ls_${Date.now()}_${caster.unitId}`, col: caster.col, row: caster.row, text: t('吸血+{lifestealHp}', { lifestealHp: lifesteal }), tone: 'heal' });
       }
     }
@@ -3845,13 +3958,14 @@ export function executeRest(
  */
 export function applyStartOfTurnPoisonHurt(
   state: BattleState,
-  hooks?: CoreHookInvoker | null
+  hooks?: CoreHookInvoker | null,
+  mod?: ModPackage
 ): { state: BattleState; triggered: boolean; skipTurn?: boolean } {
   if (state.status !== 'ongoing') return { state, triggered: false };
   const active = getActiveUnit(state);
   if (!active?.buffs) return startOfTurnInjuries(state, hooks);
   const units = state.units.map(cloneUnit);
-  const tick = tickUnitBuffs(state, units, active.unitId, 'turnStart', hooks);
+  const tick = tickUnitBuffs(state, units, active.unitId, 'turnStart', hooks, mod);
   if (!tick.popups.length && !tick.logs.length) return startOfTurnInjuries({ ...state, units }, hooks);
   const ticked: BattleState = { ...state, units, logs: [...state.logs, ...tick.logs].slice(-40), lastPopups: tick.popups };
   const res = startOfTurnInjuries(ticked, hooks);
@@ -4083,7 +4197,7 @@ function advanceTurnImpl(
 
   // Buffs that tick at the end of the bearer's turn (a unit that chose to wait has not ended its turn).
   if (prevActive?.alive && !wasWaiting) {
-    const tick = tickUnitBuffs(state, units, prevActive.unitId, 'turnEnd', hooks);
+    const tick = tickUnitBuffs(state, units, prevActive.unitId, 'turnEnd', hooks, mod);
     endPopups.push(...tick.popups);
     logs.push(...tick.logs);
   }
@@ -4372,22 +4486,23 @@ function computeBestAIActionImpl(
       ...getReachableCells(state, unitId, mod, hooks),
     ];
 
+    const aiItemsById = cachedItemMap(mod);
+    const unitEff = getEffectiveStats(unit.role, aiItemsById, hooks);
     if (unit.team === 'enemy' && unit.items?.length && !isActionBlocked(state, unit, ['item'], hooks)) {
-      const itemsById = buildItemMap(mod);
       let bestItemId: string | undefined;
       let bestItemScore = 0;
       for (const entry of unit.items) {
         if (!entry || entry.count <= 0) continue;
-        const itemDef = itemsById.get(entry.itemId);
+        const itemDef = aiItemsById.get(entry.itemId);
         if (!itemDef || itemDef.type !== 'consumable') continue;
         let score = 0;
-        if (unit.role.maxHp > 0 && unit.role.hp < unit.role.maxHp * 0.35 && itemDef.hpRestore > 0) {
-          const need = unit.role.maxHp - unit.role.hp;
+        if (unitEff.maxHp > 0 && unit.role.hp < unitEff.maxHp * 0.35 && itemDef.hpRestore > 0) {
+          const need = unitEff.maxHp - unit.role.hp;
           score += Math.min(itemDef.hpRestore, need) - itemDef.hpRestore * 0.05;
-          if (unit.role.hp < unit.role.maxHp * 0.15) score *= 3;
+          if (unit.role.hp < unitEff.maxHp * 0.15) score *= 3;
         }
-        if (unit.role.maxMp > 0 && unit.role.mp < unit.role.maxMp * 0.2 && itemDef.mpRestore > 0) {
-          const need = unit.role.maxMp - unit.role.mp;
+        if (unitEff.maxMp > 0 && unit.role.mp < unitEff.maxMp * 0.2 && itemDef.mpRestore > 0) {
+          const need = unitEff.maxMp - unit.role.mp;
           score += Math.min(itemDef.mpRestore, need) * 0.5 - itemDef.mpRestore * 0.05;
         }
         if (unit.role.poison >= 50 && itemDef.poisonRestore > 0) {
@@ -4422,11 +4537,12 @@ function computeBestAIActionImpl(
       }
     }
 
-    if (unit.role.heal >= 20 && unit.role.tili >= 50) {
-      const healRange = getActionRange(unit.role.heal, 'heal', unit, hooks);
+    const allyMaxHp = (a: BattleUnit) => Math.max(1, getEffectiveStats(a.role, aiItemsById, hooks).maxHp);
+    if (unitEff.heal >= 20 && unit.role.tili >= 50) {
+      const healRange = getActionRange(unitEff.heal, 'heal', unit, hooks);
       const woundedAlly = allies
-        .filter((a) => a.role.hp < a.role.maxHp * 0.4 && a.role.hurt <= unit.role.heal + 20)
-        .sort((a, b) => a.role.hp / a.role.maxHp - b.role.hp / b.role.maxHp)[0];
+        .filter((a) => a.role.hp < allyMaxHp(a) * 0.4 && a.role.hurt <= unitEff.heal + 20)
+        .sort((a, b) => a.role.hp / allyMaxHp(a) - b.role.hp / allyMaxHp(b))[0];
       if (woundedAlly) {
         const reachMove = candidateMoves.find(
           (m) => manhattan(m, { col: woundedAlly.col, row: woundedAlly.row }) <= healRange
@@ -4442,10 +4558,10 @@ function computeBestAIActionImpl(
         }
       }
     }
-    if (unit.role.dePoison >= 20 && unit.role.tili >= 10) {
-      const detoxRange = getActionRange(unit.role.dePoison, 'depoison', unit, hooks);
+    if (unitEff.dePoison >= 20 && unit.role.tili >= 10) {
+      const detoxRange = getActionRange(unitEff.dePoison, 'depoison', unit, hooks);
       const poisonedAlly = allies.find(
-        (a) => a.role.poison >= 35 && a.role.poison <= unit.role.dePoison + 20
+        (a) => a.role.poison >= 35 && a.role.poison <= unitEff.dePoison + 20
       );
       if (poisonedAlly) {
         const reachMove = candidateMoves.find(
@@ -4541,12 +4657,13 @@ function computeBestAIActionImpl(
             let score = 0;
             for (const c of affected) {
               const ally = allyAt.get(at(c));
-              if (ally && ally.role.hp < ally.role.maxHp * 0.65) {
+              const aMaxHp = ally ? allyMaxHp(ally) : 0;
+              if (ally && ally.role.hp < aMaxHp * 0.65) {
                 if (hasSupportHook) {
                   const cacheKey = `${skill.id}:${ally.unitId}`;
                   let estHp = supportEstCache.get(cacheKey);
                   if (estHp === undefined) {
-                    const baseHp = Math.max(0, ally.role.maxHp - ally.role.hp);
+                    const baseHp = Math.max(0, aMaxHp - ally.role.hp);
                     const estOut = runWithBattle(hooks!, state, () =>
                       hooks!.invokeHookSync(
                         'battle.calcSkillSupport',
@@ -4568,9 +4685,9 @@ function computeBestAIActionImpl(
                     supportEstCache.set(cacheKey, estHp);
                   }
                   if (estHp <= 0) continue;
-                  score += Math.min(estHp, ally.role.maxHp - ally.role.hp) * 1.4;
+                  score += Math.min(estHp, aMaxHp - ally.role.hp) * 1.4;
                 } else {
-                  score += (ally.role.maxHp - ally.role.hp) * 1.4;
+                  score += (aMaxHp - ally.role.hp) * 1.4;
                 }
               }
             }

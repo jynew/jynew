@@ -22,7 +22,7 @@ import {
   type ConfigImportMode,
   type ParsedTableImportPreview,
 } from './configTableCsv';
-import { createXlsxWorkbook, parseXlsxWorkbook, type XlsxSheetInput } from './xlsxCodec';
+import { createXlsxWorkbook, parseXlsxWorkbook, sanitizeExcelSheetName, type XlsxSheetInput } from './xlsxCodec';
 import { t as tr } from '../i18n';
 
 export interface ExportedExcelTableFile {
@@ -198,7 +198,10 @@ function resolveTargetForSheet(
   for (const cand of candidates) {
     const lower = cand.trim().toLowerCase();
     const matched = customTables.find(
-      (ct) => ct.id.toLowerCase() === lower || ct.name.trim().toLowerCase() === lower
+      (ct) =>
+        ct.id.toLowerCase() === lower ||
+        ct.name.trim().toLowerCase() === lower ||
+        sanitizeExcelSheetName(ct.id).toLowerCase() === lower
     );
     if (matched) return { kind: 'existing-custom', table: matched };
   }

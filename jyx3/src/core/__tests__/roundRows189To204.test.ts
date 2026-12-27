@@ -46,7 +46,7 @@ describe('Round rows 189–204 regressions', () => {
   it('scales poison immunity antiPoison checks by attrCaps.antiPoison and guards AI 0-heal buffs (Rows 195, 199)', () => {
     const engine = read('src/core/presets/classicWuxia/battleEngine.ts');
     expect(engine).toContain('Math.floor(antiCap * 0.9)');
-    expect(engine).toContain('target.role.antiPoison < caps.antiPoison');
+    expect(engine).toContain('targetEff.antiPoison < caps.antiPoison');
     expect(engine).toContain("hooks?.hasHook('battle.calcSkillSupport')");
     expect(engine).toContain('if (estHp <= 0) continue;');
   });

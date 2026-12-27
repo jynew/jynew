@@ -4,6 +4,7 @@ import {
   ItemDefSchema,
   ShopDefSchema,
   SkillDefSchema,
+  legacySexToInt,
   type BattleDef,
   type CharacterDef,
   type CustomFieldDef,
@@ -171,7 +172,7 @@ export const BUILTIN_TABLE_CSV_SPECS: {
       { key: 'portraitId', label: '头像 ID', kind: 'string', aliases: ['头像'] },
       { key: 'modelStyle', label: '3D 体型', kind: 'enum', options: MODEL_STYLE_CHOICES },
       { key: 'sex', label: '性别', kind: 'number', min: 0, max: 99, integer: true },
-      { key: 'level', label: '等级', kind: 'number', min: 1, max: 60, integer: true },
+      { key: 'level', label: '等级', kind: 'number', min: 1, integer: true },
       { key: 'exp', label: '经验', kind: 'number', min: 0, integer: true },
       { key: 'maxHp', label: '生命', kind: 'number', min: 10, integer: true },
       { key: 'maxMp', label: '内力', kind: 'number', min: 0, integer: true },
@@ -179,20 +180,20 @@ export const BUILTIN_TABLE_CSV_SPECS: {
       { key: 'attack', label: '攻击', kind: 'number', min: 1, integer: true },
       { key: 'defence', label: '防御', kind: 'number', min: 0, integer: true },
       { key: 'qinggong', label: '轻功', kind: 'number', min: 1, integer: true },
-      { key: 'iq', label: '资质', kind: 'number', min: 1, max: 100, integer: true },
-      { key: 'heal', label: '医疗', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'usePoison', label: '用毒', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'dePoison', label: '解毒', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'antiPoison', label: '抗毒', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'quanzhang', label: '拳掌', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'yujian', label: '御剑', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'shuadao', label: '耍刀', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'qimen', label: '奇门', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'anqi', label: '暗器', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'wuxuechangshi', label: '武学常识', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'pinde', label: '品德', kind: 'number', min: 0, max: 100, integer: true },
-      { key: 'shengwang', label: '声望', kind: 'number', min: 0, max: 999, integer: true },
-      { key: 'attackPoison', label: '攻击带毒', kind: 'number', min: 0, max: 100, integer: true },
+      { key: 'iq', label: '资质', kind: 'number', min: 1, integer: true },
+      { key: 'heal', label: '医疗', kind: 'number', min: 0, integer: true },
+      { key: 'usePoison', label: '用毒', kind: 'number', min: 0, integer: true },
+      { key: 'dePoison', label: '解毒', kind: 'number', min: 0, integer: true },
+      { key: 'antiPoison', label: '抗毒', kind: 'number', min: 0, integer: true },
+      { key: 'quanzhang', label: '拳掌', kind: 'number', min: 0, integer: true },
+      { key: 'yujian', label: '御剑', kind: 'number', min: 0, integer: true },
+      { key: 'shuadao', label: '耍刀', kind: 'number', min: 0, integer: true },
+      { key: 'qimen', label: '奇门', kind: 'number', min: 0, integer: true },
+      { key: 'anqi', label: '暗器', kind: 'number', min: 0, integer: true },
+      { key: 'wuxuechangshi', label: '武学常识', kind: 'number', min: 0, integer: true },
+      { key: 'pinde', label: '品德', kind: 'number', integer: true },
+      { key: 'shengwang', label: '声望', kind: 'number', min: 0, integer: true },
+      { key: 'attackPoison', label: '攻击带毒', kind: 'number', min: 0, integer: true },
       { key: 'zuoyouhubo', label: '左右互搏', kind: 'boolean' },
       { key: 'hpInc', label: '生命成长', kind: 'number', min: 1, integer: true },
       { key: 'weaponId', label: '装备武器', kind: 'ref', optional: true },
@@ -376,6 +377,11 @@ export const BUILTIN_TABLE_CSV_SPECS: {
       { key: 'rewardItems', label: '奖励道具 JSON', kind: 'json', aliases: ['奖励道具'] },
       { key: 'teamMates', label: '固定队友', kind: 'stringList', optional: true },
       { key: 'autoTeamMates', label: '自动队友', kind: 'stringList', optional: true },
+      { key: 'battleSceneGltfUrl', label: '独立战场模型', kind: 'string', optional: true },
+      { key: 'battleSceneMetaUrl', label: '战场 Meta', kind: 'string', optional: true },
+      { key: 'fixedCamera', label: '固定视角', kind: 'boolean', optional: true },
+      { key: 'shadowOnlyNodePaths', label: '仅阴影节点 JSON', kind: 'json', optional: true },
+      { key: 'battleGrid', label: '自定义战棋网格 JSON', kind: 'json', optional: true },
     ],
     validateRow: (row) => {
       const res = BattleDefSchema.safeParse(row);
@@ -875,20 +881,32 @@ export function parseBuiltinTableMatrixImport<K extends BuiltinConfigTableKey>(
       const partial: Record<string, unknown> = { id: rawId };
       let parsedExtras: Record<string, unknown> | undefined;
 
-      // Apply _extraJson first so explicit CSV columns always take priority
+      // Apply _extraJson first so explicit CSV columns always take priority.
+      // When the sheet includes _extraJson, clear stale unknown keys first so deletions in Excel take effect.
       const extraCol = matchedCols.find((m) => m.spec.key === EXTRA_JSON_COL_KEY);
       if (extraCol) {
+        const knownColKeys = new Set(spec.columns.map((c) => c.key));
         const rawExtra = (cells[extraCol.idx] ?? '').trim();
+        let extraParseFailed = false;
         if (rawExtra) {
           try {
             const obj = JSON.parse(rawExtra);
             if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
               parsedExtras = obj as Record<string, unknown>;
-              Object.assign(base, parsedExtras);
+            } else {
+              extraParseFailed = true;
+              warnings.push(tr('第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略扩展字段', { lineNum, rawId }));
             }
           } catch {
+            extraParseFailed = true;
             warnings.push(tr('第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略扩展字段', { lineNum, rawId }));
           }
+        }
+        if (!extraParseFailed) {
+          for (const key of Object.keys(base)) {
+            if (!knownColKeys.has(key)) delete base[key];
+          }
+          if (parsedExtras) Object.assign(base, parsedExtras);
         }
       }
 
@@ -900,10 +918,18 @@ export function parseBuiltinTableMatrixImport<K extends BuiltinConfigTableKey>(
           colSpec.kind === 'ref' && refOpts[colSpec.key]
             ? { ...colSpec, options: refOpts[colSpec.key] }
             : colSpec;
-        const coerced = coerceCsvCellBySpec(effectiveSpec, rawCell);
+        const coerced =
+          tableKey === 'characters' && colSpec.key === 'sex' && rawCell.trim() !== ''
+            ? legacySexToInt(rawCell.trim())
+            : coerceCsvCellBySpec(effectiveSpec, rawCell);
 
-        // Preserve valid existing/default JSON array if cell was blank on non-optional json column
+        // Preserve valid existing/default JSON array if cell was blank on non-optional json column;
+        // for optional JSON columns (e.g. battleGrid / shadowOnlyNodePaths), blank clears the field.
         if (colSpec.kind === 'json' && coerced === undefined) {
+          if (colSpec.optional) {
+            delete base[colSpec.key];
+            partial[colSpec.key] = undefined;
+          }
           continue;
         }
         // Preserve valid default non-empty string for required fields like name/sceneId if blank
@@ -917,6 +943,19 @@ export function parseBuiltinTableMatrixImport<K extends BuiltinConfigTableKey>(
           (!Array.isArray(coerced) || coerced.length === 0)
         ) {
           warnings.push(tr('第 {lineNum} 行 ({rawId}) 敌方阵容为空，已保留默认敌人配置', { lineNum, rawId }));
+          continue;
+        }
+        // Preserve explicit empty arrays (e.g. autoTeamMates: []) on existing rows when cell is blank
+        if (
+          colSpec.optional &&
+          colSpec.kind === 'stringList' &&
+          coerced === undefined &&
+          existing &&
+          Array.isArray((existing as unknown as Record<string, unknown>)[colSpec.key]) &&
+          ((existing as unknown as Record<string, unknown>)[colSpec.key] as unknown[]).length === 0
+        ) {
+          base[colSpec.key] = [];
+          partial[colSpec.key] = [];
           continue;
         }
 
@@ -1111,17 +1150,28 @@ export function parseCustomTableMatrixImport(
 
       const extraCol = matchedCols.find((m) => m.spec.key === EXTRA_JSON_COL_KEY);
       if (extraCol) {
+        const knownCustomKeys = new Set(['id', ...table.fields.map((f) => f.key)]);
         const rawExtra = (cells[extraCol.idx] ?? '').trim();
+        let extraParseFailed = false;
         if (rawExtra) {
           try {
             const obj = JSON.parse(rawExtra);
             if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
               parsedExtras = obj as Record<string, unknown>;
-              Object.assign(base, parsedExtras);
+            } else {
+              extraParseFailed = true;
+              warnings.push(tr('第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略', { lineNum, rawId }));
             }
           } catch {
+            extraParseFailed = true;
             warnings.push(tr('第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略', { lineNum, rawId }));
           }
+        }
+        if (!extraParseFailed) {
+          for (const key of Object.keys(base)) {
+            if (!knownCustomKeys.has(key)) delete base[key];
+          }
+          if (parsedExtras) Object.assign(base, parsedExtras);
         }
       }
 
@@ -1130,10 +1180,70 @@ export function parseCustomTableMatrixImport(
         const colSpec = mc.spec as CsvColumnSpec;
         const fieldDef = table.fields.find((f) => f.key === colSpec.key);
         const rawCell = cells[mc.idx] ?? '';
-        const coerced =
-          rawCell.trim() === '' && fieldDef
-            ? createDefaultValueForField(fieldDef)
-            : coerceCsvCellBySpec(colSpec, rawCell);
+        const trimmed = rawCell.trim();
+        const hadKey = existing !== undefined && Object.prototype.hasOwnProperty.call(existing, colSpec.key);
+        const prevVal = hadKey ? existing[colSpec.key] : undefined;
+
+        if (trimmed === '') {
+          // 1. Preserve omitted keys on existing rows
+          if (existing !== undefined && !hadKey) {
+            delete base[colSpec.key];
+            partial[colSpec.key] = undefined;
+            continue;
+          }
+          // 2. Preserve explicit null on existing rows across all field types
+          if (existing !== undefined && prevVal === null) {
+            base[colSpec.key] = null;
+            partial[colSpec.key] = null;
+            continue;
+          }
+          // 3. Number / boolean / json serialize 0 / false / {} / [] as non-empty cells,
+          //    so an empty cell means null unless the field is required (or a new row has an explicit default).
+          if (
+            fieldDef &&
+            (fieldDef.type === 'number' || fieldDef.type === 'boolean' || fieldDef.type === 'json')
+          ) {
+            const val =
+              !fieldDef.required && (existing !== undefined || fieldDef.defaultValue === undefined)
+                ? null
+                : createDefaultValueForField(fieldDef);
+            base[colSpec.key] = val;
+            partial[colSpec.key] = val;
+            continue;
+          }
+          // 4. stringList empty cell restores [] rather than overwriting with a non-empty defaultValue
+          if (fieldDef && fieldDef.type === 'stringList') {
+            base[colSpec.key] = [];
+            partial[colSpec.key] = [];
+            continue;
+          }
+          // 5. string / enum / ref: preserve '' on existing rows; apply defaultValue only for new rows
+          if (fieldDef && (fieldDef.type === 'string' || fieldDef.type === 'enum' || fieldDef.type === 'ref')) {
+            const val =
+              existing !== undefined
+                ? ''
+                : fieldDef.required || fieldDef.defaultValue !== undefined
+                  ? createDefaultValueForField(fieldDef)
+                  : '';
+            base[colSpec.key] = val;
+            partial[colSpec.key] = val;
+            continue;
+          }
+        }
+
+        // Explicit literal "null" in Excel clears nullable number / boolean / json cells to null
+        if (
+          trimmed.toLowerCase() === 'null' &&
+          fieldDef &&
+          !fieldDef.required &&
+          (fieldDef.type === 'number' || fieldDef.type === 'boolean' || fieldDef.type === 'json')
+        ) {
+          base[colSpec.key] = null;
+          partial[colSpec.key] = null;
+          continue;
+        }
+
+        const coerced = coerceCsvCellBySpec(colSpec, rawCell);
         base[colSpec.key] = coerced;
         partial[colSpec.key] = coerced;
       }
@@ -1408,11 +1518,25 @@ export function inferCustomTableFromMatrix(
   const fields: CustomFieldDef[] = colDefs.map((cd) => {
     const sampleVals = activeRows.map((r) => r[cd.idx] ?? '');
     const inferredType = inferFieldTypeFromValues(sampleVals);
+    const hasBlanks = sampleVals.some((v) => v.trim() === '');
     return {
       key: cd.key,
       label: cd.label,
       type: inferredType,
-      defaultValue: inferredType === 'number' ? 0 : inferredType === 'boolean' ? false : '',
+      ...(hasBlanks && (inferredType === 'number' || inferredType === 'boolean' || inferredType === 'json')
+        ? {}
+        : {
+            defaultValue:
+              inferredType === 'number'
+                ? 0
+                : inferredType === 'boolean'
+                  ? false
+                  : inferredType === 'stringList'
+                    ? []
+                    : inferredType === 'json'
+                      ? {}
+                      : '',
+          }),
     };
   });
 
@@ -1435,10 +1559,18 @@ export function inferCustomTableFromMatrix(
       const cd = colDefs[i];
       const field = fields[i];
       const rawCell = cells[cd.idx] ?? '';
-      row[field.key] = coerceCsvCellBySpec(
-        { key: field.key, label: field.label, kind: field.type },
-        rawCell
-      );
+      const trimmed = rawCell.trim();
+      if (
+        (trimmed === '' || trimmed.toLowerCase() === 'null') &&
+        (field.type === 'number' || field.type === 'boolean' || field.type === 'json')
+      ) {
+        row[field.key] = null;
+      } else {
+        row[field.key] = coerceCsvCellBySpec(
+          { key: field.key, label: field.label, kind: field.type },
+          rawCell
+        );
+      }
     }
     rows.push(row);
   });

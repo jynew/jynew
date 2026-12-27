@@ -18,7 +18,7 @@ import {
   resolveModAssetUrlAsync,
   resolveModAssetUrlSync,
 } from '../../assets/assetResolver';
-import { disposeObjectSubtree } from '../core/AssetCache';
+import { disposeObjectSubtree, markSharedModelSubtree } from '../core/AssetCache';
 import {
   createGhostDepthMaterial,
   createGhostShadowMaterial,
@@ -242,7 +242,7 @@ export async function preloadJyx2VfxPrefabAssets(
     for (const u of [mat.mainTexUrl, mat.noiseTexUrl, mat.maskTexUrl, mat.emissionTexUrl]) {
       if (!u) continue;
       loadVfxTexture(u);
-      const p = vfxTexReadyCache.get(u);
+      const p = vfxTexReadyCache.get(resolveVfxAssetUrl(u));
       if (p) tasks.push(p);
     }
   };
@@ -268,12 +268,16 @@ export async function preloadJyx2VfxPrefabAssets(
   ]);
 }
 
+interface CachedDragonScene {
+  root: THREE.Object3D;
+  animations: THREE.AnimationClip[];
+  normScale: number;
+  morphOrderByMeshName: Map<string, number[]>;
+}
+
 const vfxFbxLoader = new FBXLoader();
 const vfxGeoCache = new Map<string, Promise<THREE.BufferGeometry>>();
-const vfxDragonSceneCache = new Map<
-  string,
-  Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }>
->();
+const vfxDragonSceneCache = new Map<string, Promise<CachedDragonScene>>();
 
 let sharedBillboardGeo: THREE.PlaneGeometry | null = null;
 function getBillboardGeometry(): THREE.PlaneGeometry {
@@ -417,15 +421,75 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
   return p;
 }
 
-function loadDragonScene(
-  meshUrl: string
-): Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }> {
+function loadDragonScene(meshUrl: string): Promise<CachedDragonScene> {
   const resolved = resolveVfxAssetUrl(meshUrl);
   const existing = vfxDragonSceneCache.get(resolved);
   if (existing) return existing;
   const p = vfxFbxLoader.loadAsync(resolved).then((root) => {
+    // Protect shared morph-target BufferGeometries & GPU DataArrayTextures from per-cast disposal.
+    markSharedModelSubtree(root);
+
+    // Pre-bake 3dsMax Z-up PreRotation (+90° X) and negative X scale once per cached FBX.
+    root.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!m.isMesh) return;
+      if (Math.abs(m.rotation.x - Math.PI / 2) < 0.08 || Math.abs(m.rotation.x + Math.PI / 2) < 0.08) {
+        m.rotation.set(0, 0, 0);
+      }
+      if (m.scale.x < 0) {
+        m.scale.x = Math.abs(m.scale.x);
+      }
+    });
     root.updateMatrixWorld(true);
-    return { root, animations: root.animations ?? [] };
+
+    // Precompute ordered morph indices and normalized scale once instead of scanning 10k+ verts per cast.
+    const morphOrderByMeshName = new Map<string, number[]>();
+    const worldScaleTmp = new THREE.Vector3();
+    let maxMorphDim = 0;
+    root.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.getWorldScale(worldScaleTmp);
+      const wScale = Math.max(
+        Math.abs(worldScaleTmp.x),
+        Math.abs(worldScaleTmp.y),
+        Math.abs(worldScaleTmp.z),
+        0.0001
+      );
+      const dict = m.morphTargetDictionary;
+      if (dict && m.morphTargetInfluences) {
+        const entries = Object.entries(dict).sort((a, b) => {
+          const na = Number(/(\d+)$/.exec(a[0])?.[1] ?? 0);
+          const nb = Number(/(\d+)$/.exec(b[0])?.[1] ?? 0);
+          return na - nb || a[0].localeCompare(b[0]);
+        });
+        const orderedIndices = entries.map((e) => e[1]);
+        if (orderedIndices.length > 0) {
+          morphOrderByMeshName.set(m.name, orderedIndices);
+          const midIdx = orderedIndices[Math.floor(orderedIndices.length * 0.45)];
+          const posAttr = (m.geometry.morphAttributes.position as THREE.BufferAttribute[] | undefined)?.[midIdx];
+          if (posAttr) {
+            const b = new THREE.Box3().setFromBufferAttribute(posAttr);
+            const sz = new THREE.Vector3();
+            b.getSize(sz);
+            maxMorphDim = Math.max(maxMorphDim, sz.x * wScale, sz.y * wScale, sz.z * wScale);
+          }
+        }
+      }
+    });
+
+    let normScale = 1;
+    if (maxMorphDim > 45) {
+      normScale *= 0.01;
+      maxMorphDim *= 0.01;
+    }
+    if (maxMorphDim > 6.5) {
+      normScale *= 5.4 / maxMorphDim;
+    } else if (maxMorphDim > 0.001 && maxMorphDim < 1.2) {
+      normScale *= 3.5 / maxMorphDim;
+    }
+
+    return { root, animations: root.animations ?? [], normScale, morphOrderByMeshName };
   });
   vfxDragonSceneCache.set(resolved, p);
   return p;
@@ -1466,11 +1530,25 @@ class RuntimeShurikenEmitter {
 // Flipbook (Toon_Explosion_V1) + Standalone Mesh / Golden Dragon
 // ============================================================================
 
+interface RuntimeDynamicLight {
+  localPos: THREE.Vector3;
+  color: THREE.Color;
+  intensity: number;
+  distance: number;
+}
+
+export interface VfxLightRequest {
+  worldPos: THREE.Vector3;
+  color: THREE.Color;
+  intensity: number;
+  distance: number;
+}
+
 interface RuntimeFlipbook {
   data: Jyx2VfxFlipbookData;
   mesh: THREE.Mesh;
   mat: THREE.ShaderMaterial;
-  light?: THREE.PointLight;
+  lightSpec?: RuntimeDynamicLight;
   age: number;
   duration: number;
 }
@@ -1482,6 +1560,7 @@ interface RuntimeMeshObj {
   depthMat?: THREE.MeshBasicMaterial;
   mixer?: THREE.AnimationMixer;
   dragonMorphs?: Array<{ mesh: THREE.Mesh; orderedIndices: number[] }>;
+  lightSpec?: RuntimeDynamicLight;
   age: number;
   duration: number;
 }
@@ -1612,18 +1691,17 @@ export class Jyx2VfxInstance {
         mesh.position.y = 0.25;
         mesh.renderOrder = 25;
         this.root.add(mesh);
-        let light: THREE.PointLight | undefined;
+        let lightSpec: RuntimeDynamicLight | undefined;
         if (fb.lightColor && !opts.suppressLight) {
-          light = new THREE.PointLight(
-            new THREE.Color(fb.lightColor[0], fb.lightColor[1], fb.lightColor[2]),
-            3.5,
-            (fb.lightRange ?? 8) * Math.min(2, cfgScale)
-          );
-          light.position.y = 0.6;
-          this.root.add(light);
+          lightSpec = {
+            localPos: new THREE.Vector3(0, 0.6, 0),
+            color: new THREE.Color(fb.lightColor[0], fb.lightColor[1], fb.lightColor[2]),
+            intensity: 0,
+            distance: (fb.lightRange ?? 8) * Math.min(2, cfgScale),
+          };
         }
         const dur = fb.frameCount / Math.max(1, fb.fps);
-        this.flipbooks.push({ data: fb, mesh, mat, light, age: 0, duration: dur });
+        this.flipbooks.push({ data: fb, mesh, mat, lightSpec, age: 0, duration: dur });
         this.maxDuration = Math.max(this.maxDuration, dur);
       }
     }
@@ -1680,32 +1758,40 @@ export class Jyx2VfxInstance {
           rec.depthMat = dragonDepthMat;
           rec.mat = dragonMat;
           rec.duration = 1.45;
+          if (!opts.suppressLight) {
+            rec.lightSpec = {
+              localPos: new THREE.Vector3(0, 1.8, 1.5),
+              color: rimCol.clone(),
+              intensity: 0,
+              distance: 8.5 * Math.min(2, scaleMul),
+            };
+          }
           void loadDragonScene(mo.meshUrl)
-            .then(({ root: srcRoot, animations }) => {
+            .then(({ root: srcRoot, animations, normScale, morphOrderByMeshName }) => {
               if (this.disposed) return;
               const clone = SkeletonUtils.clone(srcRoot);
               const morphList: Array<{ mesh: THREE.Mesh; orderedIndices: number[] }> = [];
               const dragonMeshes: THREE.Mesh[] = [];
-              let maxMorphDim = 0;
 
               clone.traverse((child) => {
                 const m = child as THREE.Mesh;
                 if (!m.isMesh) return;
-                // Fix 3dsMax Z-up FBX PreRotation (+90° X) and negative X scale so morph +Z lunges FORWARD toward target and +Y stays UP!
-                if (Math.abs(m.rotation.x - Math.PI / 2) < 0.08 || Math.abs(m.rotation.x + Math.PI / 2) < 0.08) {
-                  m.rotation.set(0, 0, 0);
-                }
-                if (m.scale.x < 0) {
-                  m.scale.x = Math.abs(m.scale.x);
-                }
+                // Keep shared geometry marked even if SkeletonUtils cloned any wrapper.
+                if (m.geometry) m.geometry.userData._sharedCachedAsset = true;
                 m.material = dragonMat;
                 m.renderOrder = 29;
                 m.frustumCulled = false;
                 dragonMeshes.push(m);
+                const orderedIndices = morphOrderByMeshName.get(m.name);
+                if (orderedIndices && orderedIndices.length > 0 && m.morphTargetInfluences) {
+                  morphList.push({ mesh: m, orderedIndices });
+                }
               });
 
               for (const m of dragonMeshes) {
-                if (!m.parent) continue;
+                // Skip non-skinned ghost depth duplicates for SkinnedMesh (e.g. dragonrotation)
+                // since an unskinned duplicate renders a frozen bind-pose silhouette and wastes draw calls.
+                if (!m.parent || (m as THREE.SkinnedMesh).isSkinnedMesh) continue;
                 const depthMesh = new THREE.Mesh(m.geometry, dragonDepthMat);
                 depthMesh.name = `${m.name}_GhostDepth`;
                 depthMesh.position.copy(m.position);
@@ -1719,48 +1805,8 @@ export class Jyx2VfxInstance {
                 m.parent.add(depthMesh);
               }
 
-              clone.updateMatrixWorld(true);
-              const worldScaleTmp = new THREE.Vector3();
-              clone.traverse((child) => {
-                const m = child as THREE.Mesh;
-                if (!m.isMesh || m.userData?.isJyx2GhostDepth) return;
-                m.getWorldScale(worldScaleTmp);
-                const wScale = Math.max(
-                  Math.abs(worldScaleTmp.x),
-                  Math.abs(worldScaleTmp.y),
-                  Math.abs(worldScaleTmp.z),
-                  0.0001
-                );
-                const dict = m.morphTargetDictionary;
-                if (dict && m.morphTargetInfluences) {
-                  const entries = Object.entries(dict).sort((a, b) => {
-                    const na = Number(/(\d+)$/.exec(a[0])?.[1] ?? 0);
-                    const nb = Number(/(\d+)$/.exec(b[0])?.[1] ?? 0);
-                    return na - nb || a[0].localeCompare(b[0]);
-                  });
-                  const orderedIndices = entries.map((e) => e[1]);
-                  if (orderedIndices.length > 0) {
-                    morphList.push({ mesh: m, orderedIndices });
-                    const midIdx = orderedIndices[Math.floor(orderedIndices.length * 0.45)];
-                    const posAttr = (m.geometry.morphAttributes.position as THREE.BufferAttribute[] | undefined)?.[midIdx];
-                    if (posAttr) {
-                      const b = new THREE.Box3().setFromBufferAttribute(posAttr);
-                      const sz = new THREE.Vector3();
-                      b.getSize(sz);
-                      maxMorphDim = Math.max(maxMorphDim, sz.x * wScale, sz.y * wScale, sz.z * wScale);
-                    }
-                  }
-                }
-              });
-
-              if (maxMorphDim > 45) {
-                clone.scale.multiplyScalar(0.01);
-                maxMorphDim *= 0.01;
-              }
-              if (maxMorphDim > 6.5) {
-                clone.scale.multiplyScalar(5.4 / maxMorphDim);
-              } else if (maxMorphDim > 0.001 && maxMorphDim < 1.2) {
-                clone.scale.multiplyScalar(3.5 / maxMorphDim);
+              if (normScale !== 1) {
+                clone.scale.multiplyScalar(normScale);
               }
               clone.position.y = 0.35;
 
@@ -1778,9 +1824,6 @@ export class Jyx2VfxInstance {
             .catch(() => {
               // ignore missing dragon fbx
             });
-          const light = new THREE.PointLight(rimCol, 4.2, 8.5 * Math.min(2, scaleMul));
-          light.position.set(0, 1.8, 1.5);
-          holder.add(light);
         } else {
           const mat = createVfxShaderMaterial(mo.material, false, overrideHex);
           rec.mat = mat;
@@ -1835,12 +1878,12 @@ export class Jyx2VfxInstance {
         fb.mat.uniforms.uLifeT.value = t;
         const fade = t > 0.78 ? Math.max(0, (1 - t) / 0.22) : 1;
         (fb.mat.uniforms.uPartColor.value as THREE.Vector4).set(1, 1, 1, fade);
-        if (fb.light) {
-          fb.light.intensity = 3.8 * Math.sin(t * Math.PI);
+        if (fb.lightSpec) {
+          fb.lightSpec.intensity = 3.8 * Math.sin(t * Math.PI);
         }
       } else {
         fb.mesh.visible = false;
-        if (fb.light) fb.light.intensity = 0;
+        if (fb.lightSpec) fb.lightSpec.intensity = 0;
       }
     }
 
@@ -1871,13 +1914,16 @@ export class Jyx2VfxInstance {
             mo.holder.position.y = mo.data.localPos[1] + 0.55 + Math.sin(t * Math.PI) * 1.65;
             mo.holder.position.z = mo.data.localPos[2] + t * 4.2;
           }
+          const fade = t < 0.08 ? t / 0.08 : t > 0.82 ? Math.max(0, (1 - t) / 0.18) : 1;
           if (mo.mat) {
-            const fade = t < 0.08 ? t / 0.08 : t > 0.82 ? Math.max(0, (1 - t) / 0.18) : 1;
             if ('uniforms' in mo.mat && (mo.mat as THREE.ShaderMaterial).uniforms.uAlpha) {
               (mo.mat as THREE.ShaderMaterial).uniforms.uAlpha.value = fade * 0.95;
             } else {
               mo.mat.opacity = fade * 0.94;
             }
+          }
+          if (mo.lightSpec) {
+            mo.lightSpec.intensity = 4.2 * fade;
           }
         } else if (mo.mat && 'uniforms' in mo.mat) {
           const sm = mo.mat as THREE.ShaderMaterial;
@@ -1888,6 +1934,7 @@ export class Jyx2VfxInstance {
         }
       } else {
         mo.holder.visible = false;
+        if (mo.lightSpec) mo.lightSpec.intensity = 0;
       }
     }
 
@@ -1895,6 +1942,32 @@ export class Jyx2VfxInstance {
       return false;
     }
     return alive;
+  }
+
+  public collectLights(out: VfxLightRequest[]): void {
+    if (this.disposed) return;
+    for (const fb of this.flipbooks) {
+      if (!fb.lightSpec || fb.lightSpec.intensity <= 0.02 || !fb.mesh.visible) continue;
+      const wp = fb.lightSpec.localPos.clone();
+      this.root.localToWorld(wp);
+      out.push({
+        worldPos: wp,
+        color: fb.lightSpec.color,
+        intensity: fb.lightSpec.intensity,
+        distance: fb.lightSpec.distance,
+      });
+    }
+    for (const mo of this.meshObjs) {
+      if (!mo.lightSpec || mo.lightSpec.intensity <= 0.02 || !mo.holder.visible) continue;
+      const wp = mo.lightSpec.localPos.clone();
+      mo.holder.localToWorld(wp);
+      out.push({
+        worldPos: wp,
+        color: mo.lightSpec.color,
+        intensity: mo.lightSpec.intensity,
+        distance: mo.lightSpec.distance,
+      });
+    }
   }
 
   public dispose(): void {
@@ -1914,6 +1987,9 @@ const MAX_ACTIVE_INSTANCES = 72;
 export class Jyx2VfxRuntime {
   private readonly hostGroup: THREE.Group;
   private readonly instances: Jyx2VfxInstance[] = [];
+  /** Persistent PointLight pool so VFX casts never change NUM_POINT_LIGHTS and never trigger shader recompiles. */
+  private readonly pooledLights: THREE.PointLight[] = [];
+  private readonly frameLightRequests: VfxLightRequest[] = [];
   private spawnGen = 0;
   public particleDensity = 1;
   /** Looping battle-wide effects (weather…): prefab id → the newest instance or 'pending'. */
@@ -1922,6 +1998,13 @@ export class Jyx2VfxRuntime {
 
   constructor(hostGroup: THREE.Group) {
     this.hostGroup = hostGroup;
+    for (let i = 0; i < 2; i++) {
+      const light = new THREE.PointLight(0xffffff, 0, 8.5, 2);
+      light.name = `Jyx2VfxPooledLight_${i}`;
+      light.userData._vfxPooledLight = true;
+      this.hostGroup.add(light);
+      this.pooledLights.push(light);
+    }
   }
 
   public get activeInstanceCount(): number {
@@ -1991,13 +2074,50 @@ export class Jyx2VfxRuntime {
         this.hostGroup.add(inst.root);
         this.instances.push(inst);
       } else {
-        for (let idx = 0; idx < posCopies.length; idx++) {
+        const hasDragon = Boolean(def.meshes?.some((m) => m.isDragon));
+        let spawnTargets = posCopies;
+        let dragonScaleBoost = 1;
+        if (hasDragon) {
+          // Cap simultaneous heavy 3D dragon meshes in large AoE casts (e.g. 潜龙功 / 金龙振翅 / 神龙鹿杖)
+          // to prevent spawning 36–72 morph-target dragon instances on a single frame.
+          const maxDragonTiles = this.particleDensity < 0.7 ? 2 : 4;
+          if (posCopies.length > maxDragonTiles) {
+            const center = new THREE.Vector3();
+            for (const p of posCopies) center.add(p);
+            center.divideScalar(posCopies.length);
+            let centerIdx = 0;
+            let bestD2 = posCopies[0].distanceToSquared(center);
+            for (let i = 1; i < posCopies.length; i++) {
+              const d2 = posCopies[i].distanceToSquared(center);
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                centerIdx = i;
+              }
+            }
+            const picked: THREE.Vector3[] = [posCopies[centerIdx]];
+            const step = posCopies.length / (maxDragonTiles - 1);
+            for (let k = 0; k < maxDragonTiles - 1 && picked.length < maxDragonTiles; k++) {
+              const idx = Math.min(posCopies.length - 1, Math.floor((k + 0.5) * step));
+              if (idx !== centerIdx && !picked.includes(posCopies[idx])) {
+                picked.push(posCopies[idx]);
+              }
+            }
+            for (const p of posCopies) {
+              if (picked.length >= maxDragonTiles) break;
+              if (!picked.includes(p)) picked.push(p);
+            }
+            dragonScaleBoost = Math.min(1.28, 1 + 0.08 * Math.log2(posCopies.length / picked.length));
+            spawnTargets = picked;
+          }
+        }
+        for (let idx = 0; idx < spawnTargets.length; idx++) {
           this.enforceInstanceCap();
           const inst = new Jyx2VfxInstance(
             def,
-            posCopies[idx],
+            spawnTargets[idx],
             {
               ...opts,
+              scale: (opts?.scale ?? 1) * dragonScaleBoost,
               suppressLight: idx > 0,
               multiTileCount: opts?.multiTileCount ?? posCopies.length,
             },
@@ -2110,12 +2230,30 @@ export class Jyx2VfxRuntime {
 
   public update(dt: number, camera?: THREE.Camera): void {
     this.tickAmbient();
+    this.frameLightRequests.length = 0;
     for (let i = this.instances.length - 1; i >= 0; i--) {
       const inst = this.instances[i];
       if (!inst.update(dt, camera)) {
         this.hostGroup.remove(inst.root);
         inst.dispose();
         this.instances.splice(i, 1);
+      } else {
+        inst.collectLights(this.frameLightRequests);
+      }
+    }
+    if (this.frameLightRequests.length > 1) {
+      this.frameLightRequests.sort((a, b) => b.intensity - a.intensity);
+    }
+    for (let i = 0; i < this.pooledLights.length; i++) {
+      const pl = this.pooledLights[i];
+      const req = this.frameLightRequests[i];
+      if (req) {
+        pl.position.copy(req.worldPos);
+        pl.color.copy(req.color);
+        pl.intensity = req.intensity;
+        pl.distance = req.distance;
+      } else {
+        pl.intensity = 0;
       }
     }
   }
@@ -2129,5 +2267,8 @@ export class Jyx2VfxRuntime {
       inst.dispose();
     }
     this.instances.length = 0;
+    for (const pl of this.pooledLights) {
+      pl.intensity = 0;
+    }
   }
 }

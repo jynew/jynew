@@ -224,7 +224,7 @@ export class PostProcessingPipeline {
     this.lightTarget = hdr ? new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false }) : null;
     this.haloTarget = hdr ? new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false }) : null;
     this.ambientTarget = depthTexture ? new THREE.WebGLRenderTarget(1, 1, {
-      depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+      depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     }) : null;
     this.ambient.defines = { AO_SAMPLES: profile.occlusionSamples, SHAFT_STEPS: profile.shaftSteps };
     this.ambient.needsUpdate = true;
@@ -258,7 +258,9 @@ export class PostProcessingPipeline {
     u.uClouds.value = settings.cloudShadows;
     u.uSunlight.value.copy(sun.color);
     u.uShafts.value = settings.lightShafts * Math.min(1.25, sun.intensity / 1.35);
-    u.uSharpness.value = settings.sharpness;
+    // Without MSAA (e.g. mobile medium quality), unsharp masking amplifies sub-pixel alpha-cutout
+    // foliage shimmer; attenuate sharpening cleanly when samples === 0.
+    u.uSharpness.value = this.sceneTarget.samples > 0 ? settings.sharpness : 0;
     u.uAir.value = settings.aerialPerspective;
     u.uAirTint.value.copy(airTint);
     u.uOcclusion.value = settings.ambientOcclusion;

@@ -256,6 +256,7 @@ interface LightingContext {
   fixtures?: SceneFixtures;
   terrainMeshes?: THREE.Mesh[];
   terrainHeightField?: TerrainHeightField | null;
+  groundFoliageMaterials?: THREE.Material[];
 }
 
 export class EnvironmentRig {
@@ -279,6 +280,8 @@ export class EnvironmentRig {
   private groundDecals = new WeatherGroundDecals(31991);
   private secondaryGroundDecals = new WeatherGroundDecals(61511);
   private activeTerrainMeshes: THREE.Mesh[] = [];
+  private activeGroundFoliageMaterials: THREE.Material[] = [];
+  private lastHideGroundFoliage = false;
   private ownedHeightField: TerrainHeightField | null = null;
   private groundTextureKey = '';
   private groundTextureSeq = 0;
@@ -623,7 +626,25 @@ export class EnvironmentRig {
     this.secondaryGroundDecals.setShelter(opts.fixtures?.indoor);
     this.secondaryGroundDecals.focus.copy(center);
     this.setActiveTerrain(opts.terrainMeshes ?? [], opts.terrainHeightField ?? null, opts.fixtures?.indoor);
+    this.setActiveGroundFoliage(opts.groundFoliageMaterials ?? []);
     this.setOverrides(opts.overrides ?? {});
+  }
+
+  public setActiveGroundFoliage(materials: THREE.Material[]): void {
+    if (this.activeGroundFoliageMaterials !== materials) {
+      for (const prev of this.activeGroundFoliageMaterials) {
+        prev.visible = true;
+      }
+      this.activeGroundFoliageMaterials = materials;
+    }
+    this.applyGroundFoliageVisibility();
+  }
+
+  private applyGroundFoliageVisibility(): void {
+    const visible = !this.lastHideGroundFoliage;
+    for (const mat of this.activeGroundFoliageMaterials) {
+      mat.visible = visible;
+    }
   }
 
   public setActiveTerrain(
@@ -788,6 +809,10 @@ export class EnvironmentRig {
     this.secondaryParticles.setGroundEffect(spEffect);
     this.secondaryGroundDecals.configure(spEffect, spDensity, qParticles, Boolean(isWorldMap));
     this.secondaryGroundDecals.setTexture(overrides.secondaryParticleTexture, overrides.secondaryParticleScale ?? 1);
+
+    this.lastHideGroundFoliage =
+      overrides.hideGroundFoliage ?? ((overrides.groundCover ?? 0) >= 0.35);
+    this.applyGroundFoliageVisibility();
 
     this.syncGroundTexture(
       overrides.groundTexture,

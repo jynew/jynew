@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+#[cfg(desktop)]
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{AppHandle, Manager, Runtime};
 
 const SETTINGS_FILE: &str = "display-settings.json";
@@ -284,6 +286,54 @@ fn force_win32_repaint(hwnd: isize) {
             RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN,
         );
     }
+}
+
+#[cfg(desktop)]
+static RESIZE_REPAINT_GEN: AtomicU64 = AtomicU64::new(0);
+#[cfg(desktop)]
+static RESIZE_WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(desktop)]
+fn trigger_resize_refresh<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        #[cfg(target_os = "windows")]
+        {
+            let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+            let _ = window.run_on_main_thread(move || force_win32_repaint(hwnd));
+        }
+        let _ = window.eval("window.dispatchEvent(new Event('jyx3-native-resize'));");
+    }
+}
+
+/// Debounced Win32 + WebView2 repaint hook for OS window resize / DPI changes.
+/// Keeps the WebGL canvas in sync when `--disable-direct-composition` is active.
+#[cfg(desktop)]
+pub fn on_window_resized<R: Runtime>(app: &AppHandle<R>) {
+    RESIZE_REPAINT_GEN.fetch_add(1, Ordering::SeqCst);
+    if RESIZE_WORKER_ACTIVE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || loop {
+        let seen = RESIZE_REPAINT_GEN.load(Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(55));
+        if RESIZE_REPAINT_GEN.load(Ordering::SeqCst) != seen {
+            continue;
+        }
+        trigger_resize_refresh(&handle);
+        std::thread::sleep(std::time::Duration::from_millis(140));
+        if RESIZE_REPAINT_GEN.load(Ordering::SeqCst) != seen {
+            continue;
+        }
+        trigger_resize_refresh(&handle);
+        RESIZE_WORKER_ACTIVE.store(false, Ordering::SeqCst);
+        if RESIZE_REPAINT_GEN.load(Ordering::SeqCst) == seen {
+            break;
+        }
+        if RESIZE_WORKER_ACTIVE.swap(true, Ordering::SeqCst) {
+            break;
+        }
+    });
 }
 
 #[cfg(desktop)]

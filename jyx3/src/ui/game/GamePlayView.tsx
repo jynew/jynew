@@ -19,16 +19,21 @@ import './world.css';
 import { useTactics } from './useTactics';
 import {
   toLuaArray,
+  type MainHudCornerWidget,
   type MainHudExtraButton,
   type MainHudExtraData,
   type MainHudExtraLine,
+  type MainHudMinimapMarker,
+  type MainHudMinimapSpec,
   type MainHudPartyCard,
 } from '../../core/extensions/coreHookTypes';
+import { useResolvedAssetUrl } from '../../assets/assetResolver';
 import { expNeededForLevel } from '../../core/rpg/roleLogic';
 import { SceneRenderer } from '../../engine/SceneRenderer';
 import { setActiveModAssetContext } from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
+import { useMediaStore } from '../../store/mediaStore';
 import { BattleHUD } from './BattleHUD';
 import { CustomModPanelModal } from './CustomModPanelModal';
 import { VideoOverlay } from './VideoOverlay';
@@ -55,6 +60,68 @@ import { t as tr, tMod } from '../../core/i18n';
 import { sceneEntryBlock } from '../../core/rpg/sceneEntry';
 import { useLocale } from '../common/useI18n';
 import { APP_META } from '../../core/meta/appMeta';
+
+function HudResolvedImg({
+  src,
+  alt,
+  className,
+  style,
+}: {
+  src?: string;
+  alt: string;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const url = useResolvedAssetUrl(src);
+  if (!url) return null;
+  return <img src={url} alt={alt} className={className} style={style} draggable={false} />;
+}
+
+function HudMinimapView({
+  spec,
+  onClick,
+}: {
+  spec: MainHudMinimapSpec;
+  onClick?: () => void;
+}) {
+  const w = Math.max(48, Math.min(260, Math.round(spec.width ?? 96)));
+  const h = Math.max(48, Math.min(260, Math.round(spec.height ?? 96)));
+  const markers = toLuaArray<MainHudMinimapMarker>(spec.markers);
+  return (
+    <button
+      type="button"
+      className="world-minimap"
+      style={{ width: w, height: h }}
+      title={spec.hint ? tMod(spec.hint) : spec.title ? tMod(spec.title) : undefined}
+      onClick={onClick}
+    >
+      <HudResolvedImg src={spec.image} alt={spec.title ? tMod(spec.title) : 'minimap'} className="world-minimap-bg" />
+      {markers.map((m, i) => {
+        const left = `${Math.max(0, Math.min(1, Number(m.x) || 0)) * 100}%`;
+        const top = `${Math.max(0, Math.min(1, Number(m.y) || 0)) * 100}%`;
+        const rot = Number.isFinite(m.rotY) ? ` rotate(${m.rotY}deg)` : '';
+        return m.image ? (
+          <HudResolvedImg
+            key={i}
+            src={m.image}
+            alt={m.label ? tMod(m.label) : ''}
+            className="world-minimap-marker-img"
+            style={{ left, top, transform: `translate(-50%, -50%)${rot}` }}
+          />
+        ) : (
+          <span
+            key={i}
+            className="world-minimap-marker-dot"
+            title={m.label ? tMod(m.label) : undefined}
+            style={{ left, top, backgroundColor: m.color || '#f5c451' }}
+          />
+        );
+      })}
+      {spec.badge && <span className="world-minimap-badge">{tMod(spec.badge)}</span>}
+      {spec.title && <span className="world-minimap-title">{tMod(spec.title)}</span>}
+    </button>
+  );
+}
 
 interface FloatingPopup {
   id: string;
@@ -623,11 +690,14 @@ export const GamePlayView: React.FC = () => {
     return false;
   });
 
+  const activeVideo = useMediaStore((s) => Boolean(s.activeVideo));
+
   // Block background 3D input while loading or any modal/dialogue/shop/ending/blocking event runs.
   // Never let an enclosing story event's isEventBlockingInput lock out an active battle!
   useEffect(() => {
     const blocked = Boolean(
       browse ||
+        activeVideo ||
         battleDialog ||
         activeCustomPanel ||
         pendingScriptTrust ||
@@ -648,7 +718,8 @@ export const GamePlayView: React.FC = () => {
     );
     rendererRef.current?.setInputBlocked(blocked);
     const opaqueSheetOpen = Boolean(
-      modal === 'team' ||
+      activeVideo ||
+        modal === 'team' ||
         modal === 'bag' ||
         (typeof modal === 'object' && modal !== null) ||
         activeShopId ||
@@ -673,6 +744,7 @@ export const GamePlayView: React.FC = () => {
     );
   }, [
     browse,
+    activeVideo,
     battleDialog,
     activeCustomPanel,
     pendingScriptTrust,
@@ -692,6 +764,34 @@ export const GamePlayView: React.FC = () => {
     battle,
     isEventBlockingInput,
     isTimelineActive,
+  ]);
+
+  // Keep runtime scene visibility/gate flags synced BEFORE cutsceneQueue runs in the same React
+  // commit, so `jyx2_ReplaceSceneObject(..., "1")` followed immediately by `jyx2_MovePlayer`
+  // observes the newly shown NPCs/obstacles on the 3D scene tree (Row 265).
+  useEffect(() => {
+    if (!rendererRef.current || !runtime) return;
+    rendererRef.current.setPlayerName(getPartyLeader(runtime.party, activeMod.protagonistId)?.name ?? tr('小虾米'));
+    rendererRef.current.setRuntimeFlags({
+      openedChests: runtime.openedChests,
+      openedChestIds: runtime.openedChestIds,
+      hiddenEntities: runtime.hiddenEntities,
+      triggeredOnce: runtime.triggeredOnce,
+      eventOverrides: runtime.eventOverrides,
+      fixObjectFlags: runtime.fixObjectFlags,
+      sceneObjectStates: runtime.sceneObjectStates,
+      sceneRoleAnimations: runtime.sceneRoleAnimations ?? {},
+    });
+  }, [
+    runtime?.openedChests,
+    runtime?.openedChestIds,
+    runtime?.hiddenEntities,
+    runtime?.triggeredOnce,
+    runtime?.eventOverrides,
+    runtime?.fixObjectFlags,
+    runtime?.sceneObjectStates,
+    runtime?.sceneRoleAnimations,
+    runtime?.party,
   ]);
 
   useEffect(() => {
@@ -754,7 +854,8 @@ export const GamePlayView: React.FC = () => {
         };
       }),
       activeMod.meta.id,
-      activeMod.skills
+      activeMod.skills,
+      activeMod.items
     );
     const protStyle = getPartyLeader(runtime?.party, activeMod.protagonistId)?.modelStyle ?? 'hero';
     const protCharDef = activeMod.characters.find((c) => c.id === getPartyLeader(runtime?.party, activeMod.protagonistId)?.characterId);
@@ -791,31 +892,6 @@ export const GamePlayView: React.FC = () => {
     lastAppliedWarpSeqRef.current = playerWarp.seq;
     rendererRef.current?.setPlayerPosition(playerWarp.pos);
   }, [playerWarp, currentScene?.id]);
-
-  useEffect(() => {
-    if (!rendererRef.current || !runtime) return;
-    rendererRef.current.setPlayerName(getPartyLeader(runtime.party, activeMod.protagonistId)?.name ?? tr('小虾米'));
-    rendererRef.current.setRuntimeFlags({
-      openedChests: runtime.openedChests,
-      openedChestIds: runtime.openedChestIds,
-      hiddenEntities: runtime.hiddenEntities,
-      triggeredOnce: runtime.triggeredOnce,
-      eventOverrides: runtime.eventOverrides,
-      fixObjectFlags: runtime.fixObjectFlags,
-      sceneObjectStates: runtime.sceneObjectStates,
-      sceneRoleAnimations: runtime.sceneRoleAnimations ?? {},
-    });
-  }, [
-    runtime?.openedChests,
-    runtime?.openedChestIds,
-    runtime?.hiddenEntities,
-    runtime?.triggeredOnce,
-    runtime?.eventOverrides,
-    runtime?.fixObjectFlags,
-    runtime?.sceneObjectStates,
-    runtime?.sceneRoleAnimations,
-    runtime?.party,
-  ]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -1047,13 +1123,25 @@ export const GamePlayView: React.FC = () => {
   const mainHudExtra: MainHudExtraData | null = !battle && modExtensionRuntime?.hasHook('ui.getMainHudExtra')
     ? (modExtensionRuntime.invokeHookSync(
         'ui.getMainHudExtra',
-        { runtime, scene: currentScene },
+        {
+          sceneId: currentScene.id,
+          playerPos: runtime.playerPos ? { ...runtime.playerPos } : null,
+          runtime,
+          scene: currentScene,
+        },
         () => null
       ) as MainHudExtraData | null)
     : null;
   const extraQuickBtns = mainHudExtra?.quickButtons
     ? toLuaArray<MainHudExtraButton>(mainHudExtra.quickButtons)
     : [];
+  const cornerWidgets = toLuaArray<MainHudCornerWidget>(mainHudExtra?.cornerWidgets).filter(
+    (w): w is MainHudCornerWidget => Boolean(w && typeof w.id === 'string' && w.corner)
+  );
+  const minimapSpec =
+    mainHudExtra?.minimap && typeof mainHudExtra.minimap.image === 'string' && mainHudExtra.minimap.image
+      ? mainHudExtra.minimap
+      : null;
   // Key hints on quick buttons whose API a world MOD hotkey also calls (`sdk.ui.registerHotkey`).
   const modHotkeys = extraQuickBtns.length > 0 && modExtensionRuntime ? modExtensionRuntime.getHotkeys() : [];
   const hotkeyOverrides = modHotkeys.length > 0 ? readHotkeyOverrides(activeMod.meta.id) : undefined;
@@ -1312,8 +1400,53 @@ export const GamePlayView: React.FC = () => {
               }}
             />
           )}
+          {(['bottom-left', 'bottom-right', 'top-right'] as const).map((corner) => {
+            const list = cornerWidgets.filter((w) => w.corner === corner);
+            if (list.length === 0) return null;
+            return (
+              <div key={corner} className={`world-corner-widgets world-corner-widgets--${corner}`}>
+                {list.map((w) => {
+                  const width = Math.max(32, Math.min(200, Math.round(w.width ?? 60)));
+                  const height = Math.max(32, Math.min(200, Math.round(w.height ?? 60)));
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      className="world-corner-widget"
+                      title={w.hint ? tMod(w.hint) : w.label ? tMod(w.label) : undefined}
+                      onClick={() =>
+                        w.actionApi
+                          ? void invokeCustomLuaApi(w.actionApi, w.actionArgs ?? [w.id])
+                          : undefined
+                      }
+                    >
+                      {w.image && (
+                        <HudResolvedImg
+                          src={w.image}
+                          alt={w.label ? tMod(w.label) : w.id}
+                          style={{ width, height, objectFit: 'contain' }}
+                        />
+                      )}
+                      {w.badge && <span className="world-corner-widget-badge">{tMod(w.badge)}</span>}
+                      {w.label && <small className="world-corner-widget-label">{tMod(w.label)}</small>}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+          {minimapSpec && (
+            <HudMinimapView
+              spec={minimapSpec}
+              onClick={() =>
+                minimapSpec.actionApi
+                  ? void invokeCustomLuaApi(minimapSpec.actionApi, minimapSpec.actionArgs ?? [])
+                  : undefined
+              }
+            />
+          )}
           {!isEventRunning && (nearTarget || boatPrompt) && (
-            <div className="world-context">
+            <div className={`world-context${minimapSpec ? ' world-context--above-minimap' : ''}`}>
               {boatPrompt && (boatPrompt.mode === 'disembark' || !nearTarget) && (
                 <button onClick={handleToggleBoat}>
                   <Ship size={22} />

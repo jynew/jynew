@@ -215,6 +215,7 @@
   display: flex;
   justify-content: space-between;
   gap: 0.24em;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
   background: linear-gradient(90deg, #6a584012, transparent);
   padding: 2px;
@@ -245,7 +246,8 @@
   align-items: center;
   gap: 0.6em;
 }
-.learned-arts > div > span:nth-child(2) {
+.learned-arts > div > .role-sheet-skill-name,
+.learned-arts > div > span:nth-child(2):not(.role-sheet-skill-prefix) {
   flex: 1;
   overflow-wrap: anywhere;
 }

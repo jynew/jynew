@@ -134,7 +134,7 @@ describe('Large-AoE VFX batching & downsampling', () => {
       await new Promise((r) => setTimeout(r, 10));
 
       expect(runtime.activeInstanceCount).toBe(1);
-      expect(host.children).toHaveLength(1);
+      expect(host.children.filter((c) => !c.userData?._vfxPooledLight)).toHaveLength(1);
 
       runtime.clear();
       expect(runtime.activeInstanceCount).toBe(0);

@@ -86,6 +86,7 @@ import {
   type DataConfigTableKey,
 } from '../../../store/editorStore';
 import { useGameStore } from '../../../store/gameStore';
+import { useModStore } from '../../../store/modStore';
 import {
   BattlesAndShopsEditor,
   CharactersEditor,
@@ -350,12 +351,11 @@ export const DataConfigHubPanel: React.FC = () => {
         kind: 'number',
         widthClass: 'w-20',
         min: 1,
-        max: 99,
         getValue: (c) => c.level,
         setValue: (c, v) =>
           mutateMod((d) => {
             const x = d.characters.find((r) => r.id === c.id);
-            if (x) x.level = Math.max(1, Math.min(99, Math.round(Number(v) || 1)));
+            if (x) x.level = Math.max(1, Math.round(Number(v) || 1));
           }, true, `char:${c.id}:level`),
       },
       {
@@ -435,12 +435,11 @@ export const DataConfigHubPanel: React.FC = () => {
         kind: 'number',
         widthClass: 'w-20',
         min: 1,
-        max: 100,
         getValue: (c) => c.iq,
         setValue: (c, v) =>
           mutateMod((d) => {
             const x = d.characters.find((r) => r.id === c.id);
-            if (x) x.iq = Math.max(1, Math.min(100, Math.round(Number(v) || 1)));
+            if (x) x.iq = Math.max(1, Math.round(Number(v) || 1));
           }, true, `char:${c.id}:iq`),
       },
       {
@@ -993,12 +992,12 @@ export const DataConfigHubPanel: React.FC = () => {
         kind: 'number',
         widthClass: 'w-20',
         min: 1,
-        max: 12,
+        max: 30,
         getValue: (b) => b.maxPartySize,
         setValue: (b, v) =>
           mutateMod((d) => {
             const x = d.battles.find((r) => r.id === b.id);
-            if (x) x.maxPartySize = Math.max(1, Math.min(12, Math.round(Number(v) || 1)));
+            if (x) x.maxPartySize = Math.max(1, Math.min(30, Math.round(Number(v) || 1)));
           }, true, `battle:${b.id}:maxParty`),
       },
       {
@@ -1766,6 +1765,9 @@ export const DataConfigHubPanel: React.FC = () => {
           tr('已覆盖内存配置表，但写入磁盘 JSON 失败：{error}', { error: saved.error || '' }),
           'warn'
         );
+      } else {
+        useEditorStore.getState().markSaved();
+        useModStore.getState().invalidateModCache(nextDraft.meta.id);
       }
     }
     const commentNote =

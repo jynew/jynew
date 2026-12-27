@@ -26,16 +26,24 @@ import type {
   Jyx2SceneMeta,
   ScreenLabelItem,
 } from '../core/types';
-import type { SkillCategory, SkillDef, SkillVfxConfig } from '../../core/schema/modSchema';
+import type { ItemDef, SkillCategory, SkillDef, SkillVfxConfig } from '../../core/schema/modSchema';
+import { getEffectiveStats } from '../../core/rpg/roleLogic';
 import { loadNativeCharacter } from '../character/CharacterAnimator';
 import {
   getCachedJyx2WeaponCatalog,
   loadJyx2WeaponCatalog,
   preloadBattleWeapons,
 } from '../character/WeaponMountManager';
+import {
+  getCachedJyx2VfxPrefab,
+  loadJyx2VfxCatalog,
+  loadModVfxCatalog,
+  preloadJyx2VfxPrefabAssets,
+} from './Jyx2VfxPlayer';
 import { resolveEffectiveWeaponCode } from '../../core/battle/jyx2WeaponTypes';
 import {
   applyNativeWuxiaMaterials,
+  collectGroundFoliageMaterials,
   applySceneQuality,
   checkActorOccludedFromCamera,
   createGhostDepthMaterial,
@@ -54,7 +62,12 @@ import { upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
 import { finishCaveCutaway } from '../pipeline/CaveCutaway';
 import { addTerrainBorder } from '../pipeline/TerrainBorder';
 import { addLandscapeDetails } from '../pipeline/LandscapeDetails';
-import { collectProtectedNodes, markShadowOnlySubtrees, optimizeStaticSceneBatches } from '../pipeline/NativeSceneComposer';
+import {
+  collectProtectedNodes,
+  markShadowOnlySubtrees,
+  optimizeStaticSceneBatches,
+  repairUnskinnedSkinNodes,
+} from '../pipeline/NativeSceneComposer';
 import { createCharacterRig, poseFigure, type CharacterRig } from '../pipeline/WuxiaPrefabs';
 import { audioEngine } from '../../assets/audioEngine';
 import type { CameraRig } from '../camera/CameraRig';
@@ -297,6 +310,7 @@ export class BattleStageRenderer {
   private state: BattleState | null = null;
   private modId = '';
   private skills = new Map<string, SkillDef>();
+  private items = new Map<string, ItemDef>();
   private overlay: BattleGridOverlayState = {
     reachable: [],
     castable: [],
@@ -310,6 +324,7 @@ export class BattleStageRenderer {
   private loadedMeta: Jyx2SceneMeta | null = null;
   private terrainMeshes: THREE.Mesh[] = [];
   private surfaceHeightField: TerrainHeightField | null = null;
+  private groundFoliageMaterials: THREE.Material[] = [];
   private fixtures?: SceneFixtures;
 
   public getTerrainMeshes(): THREE.Mesh[] {
@@ -318,6 +333,10 @@ export class BattleStageRenderer {
 
   public getSurfaceHeightField(): TerrainHeightField | null {
     return this.surfaceHeightField;
+  }
+
+  public getGroundFoliageMaterials(): THREE.Material[] {
+    return this.groundFoliageMaterials;
   }
   /** Plays the clips an arena GLB carries (spectators standing beside the field). */
   private backdropMixer: THREE.AnimationMixer | null = null;
@@ -335,6 +354,8 @@ export class BattleStageRenderer {
   private isLoadingAssets = false;
   private pendingUnitLoads = new Set<Promise<void>>();
   private floorRaycaster = new THREE.Raycaster();
+  /** Cached non-decorative ground/backdrop meshes used only when surfaceHeightField misses. */
+  private floorRaycastTargets: THREE.Object3D[] = [];
   /** Floor heights already sampled on the loaded arena (a ray through a whole arena takes tens of ms). */
   private readonly floorCache = new Map<string, number | null>();
   private unitPickBox = new THREE.Box3();
@@ -364,9 +385,10 @@ export class BattleStageRenderer {
     applySceneQuality(this.battleGroup, q, aniso, samples);
   }
 
-  public setSkillCatalog(modId: string, skills: readonly SkillDef[]): void {
+  public setSkillCatalog(modId: string, skills: readonly SkillDef[], items: readonly ItemDef[] = []): void {
     this.modId = modId;
     this.skills = new Map(skills.map(skill => [skill.id, skill]));
+    this.items = new Map(items.map(item => [item.id, item]));
   }
 
   public setBattleSpeed(speed: number): void {
@@ -497,8 +519,10 @@ export class BattleStageRenderer {
         center: THREE.Vector3,
         fixtures?: SceneFixtures,
         terrainMeshes?: THREE.Mesh[],
-        surfaceHeightField?: TerrainHeightField | null
+        surfaceHeightField?: TerrainHeightField | null,
+        groundFoliageMaterials?: THREE.Material[]
       ) => void;
+      onWarmupShaders?: () => Promise<void> | void;
     } = {}
   ): Promise<void> {
     const reqKey =
@@ -560,8 +584,11 @@ export class BattleStageRenderer {
           this.arenaCenter(this.loadedMeta),
           this.fixtures,
           this.terrainMeshes,
-          this.surfaceHeightField
+          this.surfaceHeightField,
+          this.groundFoliageMaterials
         );
+        await opts.onWarmupShaders?.();
+        if (this.loadSeq !== seq) return;
         await waitAnimationFrames(2);
       } finally {
         if (this.loadSeq === seq) {
@@ -588,6 +615,7 @@ export class BattleStageRenderer {
       this.loadedSceneUrl = gltfUrl;
       this.loadedMeta = meta;
       const bRoot = gltf.scene;
+      repairUnskinnedSkinNodes(bRoot);
       let terrainMesh: THREE.Mesh | null = null;
       const terrainMeshes: THREE.Mesh[] = [];
       const nodesByPath = new Map<string, THREE.Object3D[]>();
@@ -683,6 +711,7 @@ export class BattleStageRenderer {
       else if (!terrainMesh) finishCaveCutaway(bRoot);
       addLandscapeDetails(bRoot, this.backdropGroup, protectedNodes, terrainMesh, this.backdropMatAnims);
       optimizeStaticSceneBatches(bRoot, protectedNodes, this.backdropGroup, 24);
+      this.groundFoliageMaterials = collectGroundFoliageMaterials(this.backdropGroup);
       const baseBattleGrid =
         terrainMesh && terrainMeshes.length === 1 ? terrainGrid(terrainMesh) : null;
       this.surfaceHeightField?.dispose();
@@ -701,6 +730,7 @@ export class BattleStageRenderer {
       }
       this.backdropGroup.updateMatrixWorld(true);
       this.floorCache.clear();
+      this.rebuildFloorRaycastTargets();
       applySceneQuality(this.backdropGroup, this.quality, this.maxAnisotropy, this.samples);
 
       // Snap tiles and units onto loaded battle GLB floor heights (clamped against roof rays)
@@ -728,12 +758,15 @@ export class BattleStageRenderer {
         this.arenaCenter(meta),
         this.fixtures,
         this.terrainMeshes,
-        this.surfaceHeightField
+        this.surfaceHeightField,
+        this.groundFoliageMaterials
       );
 
       await this.awaitPendingUnits(seq, 6000);
       if (this.loadSeq !== seq) return;
       await waitForPendingTextures(3500);
+      if (this.loadSeq !== seq) return;
+      await opts.onWarmupShaders?.();
       if (this.loadSeq !== seq) return;
       await waitAnimationFrames(2);
     } catch (err) {
@@ -871,6 +904,36 @@ export class BattleStageRenderer {
           this.pendingUnitLoads.delete(weaponPreloadPromise);
         });
       this.pendingUnitLoads.add(weaponPreloadPromise);
+
+      // Background-preload heavy 3D/dragon VFX FBXs used by this battle's participants so the
+      // very first cast of dragon skills (降龙十八掌 / 擒龙功 / 潜龙功) has zero download/parse hitch.
+      const skillIdsInBattle = new Set<string>();
+      for (const u of state.units) {
+        for (const learned of u.role.skills) skillIdsInBattle.add(learned.skillId);
+      }
+      if (skillIdsInBattle.size > 0) {
+        void (async () => {
+          await Promise.all([loadJyx2VfxCatalog(), loadModVfxCatalog()]);
+          const prefabsToWarm = new Map<string, ReturnType<typeof getCachedJyx2VfxPrefab>>();
+          for (const sid of skillIdsInBattle) {
+            const sk = this.skills.get(sid);
+            if (!sk) continue;
+            for (const layer of [sk.castVfx, sk.blockVfx, sk.blockVfxAdd]) {
+              const pid = layer?.prefabId;
+              if (!pid || prefabsToWarm.has(pid)) continue;
+              const def = getCachedJyx2VfxPrefab(pid);
+              if (def?.meshes && def.meshes.length > 0) {
+                prefabsToWarm.set(pid, def);
+              }
+            }
+          }
+          await Promise.allSettled(
+            Array.from(prefabsToWarm.values())
+              .filter((d): d is NonNullable<typeof d> => Boolean(d))
+              .map((d) => preloadJyx2VfxPrefabAssets(d, 3500))
+          );
+        })().catch(() => {});
+      }
     }
 
     const activeUnitId = state.turnOrder[state.activeUnitIndex];
@@ -897,6 +960,9 @@ export class BattleStageRenderer {
         rig.group.rotation.y = unit.facingRotY;
         rig.group.visible = !effectiveGltf && unit.alive;
         this.battleGroup.add(rig.group);
+        const unitEff = getEffectiveStats(unit.role, this.items);
+        const effMaxHp = Math.max(1, unitEff.maxHp);
+        const effMaxMp = Math.max(1, unitEff.maxMp);
         entry = {
           rig,
           targetPos: new THREE.Vector3(worldPos.x, groundY, worldPos.z),
@@ -910,9 +976,9 @@ export class BattleStageRenderer {
           roleName: canonicalRoleName,
           characterId: unit.role.characterId,
           modelUrl: effectiveGltf,
-          hpPct: unit.role.hp / Math.max(1, unit.role.maxHp),
-          displayedHpPct: unit.role.hp / Math.max(1, unit.role.maxHp),
-          mpPct: unit.role.mp / Math.max(1, unit.role.maxMp),
+          hpPct: Math.min(1, unit.role.hp / effMaxHp),
+          displayedHpPct: Math.min(1, unit.role.hp / effMaxHp),
+          mpPct: Math.min(1, unit.role.mp / effMaxMp),
           poison: unit.role.poison,
           buffs: overheadBuffs(unit),
           active: unit.unitId === activeUnitId,
@@ -981,10 +1047,11 @@ export class BattleStageRenderer {
         if (entry.moveQueue.length === 0) {
           entry.motion.face(unit.facingRotY);
         }
+        const unitEff = getEffectiveStats(unit.role, this.items);
         entry.col = unit.col;
         entry.row = unit.row;
-        entry.hpPct = unit.role.hp / Math.max(1, unit.role.maxHp);
-        entry.mpPct = unit.role.mp / Math.max(1, unit.role.maxMp);
+        entry.hpPct = Math.min(1, unit.role.hp / Math.max(1, unitEff.maxHp));
+        entry.mpPct = Math.min(1, unit.role.mp / Math.max(1, unitEff.maxMp));
         entry.poison = unit.role.poison;
         entry.buffs = overheadBuffs(unit);
         entry.active = unit.unitId === activeUnitId;
@@ -1635,13 +1702,50 @@ export class BattleStageRenderer {
     }
   }
 
+  private rebuildFloorRaycastTargets(): void {
+    this.floorRaycastTargets = [];
+    this.backdropGroup.traverse((obj) => {
+      const m = obj as THREE.Mesh & { isSkinnedMesh?: boolean };
+      if (
+        !m.isMesh ||
+        m.isSkinnedMesh ||
+        !m.visible ||
+        m.userData?.isJyx2Outline ||
+        m.userData?.isJyx2GhostDepth ||
+        m.userData?.isShadowsOnly ||
+        m.userData?.isJyx2Lightbeam ||
+        m.userData?.isLandscapeDetail ||
+        m.userData?.isTerrainBorder
+      ) {
+        return;
+      }
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      const conv = (mat?.userData?.jyx2Converted as string | undefined) ?? '';
+      if (conv === 'billboard' || conv === 'grass' || conv === 'leaf' || conv === 'lightbeam' || conv === 'ghost') {
+        return;
+      }
+      this.floorRaycastTargets.push(m);
+    });
+  }
+
   private sampleFloor(x: number, refY: number, z: number): number | null {
     if (this.backdropGroup.children.length === 0) return null;
     const cacheKey = `${x},${refY},${z}`;
     const cached = this.floorCache.get(cacheKey);
     if (cached !== undefined) return cached;
+
+    // O(1) heightfield fast path avoids hundreds of full-scene raycasts on first battle entry.
+    const hfY = this.surfaceHeightField?.sampleHeight?.(x, z);
+    if (hfY !== null && hfY !== undefined && Math.abs(hfY - refY) <= 0.75) {
+      this.floorCache.set(cacheKey, hfY);
+      return hfY;
+    }
+
     this.floorRaycaster.set(new THREE.Vector3(x, refY + 2.5, z), new THREE.Vector3(0, -1, 0));
-    const hits = this.floorRaycaster.intersectObject(this.backdropGroup, true);
+    const hits =
+      this.floorRaycastTargets.length > 0
+        ? this.floorRaycaster.intersectObjects(this.floorRaycastTargets, false)
+        : this.floorRaycaster.intersectObject(this.backdropGroup, true);
     let bestY: number | null = null;
     let bestDiff = Infinity;
     for (const h of hits) {
@@ -1666,8 +1770,10 @@ export class BattleStageRenderer {
 
   private clearBackdrop(): void {
     this.terrainMeshes = [];
+    this.groundFoliageMaterials = [];
     this.surfaceHeightField?.dispose();
     this.surfaceHeightField = null;
+    this.floorRaycastTargets = [];
     this.floorCache.clear();
     this.backdropMixer?.stopAllAction();
     this.backdropMixer = null;
@@ -1693,7 +1799,7 @@ export class BattleStageRenderer {
     }
     this.ghostShadows = [];
     for (const child of [...this.battleGroup.children]) {
-      if (child !== this.backdropGroup) {
+      if (child !== this.backdropGroup && !child.userData?._vfxPooledLight) {
         this.battleGroup.remove(child);
         disposeObjectSubtree(child);
       }

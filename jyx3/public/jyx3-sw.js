@@ -106,7 +106,7 @@ async function rangeResponse(res, rangeHeader) {
 
 async function networkFirst(request, url, key) {
   try {
-    const res = await fetchWithTimeout(request, NAV_TIMEOUT_MS);
+    const res = await fetchWithTimeout(request, NAV_TIMEOUT_MS, { cache: 'no-cache' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res;
   } catch (err) {

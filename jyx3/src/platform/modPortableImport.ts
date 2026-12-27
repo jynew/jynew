@@ -519,12 +519,11 @@ export async function preparePortableModFromFile(
               const decoded = await reader.decodeDataUrlString();
               if (decoded) {
                 const copy = decoded.bytes.slice().buffer as ArrayBuffer;
-                const saved = await saveModAssetBlob(
-                  stagingKey,
-                  norm,
-                  copy,
-                  decoded.mimeType || guessAssetMimeType(norm)
-                );
+                const mime =
+                  decoded.mimeType && decoded.mimeType !== 'application/octet-stream'
+                    ? decoded.mimeType
+                    : guessAssetMimeType(norm);
+                const saved = await saveModAssetBlob(stagingKey, norm, copy, mime);
                 if (saved) {
                   stagedPaths.push(norm);
                   assetCount++;

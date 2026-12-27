@@ -179,7 +179,13 @@ export function RoleSheetPages({
               return (
                 <div key={sk.skillId} title={skStyle?.hint ? tMod(skStyle.hint) : undefined}>
                   <SkillArt name={def.name} category={def.category} />
-                  <span style={skStyle?.nameColor ? { color: skStyle.nameColor } : undefined}>
+                  {skStyle?.prefix && (
+                    <span className="role-sheet-skill-prefix">{rich(skStyle.prefix)}</span>
+                  )}
+                  <span
+                    className="role-sheet-skill-name"
+                    style={skStyle?.nameColor ? { color: skStyle.nameColor } : undefined}
+                  >
                     {tMod(def.name)}
                     {notes?.[sk.skillId] && <small>{tMod(notes[sk.skillId])}</small>}
                   </span>

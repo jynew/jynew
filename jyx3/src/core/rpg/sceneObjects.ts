@@ -142,3 +142,32 @@ export function setSceneObjectVisible(
     sceneObjectStates: nextSceneObjectStates,
   };
 }
+
+export interface HiddenNpcEventCheck {
+  npcId: string;
+  /** Resolved `sceneObjectStates` for `npc.targetNodePaths` (`undefined` when no ReplaceSceneObject touched them). */
+  sceneStateVal: boolean | undefined;
+  hiddenEntities: ReadonlySet<string>;
+  override?: {
+    interactiveEventId?: string;
+    useItemEventId?: string;
+    enterEventId?: string;
+    visible?: boolean;
+  };
+  isValidEventId: (id?: string) => boolean;
+}
+
+/**
+ * Determines whether a hidden NPC/object event trigger should stay usable when its visual target
+ * node was hidden via `ReplaceSceneObject` (`setSceneObjectVisible`) and a story assigned it a
+ * valid event override (`ModifyEvent`). Pure entity-level hiding (`setEntityVisible`, where
+ * `sceneStateVal` stays `undefined`) still suppresses interaction.
+ */
+export function isHiddenNpcEventOverrideActive(params: HiddenNpcEventCheck): boolean {
+  const { npcId, sceneStateVal, hiddenEntities, override, isValidEventId } = params;
+  const entityExplicitlyHidden = sceneStateVal === undefined && hiddenEntities.has(npcId);
+  if (!override || override.visible === false || entityExplicitlyHidden) return false;
+  return [override.interactiveEventId, override.useItemEventId, override.enterEventId].some((id) =>
+    isValidEventId(id)
+  );
+}

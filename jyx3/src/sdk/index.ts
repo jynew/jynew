@@ -58,6 +58,8 @@ export interface ResolvedModRules {
   attrMins: Record<string, number>;
   /** Battle speed presets of the HUD speed button (`null` = default 1× / 2× / 3×). */
   battleSpeedSteps: number[] | null;
+  /** Sex definitions configured for the MOD (default: 0 男 / 1 女 / 2 太监). */
+  sexes: ReadonlyArray<{ id: number; name: string; kind?: 'male' | 'female' | 'eunuch' | 'other' }>;
 }
 
 export interface Jyx3StateSdk {
@@ -93,6 +95,8 @@ export interface Jyx3StateSdk {
    * Fires `game.onBeforeTeleport` with `source` (default `'mod'`) and skips portal entry checks.
    */
   teleport: (sceneId: string | number, opts?: ModTeleportOptions) => void;
+  /** Current player world position & facing in glTF coordinates (`x = -unityX`, `z = unityZ`), or `null` outside a game. */
+  getPlayerPos: () => { x: number; y: number; z: number; rotY: number } | null;
   /** The saved world-map boat, or `null` when the scene's default boat spawn is used. */
   getWorldBoat: () => ModWorldBoatState | null;
   /**
@@ -402,6 +406,8 @@ export interface SceneWeatherOptions {
   groundTint?: string;
   /** World-space tiling frequency for `groundTexture` (repeats per metre, 0.02–2, default `0.18`). */
   groundTileScale?: number;
+  /** Hide ground grass/flowers when snow or heavy ground cover is active (defaults to `groundCover >= 0.35`). */
+  hideGroundFoliage?: boolean;
   /** When `true`, also applies this weather over outdoor battle stages. */
   applyInBattle?: boolean;
   /** Exponential fog density 0–0.05 (0 = no fog). */
@@ -465,6 +471,10 @@ export interface Jyx3AudioSdk {
   playVoice: (path: string, opts?: { volume?: number }) => void;
   /** Stop the currently playing voice track. */
   stopVoice: () => void;
+  /** Play an independent ambient audio channel (looping by default; supports `pack://`, `assets/...`, or URLs). */
+  playAmbient: (path: string, opts?: { channel?: string; volume?: number; loop?: boolean }) => void;
+  /** Stop one ambient audio channel (or all channels when `channel` is omitted). */
+  stopAmbient: (channel?: string) => void;
 }
 
 export interface Jyx3ApiRegistrySdk {

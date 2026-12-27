@@ -209,6 +209,8 @@ const messages: TranslationCatalog = {
   "敌方阵容 (": "Enemy Roster (",
   "敌方阵容 JSON": "Enemy Roster JSON",
   "敌人·掉落·场景": "Enemies · Loot · Scene",
+  "第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略": "Row {lineNum} ({rawId}): _extraJson is not an object; ignored",
+  "第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略扩展字段": "Row {lineNum} ({rawId}): _extraJson is not an object; extra fields ignored",
   "第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略": "Row {lineNum} ({rawId}): failed to parse _extraJson; ignored",
   "第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略扩展字段": "Row {lineNum} ({rawId}): failed to parse _extraJson; extra fields ignored",
   "第 {lineNum} 行 ({rawId}) 敌方阵容为空，已保留默认敌人配置": "Row {lineNum} ({rawId}): enemy roster is empty; kept default enemy config",

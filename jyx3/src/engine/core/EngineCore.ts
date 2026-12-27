@@ -91,7 +91,9 @@ export class EngineCore {
   private exposureListeners: Array<(exp: number) => void> = [];
   private resizeObserver: ResizeObserver | null = null;
   private resizePending = false;
+  private forceRedrawPending = false;
   private resizeRetryTimer: number | null = null;
+  private resizeSettleTimer: number | null = null;
   private lastAppliedW = 0;
   private lastAppliedH = 0;
   private lastAppliedDpr = 0;
@@ -144,6 +146,7 @@ export class EngineCore {
     this.pmrem.compileEquirectangularShader();
 
     window.addEventListener('resize', this.scheduleResize);
+    window.addEventListener('jyx3-native-resize', this.handleNativeResize);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.scheduleResize());
       this.resizeObserver.observe(container);
@@ -226,24 +229,26 @@ export class EngineCore {
     }
 
     // RAF intervals include VSync. A stable 60 Hz display delivers 16.67 ms even
-    // when a frame takes only 3 ms to draw. Only react to sustained missed frames.
+    // when a frame takes only 3 ms to draw. Only react to sustained missed frames, and use wider
+    // hysteresis on mobile so DRS does not oscillate FBO dimensions and shimmer cutout foliage.
     const interval = this.frameRateMode === 'high_refresh' ? 1000 / 90 : 1000 / 60;
-    if (this.avgFrameMs > interval * 1.14) {
+    const stepDownMult = this.mobileFlag ? 1.26 : 1.14;
+    if (this.avgFrameMs > interval * stepDownMult) {
       const next = computeNextDrsScale(this.drsScale, this.avgFrameMs, this.frameRateMode);
       this.lowLoadStreak = 0;
       if (next !== this.drsScale) {
         this.drsScale = next;
-        this.cooldownFrames = 45;
+        this.cooldownFrames = this.mobileFlag ? 90 : 45;
         this.applyPixelRatioAndResize();
       }
     } else if (this.avgFrameMs < interval * 1.04 && this.drsScale < DRS_MAX_SCALE) {
       this.lowLoadStreak++;
-      if (this.lowLoadStreak >= 90) {
+      if (this.lowLoadStreak >= (this.mobileFlag ? 180 : 90)) {
         const next = Math.min(DRS_MAX_SCALE, Number((this.drsScale + 0.03).toFixed(3)));
         this.lowLoadStreak = 0;
         if (next !== this.drsScale) {
           this.drsScale = next;
-          this.cooldownFrames = 60;
+          this.cooldownFrames = this.mobileFlag ? 120 : 60;
           this.applyPixelRatioAndResize();
         }
       }
@@ -321,7 +326,28 @@ export class EngineCore {
   private scheduleResize = (): void => {
     if (this.disposed) return;
     this.resizePending = true;
+    if (typeof window !== 'undefined') {
+      if (this.resizeSettleTimer !== null) window.clearTimeout(this.resizeSettleTimer);
+      this.resizeSettleTimer = window.setTimeout(() => {
+        this.resizeSettleTimer = null;
+        if (this.disposed) return;
+        this.forceRedrawPending = true;
+        this.resizePending = true;
+      }, 120);
+    }
   };
+
+  private handleNativeResize = (): void => {
+    if (this.disposed) return;
+    this.forceRedrawPending = true;
+    this.resizePending = true;
+  };
+
+  public requestForceRedraw(): void {
+    if (this.disposed) return;
+    this.forceRedrawPending = true;
+    this.resizePending = true;
+  }
 
   private onResize = (): void => {
     this.scheduleResize();
@@ -329,13 +355,24 @@ export class EngineCore {
 
   /**
    * Synchronously applies any queued viewport/DRS resize right BEFORE rendering a frame.
-   * Returns `true` when `renderer.setSize(...)` actually ran (clearing the drawing buffer),
-   * signaling the loop to draw immediately even during modal throttling.
+   * Returns `true` when `renderer.setSize(...)` actually ran (clearing the drawing buffer)
+   * or when a native window resize requested a forced redraw, signaling the loop to draw
+   * immediately even during modal throttling.
    */
   public flushPendingResize(): boolean {
-    if (!this.resizePending || this.disposed || this.contextLost) return false;
+    if ((!this.resizePending && !this.forceRedrawPending) || this.disposed || this.contextLost) {
+      return false;
+    }
     this.resizePending = false;
-    return this.applyResizeNow();
+    const resized = this.applyResizeNow();
+    if (this.forceRedrawPending) {
+      this.forceRedrawPending = false;
+      if (!resized && this.lastAppliedW >= 16 && this.lastAppliedH >= 16) {
+        this.renderer.setViewport(0, 0, this.lastAppliedW, this.lastAppliedH);
+      }
+      return true;
+    }
+    return resized;
   }
 
   private applyResizeNow(): boolean {
@@ -375,11 +412,17 @@ export class EngineCore {
     if (this.disposed) return;
     this.disposed = true;
     this.resizePending = false;
+    this.forceRedrawPending = false;
     if (this.resizeRetryTimer !== null && typeof window !== 'undefined') {
       window.clearTimeout(this.resizeRetryTimer);
       this.resizeRetryTimer = null;
     }
+    if (this.resizeSettleTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.resizeSettleTimer);
+      this.resizeSettleTimer = null;
+    }
     window.removeEventListener('resize', this.scheduleResize);
+    window.removeEventListener('jyx3-native-resize', this.handleNativeResize);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.resizeObserver?.disconnect();

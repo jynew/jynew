@@ -2101,6 +2101,12 @@ pub fn run() {
                 event: tauri::WindowEvent::Focused(true),
                 ..
             } => display_mode::ensure_cursor_visible(app_handle, false),
+            RunEvent::WindowEvent {
+                event:
+                    tauri::WindowEvent::Resized(_)
+                    | tauri::WindowEvent::ScaleFactorChanged { .. },
+                ..
+            } => display_mode::on_window_resized(app_handle),
             _ => {}
         }
         if let RunEvent::Exit = event {

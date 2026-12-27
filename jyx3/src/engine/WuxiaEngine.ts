@@ -13,15 +13,18 @@ import {
 import type { SceneGlbHierarchyNode, SceneGlbNodeKind } from '../core/editor/sceneHierarchy';
 import type {
   BattleGridConfig,
+  ItemDef,
   SceneAtmosphere,
   SceneDef,
   TerrainBounds,
   TerrainEditConfig,
 } from '../core/schema/modSchema';
 import { overridesNodeTransform } from '../core/schema/modSchema';
+import { isHiddenNpcEventOverrideActive } from '../core/rpg/sceneObjects';
 import { BattleStageRenderer } from './battle/BattleStageRenderer';
 import { CameraRig, FOLLOW_ORBIT_YAW_SENSITIVITY } from './camera/CameraRig';
 import { loadNativeCharacter } from './character/CharacterAnimator';
+import { loadJyx2MotionBank } from './character/Jyx2MotionBank';
 import { StoryMotion, type TimelineOptions } from './character/StoryMotion';
 import { CharacterController } from './character/CharacterController';
 import {
@@ -81,6 +84,7 @@ import {
 import {
   buildScenePropObject,
   composeNativeScene,
+  syncCrowdBatchVisibility,
   type ComposedSceneHandle,
 } from './pipeline/NativeSceneComposer';
 import {
@@ -304,6 +308,15 @@ export class WuxiaEngine {
     this.cameraRig.orbitControls.connect();
 
     this.bindInputEvents();
+    this.core.onContextRestored(() => {
+      if (this.disposed) return;
+      if (this.mode === 'battle') {
+        this.env.setOverrides(this.atmosphereFor(this.currentBattleLightingScene, true));
+      } else if (this.currentSceneDef) {
+        this.configureSceneLighting(this.currentSceneDef, this.composedScene ?? undefined);
+      }
+      this.core.requestForceRedraw();
+    });
     this.startLoop();
   }
 
@@ -337,6 +350,7 @@ export class WuxiaEngine {
       fixtures: composed?.fixtures,
       terrainMeshes,
       terrainHeightField: composed?.terrainHeightField ?? null,
+      groundFoliageMaterials: composed?.groundFoliageMaterials ?? [],
       isEnclosedCave: Boolean(meta && !scene.isWorldMap && !meta.skybox?.baseUrl && !meta.terrainSplat),
       center: meta && scene.isWorldMap ? new THREE.Vector3(-240, 0, 240) :
         meta ? this.player.pos.clone() : new THREE.Vector3().copy(scene.spawnPoint),
@@ -382,9 +396,10 @@ export class WuxiaEngine {
   public setCharacterCatalog(
     chars: CharacterCatalogEntry[],
     modId = '',
-    skills: readonly import('../core/schema/modSchema').SkillDef[] = []
+    skills: readonly import('../core/schema/modSchema').SkillDef[] = [],
+    items: readonly ItemDef[] = []
   ): void {
-    this.battleStage.setSkillCatalog(modId, skills);
+    this.battleStage.setSkillCatalog(modId, skills, items);
     this.characterCatalog.clear();
     for (const c of chars) this.characterCatalog.set(c.id, c);
   }
@@ -421,12 +436,18 @@ export class WuxiaEngine {
       const terrainMeshes =
         composed?.terrainMeshes ?? (composed?.terrainMesh ? [composed.terrainMesh] : []);
       this.env.setActiveTerrain(terrainMeshes, composed?.terrainHeightField ?? null, composed?.fixtures?.indoor);
+      this.env.setActiveGroundFoliage(composed?.groundFoliageMaterials ?? []);
+      this.env.setOverrides(this.atmosphereFor(this.currentSceneDef, false));
+    } else if (mode === 'editor' && this.currentSceneDef) {
+      const composed = this.composedScene;
+      this.env.setActiveGroundFoliage(composed?.groundFoliageMaterials ?? []);
       this.env.setOverrides(this.atmosphereFor(this.currentSceneDef, false));
     } else if (mode === 'battle') {
       this.env.setActiveTerrain(
         this.battleStage.getTerrainMeshes(),
         this.battleStage.getSurfaceHeightField()
       );
+      this.env.setActiveGroundFoliage(this.battleStage.getGroundFoliageMaterials());
       this.env.setOverrides(this.atmosphereFor(this.currentBattleLightingScene, true));
     }
     this.applyVisibilityFlags();
@@ -491,12 +512,153 @@ export class WuxiaEngine {
     }
   }
 
+  /**
+   * Resolves a collision-free player destination for `jyx2_MovePlayer` when the target marker
+   * overlaps a visible NPC/character body or active NavMeshObstacle (matching V1 Unity
+   * NavMeshAgent.Warp / obstacle avoidance so story teleports land cleanly in front of an NPC
+   * rather than clipping inside them or jumping off-mesh to the wrong side of a gate).
+   */
+  private resolveCollisionFreeMoveTarget(
+    targetPos: THREE.Vector3,
+    targetNode: THREE.Object3D | null,
+    nav: NavMeshPathfinder | null,
+    areaMask: number
+  ): THREE.Vector3 {
+    const sceneDef = this.currentSceneDef;
+    if (!sceneDef || sceneDef.isWorldMap) return targetPos;
+
+    const BODY_CLEARANCE = 0.65;
+    const optOut = new Set<THREE.Object3D>();
+    for (const [path, ov] of Object.entries(sceneDef.sceneNodeOverrides ?? {})) {
+      if (ov.collidable !== false) continue;
+      const node = this.resolveSceneNodeObject(path);
+      if (node) optOut.add(node);
+    }
+    const bodies: THREE.Object3D[] = [];
+    for (const npc of sceneDef.npcs) {
+      const kind = npc.entityKind ?? 'npc';
+      const baked = !npc.gltfUrl && (Boolean(npc.embeddedInScene) || Boolean(npc.targetNodePaths?.length));
+      if (npc.collidable === false) {
+        for (const p of npc.targetNodePaths ?? []) {
+          const node = this.resolveSceneNodeObject(p);
+          if (node) optOut.add(node);
+        }
+        continue;
+      }
+      if (baked || kind !== 'npc') continue;
+      const entry = this.entityObjects.get(`npc:${npc.id}`);
+      if (entry) bodies.push(entry.obj);
+    }
+    const isOptedOut = (node: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = node;
+      while (cur) {
+        if (optOut.has(cur)) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    for (const node of this.collectSceneCharacterNodes()) {
+      if (!isOptedOut(node)) bodies.push(node);
+    }
+
+    const nearbyBodies: Array<{ node: THREE.Object3D; x: number; y: number; z: number }> = [];
+    const wp = new THREE.Vector3();
+    for (const body of bodies) {
+      if (!this.isHierarchyVisible(body)) continue;
+      body.updateWorldMatrix(true, false);
+      body.getWorldPosition(wp);
+      if (Math.hypot(wp.x - targetPos.x, wp.z - targetPos.z) > 6.5) continue;
+      if (Math.abs(wp.y - targetPos.y) > 2.2) continue;
+      nearbyBodies.push({ node: body, x: wp.x, y: wp.y, z: wp.z });
+    }
+
+    const overlapsBody = (x: number, y: number, z: number): THREE.Object3D | null => {
+      for (const b of nearbyBodies) {
+        if (Math.abs(b.y - y) > 1.8) continue;
+        if (Math.hypot(b.x - x, b.z - z) < BODY_CLEARANCE) return b.node;
+      }
+      return null;
+    };
+
+    const blockingBody = overlapsBody(targetPos.x, targetPos.y, targetPos.z);
+    const navReady = Boolean(nav && !nav.isEmpty);
+    const blockedByNav = navReady && nav!.isBlockedByObstacle(targetPos.x, targetPos.z, targetPos.y);
+    if (!blockingBody && !blockedByNav) {
+      return targetPos;
+    }
+
+    // Prefer stepping directly in front of the blocking NPC/target node along its world +Z forward axis
+    // (e.g. 张真人 at rotY = -π faces -Z into the open center of the Shengtang NPC U-formation).
+    let prefX = 0;
+    let prefZ = 0;
+    const facingSource = blockingBody ?? targetNode;
+    if (facingSource) {
+      facingSource.updateWorldMatrix(true, false);
+      const q = new THREE.Quaternion();
+      facingSource.getWorldQuaternion(q);
+      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+      const len = Math.hypot(fwd.x, fwd.z);
+      if (len > 1e-3) {
+        prefX = fwd.x / len;
+        prefZ = fwd.z / len;
+      }
+    }
+    if (Math.hypot(prefX, prefZ) < 1e-3) {
+      const dx = this.player.pos.x - targetPos.x;
+      const dz = this.player.pos.z - targetPos.z;
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-3) {
+        prefX = dx / len;
+        prefZ = dz / len;
+      } else {
+        prefX = 0;
+        prefZ = -1;
+      }
+    }
+
+    const testCandidate = (cx: number, cz: number): THREE.Vector3 | null => {
+      let cy = targetPos.y;
+      if (navReady) {
+        const hit = nav!.sampleAt(cx, cz, targetPos.y, areaMask);
+        if (!hit.inside || Math.abs(hit.y - targetPos.y) > 1.5) return null;
+        cy = hit.y;
+      }
+      if (overlapsBody(cx, cy, cz)) return null;
+      return new THREE.Vector3(cx, cy, cz);
+    };
+
+    const baseAngle = Math.atan2(prefX, prefZ);
+    const fanAngles = [0, 0.35, -0.35, 0.7, -0.7, 1.15, -1.15, 1.6, -1.6, 2.2, -2.2, Math.PI];
+    for (const r of [0.85, 1.05, 1.25, 1.55]) {
+      for (const da of fanAngles) {
+        const ang = baseAngle + da;
+        const ok = testCandidate(targetPos.x + Math.sin(ang) * r, targetPos.z + Math.cos(ang) * r);
+        if (ok) return ok;
+      }
+    }
+    for (const r of [1.9, 2.35, 2.85, 3.4]) {
+      for (let i = 0; i < 16; i++) {
+        const ang = baseAngle + (i / 16) * Math.PI * 2;
+        const ok = testCandidate(targetPos.x + Math.sin(ang) * r, targetPos.z + Math.cos(ang) * r);
+        if (ok) return ok;
+      }
+    }
+    if (navReady) {
+      const fallback = nav!.samplePosition(targetPos, 3.5, areaMask);
+      if (fallback && !overlapsBody(fallback.x, fallback.y, fallback.z)) {
+        return new THREE.Vector3(fallback.x, fallback.y, fallback.z);
+      }
+    }
+    return targetPos;
+  }
+
   public movePlayerToNamedNode(targetName: string, parentPath?: string, targetObj?: string): void {
     if (!targetName) return;
     if (!this.composedScene) {
       this.pendingMovePlayer = { targetName, parentPath, targetObj };
       return;
     }
+    let resolvedSceneNode: THREE.Object3D | null = null;
     const resolved = resolveMovePlayerTarget(
       targetName,
       parentPath,
@@ -505,6 +667,7 @@ export class WuxiaEngine {
       (p) => {
         const node = this.findSceneNodesByPath(p)[0];
         if (!node) return null;
+        resolvedSceneNode = node;
         node.updateWorldMatrix(true, false);
         const wp = new THREE.Vector3();
         node.getWorldPosition(wp);
@@ -512,7 +675,13 @@ export class WuxiaEngine {
       }
     );
     if (!resolved) return;
-    const targetWorldPos = new THREE.Vector3(resolved.x, resolved.y, resolved.z);
+    if (!resolvedSceneNode && parentPath) {
+      const combined = `${parentPath.replace(/\/$/, '')}/${targetName}`;
+      resolvedSceneNode = this.findSceneNodesByPath(combined)[0] ?? this.findSceneNodesByPath(targetName)[0] ?? null;
+    } else if (!resolvedSceneNode) {
+      resolvedSceneNode = this.findSceneNodesByPath(targetName)[0] ?? null;
+    }
+    const rawTargetWorldPos = new THREE.Vector3(resolved.x, resolved.y, resolved.z);
     const targetRotY = resolved.rotY;
 
     if (targetObj && targetObj !== '' && targetObj !== 'PLAYER') {
@@ -520,9 +689,9 @@ export class WuxiaEngine {
       for (const n of nodes) {
         if (n.parent) {
           n.parent.updateWorldMatrix(true, false);
-          n.position.copy(n.parent.worldToLocal(targetWorldPos.clone()));
+          n.position.copy(n.parent.worldToLocal(rawTargetWorldPos.clone()));
         } else {
-          n.position.copy(targetWorldPos);
+          n.position.copy(rawTargetWorldPos);
         }
         if (targetRotY !== undefined) n.rotation.y = targetRotY;
       }
@@ -530,7 +699,9 @@ export class WuxiaEngine {
     }
 
     const nav = this.player.getNavMesh();
-    const offMesh = Boolean(nav && !nav.isEmpty && !nav.samplePosition(targetWorldPos, 1.5, this.player.getAreaMask()));
+    const areaMask = this.player.getAreaMask();
+    const targetWorldPos = this.resolveCollisionFreeMoveTarget(rawTargetWorldPos, resolvedSceneNode, nav, areaMask);
+    const offMesh = Boolean(nav && !nav.isEmpty && !nav.samplePosition(targetWorldPos, 1.5, areaMask));
     this.player.warpTo(
       {
         x: targetWorldPos.x,
@@ -879,6 +1050,13 @@ export class WuxiaEngine {
   }
 
   private setNodeVisible(node: THREE.Object3D, visible: boolean): void {
+    if (node.userData?._batchedStaticSkinned) {
+      node.userData._jyx3BatchHidden = !visible;
+      node.visible = false;
+      const outline = node.userData?._jyx2OutlineMesh as THREE.Object3D | undefined;
+      if (outline) outline.visible = false;
+      return;
+    }
     node.visible = visible;
     const outline = node.userData?._jyx2OutlineMesh as THREE.Object3D | undefined;
     if (outline) outline.visible = visible;
@@ -1618,6 +1796,7 @@ export class WuxiaEngine {
           this.setNodeVisible(node, isEditor ? true : visible);
         }
       }
+      syncCrowdBatchVisibility(this.composedScene.glbRoot);
     }
     this.syncNavObstacles();
     if (this.composedScene && this.currentSceneDef && !this.currentSceneDef.isWorldMap && this.lastDynamicChestObstacleSig) {
@@ -1721,6 +1900,8 @@ export class WuxiaEngine {
       isCancelled: () => this.disposed || this.loadSeq !== mySeq,
       onModelReady: group => this.applyCurrentQuality(group),
     });
+    // Start warming the shared motion bank in the background without blocking scene display.
+    void loadJyx2MotionBank();
     if (savedPos) {
       this.player.setPosition({
         x: savedPos.x,
@@ -1766,6 +1947,7 @@ export class WuxiaEngine {
             composed.terrainHeightField ?? null,
             composed.fixtures?.indoor
           );
+          this.env.setActiveGroundFoliage(composed.groundFoliageMaterials ?? []);
         }
         if (composed.meta) {
           if (typeof composed.meta.playerScale === 'number' && composed.meta.playerScale > 0.1) {
@@ -1951,11 +2133,14 @@ export class WuxiaEngine {
         }
 
         if (hasRealGlb) {
-          // Wait briefly for the player model, scene entity GLBs (e.g. village NPCs) and textures
-          // so placeholder wireframe boxes are replaced before the curtain lifts.
-          await Promise.race([
-            Promise.allSettled([playerReady, ...entityPending]),
-            new Promise<void>((r) => setTimeout(r, 4000)),
+          // Wait for the player model (up to 8s on slow mobile JSON-imported saves) and nearby
+          // scene entity GLBs (up to 4s) so the protagonist is visible before opening cutscenes start.
+          await Promise.all([
+            Promise.race([playerReady, new Promise<void>((r) => setTimeout(r, 8000))]),
+            Promise.race([
+              Promise.allSettled(entityPending),
+              new Promise<void>((r) => setTimeout(r, 4000)),
+            ]),
           ]);
           if (this.disposed || this.loadSeq !== mySeq) return;
           await waitForPendingTextures(2000);
@@ -2331,6 +2516,7 @@ export class WuxiaEngine {
 
   private createInteractProxyRing(colorHex: number, radius: number): THREE.Group {
     const g = new THREE.Group();
+    g.userData.isInteractProxy = true;
     const collider = new THREE.Mesh(
       new THREE.CylinderGeometry(Math.max(0.6, radius), Math.max(0.6, radius), 2.2, 10),
       new THREE.MeshBasicMaterial({ visible: false })
@@ -2514,17 +2700,36 @@ export class WuxiaEngine {
           this.callbacks.onSceneLoading?.(loading, name);
         }
       },
-      onConfigureLighting: (meta, center, fixtures, terrainMeshes, surfaceHeightField) => {
+      onConfigureLighting: (meta, center, fixtures, terrainMeshes, surfaceHeightField, groundFoliageMaterials) => {
         this.env.applySceneAtmosphere(lightingScene?.theme ?? 'village', {
           sceneMeta: meta,
           center,
           fixtures,
           terrainMeshes: terrainMeshes ?? [],
           terrainHeightField: surfaceHeightField ?? null,
+          groundFoliageMaterials: groundFoliageMaterials ?? [],
           overrides: this.atmosphereFor(lightingScene, true),
           hasPointLight: lightingScene?.hasPointLight,
           isEnclosedCave: Boolean(meta && !meta.skybox?.baseUrl && !meta.terrainSplat),
         });
+      },
+      onWarmupShaders: async () => {
+        if (this.disposed) return;
+        try {
+          const renderer = this.core.renderer as THREE.WebGLRenderer & {
+            compileAsync?: (scene: THREE.Object3D, camera: THREE.Camera) => Promise<THREE.Object3D>;
+          };
+          if (typeof renderer.compileAsync === 'function') {
+            await Promise.race([
+              renderer.compileAsync(this.core.scene, this.core.camera),
+              new Promise<void>((r) => setTimeout(r, 2500)),
+            ]);
+          } else if (typeof renderer.compile === 'function') {
+            renderer.compile(this.core.scene, this.core.camera);
+          }
+        } catch {
+          // Safe fallback on headless or mock WebGL contexts
+        }
       },
     });
   }
@@ -4906,7 +5111,7 @@ export class WuxiaEngine {
 
       this.post.render();
 
-      if (this.mode === 'battle') {
+      if (this.mode === 'battle' || resizedBeforeTick) {
         this.emitScreenLabels();
       } else {
         this.labelCooldown += dt;
@@ -5420,8 +5625,13 @@ export class WuxiaEngine {
     if (obj.visible) return true;
     if (npc.eventIndex === undefined || !npc.targetNodePaths?.length) return false;
     const ov = this.eventOverrides[`${this.currentSceneDef?.id}:${npc.eventIndex}`];
-    if (!ov || ov.visible === false || this.hiddenEntities.has(npc.id)) return false;
-    return [ov.interactiveEventId, ov.useItemEventId, ov.enterEventId].some((id) => this.isValidEventId(id));
+    return isHiddenNpcEventOverrideActive({
+      npcId: npc.id,
+      sceneStateVal: this.resolveSceneObjectState(npc.targetNodePaths),
+      hiddenEntities: this.hiddenEntities,
+      override: ov,
+      isValidEventId: (id) => this.isValidEventId(id),
+    });
   }
 
   private checkProximity(): void {

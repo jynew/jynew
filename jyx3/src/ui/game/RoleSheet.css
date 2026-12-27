@@ -20,6 +20,16 @@
 .role-sheet-view svg {
   flex: none;
 }
+.learned-arts .role-sheet-skill-prefix {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28em;
+  white-space: nowrap;
+  font-size: 0.84em;
+  font-weight: 600;
+  opacity: 0.92;
+}
 .learned-arts .role-sheet-cell {
   min-width: 4.2em;
   text-align: right;

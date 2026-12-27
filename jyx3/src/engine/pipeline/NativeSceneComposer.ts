@@ -17,6 +17,7 @@ import { locateFixtures, type SceneFixtures } from './Lanterns';
 import { THEME_PRESETS } from './EnvironmentRig';
 import {
   applyNativeWuxiaMaterials,
+  collectGroundFoliageMaterials,
   createMaterialAnimationContext,
   patchStylizedWuxiaLambert,
 } from './NativeMaterialSystem';
@@ -54,6 +55,7 @@ export interface ComposedSceneHandle {
   terrainMesh: THREE.Mesh | null;
   terrainMeshes?: THREE.Mesh[];
   terrainHeightField?: TerrainHeightField | null;
+  groundFoliageMaterials?: THREE.Material[];
   sceneMixer: THREE.AnimationMixer | null;
   nodeByPath: Map<string, THREE.Object3D>;
   nodesByPath: Map<string, THREE.Object3D[]>;
@@ -137,14 +139,16 @@ function batchBillboardTrees(
     inst.castShadow = false;
     inst.receiveShadow = false;
 
+    let maxScale = 1;
     for (let i = 0; i < bucket.meshes.length; i++) {
       const src = bucket.meshes[i];
       inst.setMatrixAt(i, src.matrixWorld);
+      maxScale = Math.max(maxScale, src.matrixWorld.getMaxScaleOnAxis());
       src.visible = false;
     }
     inst.instanceMatrix.needsUpdate = true;
     inst.computeBoundingSphere();
-    if (inst.boundingSphere) inst.boundingSphere.radius += 1; // billboard rotation and wind
+    if (inst.boundingSphere) inst.boundingSphere.radius += Math.max(2.5, maxScale * 0.75); // billboard rotation and wind
     batchGroup.add(inst);
   }
 
@@ -513,6 +517,9 @@ export function optimizeStaticSceneBatches(
     }
     inst.instanceMatrix.needsUpdate = true;
     inst.computeBoundingSphere();
+    if (inst.boundingSphere && b.mat.userData?.jyx2WindSway) {
+      inst.boundingSphere.radius += 1.5;
+    }
     if (inkMesh && inst.boundingSphere) {
       inkMesh.boundingSphere = inst.boundingSphere.clone();
     }
@@ -595,6 +602,129 @@ export function optimizeStaticSceneBatches(
 }
 
 const NOOP_BATCH_RAYCAST = (): void => {};
+const ZERO_SCALE_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
+
+interface CrowdInstBatchRecord {
+  kind: 'inst';
+  container: THREE.Object3D;
+  inst: THREE.InstancedMesh;
+  slots: Array<{ orig: THREE.Object3D; baseMatrix: THREE.Matrix4 }>;
+  lastVisible: boolean[];
+}
+
+interface CrowdBakedBatchRecord {
+  kind: 'baked';
+  container: THREE.Object3D;
+  baked: THREE.Mesh;
+  bakedOutline?: THREE.Mesh;
+  orig: THREE.Object3D;
+}
+
+type CrowdBatchVisibilityRecord = CrowdInstBatchRecord | CrowdBakedBatchRecord;
+
+function isCrowdSlotVisible(orig: THREE.Object3D, container: THREE.Object3D): boolean {
+  if (orig.userData?._jyx3BatchHidden) return false;
+  let cur: THREE.Object3D | null = orig.parent;
+  while (cur && cur !== container) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+/**
+ * Syncs per-slot visibility for crowd-instanced static skinned groups (`CrowdInst_*` /
+ * `BakedStaticSkinned_*`) whenever child nodes inside a crowd container are shown/hidden
+ * by story commands such as `ReplaceSceneObject`.
+ */
+export function syncCrowdBatchVisibility(glbRoot: THREE.Object3D | null | undefined): void {
+  if (!glbRoot) return;
+  const records = glbRoot.userData?._jyx3CrowdBatches as CrowdBatchVisibilityRecord[] | undefined;
+  if (!records || records.length === 0) return;
+
+  for (const rec of records) {
+    if (rec.kind === 'baked') {
+      const vis = isCrowdSlotVisible(rec.orig, rec.container);
+      rec.baked.visible = vis;
+      if (rec.bakedOutline) rec.bakedOutline.visible = vis;
+      continue;
+    }
+    let dirty = false;
+    for (let i = 0; i < rec.slots.length; i++) {
+      const slot = rec.slots[i];
+      const vis = isCrowdSlotVisible(slot.orig, rec.container);
+      if (vis !== rec.lastVisible[i]) {
+        rec.lastVisible[i] = vis;
+        rec.inst.setMatrixAt(i, vis ? slot.baseMatrix : ZERO_SCALE_MATRIX);
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      rec.inst.instanceMatrix.needsUpdate = true;
+    }
+  }
+}
+
+/**
+ * Repairs Unity-exported GLB meshes named `<Base>_Skin` that lost their skin binding
+ * (so they exported as ordinary non-skinned Mesh at identity TRS) while an empty sibling
+ * node `<Base>` still holds the attachment transform (e.g. Guo Xiang's hair `头发_Skin`
+ * / `头发` and Yuelingshan's `Object01_Skin` / `Object01`).
+ */
+export function repairUnskinnedSkinNodes(root: THREE.Object3D): number {
+  let repaired = 0;
+  const hasMeshDescendant = (node: THREE.Object3D): boolean => {
+    let found = false;
+    node.traverse((c) => {
+      if (c !== node && (c as THREE.Mesh).isMesh) found = true;
+    });
+    return found;
+  };
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh & { isSkinnedMesh?: boolean };
+    if (!mesh.isMesh || mesh.isSkinnedMesh || !mesh.parent) return;
+    if (!mesh.name || !mesh.name.endsWith('_Skin')) return;
+    const nearZeroPos =
+      Math.abs(mesh.position.x) < 1e-4 &&
+      Math.abs(mesh.position.y) < 1e-4 &&
+      Math.abs(mesh.position.z) < 1e-4;
+    const nearIdQuat =
+      Math.abs(mesh.quaternion.x) < 1e-4 &&
+      Math.abs(mesh.quaternion.y) < 1e-4 &&
+      Math.abs(mesh.quaternion.z) < 1e-4 &&
+      Math.abs(Math.abs(mesh.quaternion.w) - 1) < 1e-4;
+    const nearUnitScale =
+      Math.abs(mesh.scale.x - 1) < 1e-4 &&
+      Math.abs(mesh.scale.y - 1) < 1e-4 &&
+      Math.abs(mesh.scale.z - 1) < 1e-4;
+    if (!nearZeroPos || !nearIdQuat || !nearUnitScale) return;
+
+    const baseName = mesh.name.slice(0, -'_Skin'.length);
+    if (!baseName) return;
+    const sibling = mesh.parent.children.find(
+      (c) => c !== mesh && c.name === baseName && !(c as THREE.Mesh).isMesh && !hasMeshDescendant(c)
+    );
+    if (!sibling) return;
+    const sibMoved =
+      Math.abs(sibling.position.x) > 1e-4 ||
+      Math.abs(sibling.position.y) > 1e-4 ||
+      Math.abs(sibling.position.z) > 1e-4 ||
+      Math.abs(sibling.quaternion.x) > 1e-4 ||
+      Math.abs(sibling.quaternion.y) > 1e-4 ||
+      Math.abs(sibling.quaternion.z) > 1e-4 ||
+      Math.abs(sibling.scale.x - 1) > 1e-4 ||
+      Math.abs(sibling.scale.y - 1) > 1e-4 ||
+      Math.abs(sibling.scale.z - 1) > 1e-4;
+    if (!sibMoved) return;
+
+    mesh.position.copy(sibling.position);
+    mesh.quaternion.copy(sibling.quaternion);
+    mesh.scale.copy(sibling.scale);
+    repaired++;
+  });
+  if (repaired > 0) root.updateMatrixWorld(true);
+  return repaired;
+}
 
 /**
  * Bakes zero-animation SkinnedMeshes (e.g. hundreds of static crowd soldiers/cavalry) into
@@ -845,9 +975,18 @@ export function optimizeStaticSkinnedGroups(
 
   for (const [container, skList] of skinnedByContainer.entries()) {
     // Only bake containers that actually hold a crowd (>= minStaticSkinnedThreshold static
-    // skinned meshes), leaving single named NPCs (e.g. Kublai Khan, Feng Ling'er, Guo Xiang)
-    // with their native SkinnedMesh rigs and outlines untouched.
+    // skinned meshes AND >= 6 distinct direct child subtrees), leaving single named NPCs and
+    // small story squads (e.g. 3 horsemen under Level/NPC/郭襄剧情) native & individually toggleable.
     if (skList.length < minStaticSkinnedThreshold) continue;
+    const distinctChildren = new Set<THREE.Object3D>();
+    for (const sk of skList) {
+      let child: THREE.Object3D | null = sk;
+      while (child && child.parent && child.parent !== container) {
+        child = child.parent;
+      }
+      distinctChildren.add(child ?? sk);
+    }
+    if (distinctChildren.size < 6) continue;
     const list: ContainerBatchItem[] = [];
     for (const sk of skList) {
       const mat = sk.material as THREE.Material;
@@ -931,6 +1070,7 @@ export function optimizeStaticSkinnedGroups(
   let bakedSkinnedCount = 0;
   let instancedStaticCount = 0;
   let drawGroups = 0;
+  const crowdBatchRecords: CrowdBatchVisibilityRecord[] = [];
   const invContainerMat = new THREE.Matrix4();
   const relMat = new THREE.Matrix4();
   const pos = new THREE.Vector3();
@@ -974,8 +1114,9 @@ export function optimizeStaticSkinnedGroups(
         container.add(bakedMesh);
         protectedSet?.add(bakedMesh);
 
+        let outBaked: THREE.Mesh | undefined;
         if (first.outlineMat) {
-          const outBaked = new THREE.Mesh(first.geom, first.outlineMat);
+          outBaked = new THREE.Mesh(first.geom, first.outlineMat);
           outBaked.name = `${bakedMesh.name}_Outline`;
           outBaked.position.copy(pos);
           outBaked.quaternion.copy(quat);
@@ -989,6 +1130,13 @@ export function optimizeStaticSkinnedGroups(
           container.add(outBaked);
           protectedSet?.add(outBaked);
         }
+        crowdBatchRecords.push({
+          kind: 'baked',
+          container,
+          baked: bakedMesh,
+          bakedOutline: outBaked,
+          orig: first.orig,
+        });
         first.orig.visible = false;
         first.orig.userData._batchedStaticSkinned = true;
         const origOut = first.orig.userData._jyx2OutlineMesh as THREE.Mesh | undefined;
@@ -1002,11 +1150,13 @@ export function optimizeStaticSkinnedGroups(
       inst.castShadow = first.castShadow;
       inst.receiveShadow = first.receiveShadow;
       inst.userData._jyx3StaticBatch = true;
+      const slots: Array<{ orig: THREE.Object3D; baseMatrix: THREE.Matrix4 }> = [];
 
       for (let i = 0; i < arr.length; i++) {
         const it = arr[i];
         relMat.multiplyMatrices(invContainerMat, it.orig.matrixWorld);
         inst.setMatrixAt(i, relMat);
+        slots.push({ orig: it.orig, baseMatrix: relMat.clone() });
         it.orig.visible = false;
         if (it.fromSkinned) {
           it.orig.userData._batchedStaticSkinned = true;
@@ -1022,6 +1172,13 @@ export function optimizeStaticSkinnedGroups(
       inst.computeBoundingSphere();
       container.add(inst);
       protectedSet?.add(inst);
+      crowdBatchRecords.push({
+        kind: 'inst',
+        container,
+        inst,
+        slots,
+        lastVisible: new Array(slots.length).fill(true),
+      });
 
       if (first.outlineMat) {
         const outInst = new THREE.InstancedMesh(first.geom, first.outlineMat, arr.length);
@@ -1048,6 +1205,10 @@ export function optimizeStaticSkinnedGroups(
         bone.matrixAutoUpdate = false;
       }
     }
+  }
+
+  if (crowdBatchRecords.length > 0) {
+    glbRoot.userData._jyx3CrowdBatches = crowdBatchRecords;
   }
 
   return { bakedSkinnedCount, instancedStaticCount, drawGroups };
@@ -1176,6 +1337,7 @@ export async function composeNativeScene(
 
     meta = loadedMeta;
     glbRoot = gltf.scene;
+    repairUnskinnedSkinNodes(glbRoot);
 
     const indexed = indexGlbNodePaths(glbRoot);
     for (const [k, v] of indexed.nodeByPath) nodeByPath.set(k, v);
@@ -1452,6 +1614,8 @@ export async function composeNativeScene(
     return matched.slice();
   };
 
+  const groundFoliageMaterials = collectGroundFoliageMaterials(root);
+
   return {
     root,
     glbRoot,
@@ -1460,6 +1624,7 @@ export async function composeNativeScene(
     terrainMesh,
     terrainMeshes,
     terrainHeightField,
+    groundFoliageMaterials,
     sceneMixer,
     nodeByPath,
     nodesByPath,

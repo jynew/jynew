@@ -434,8 +434,9 @@
             if (scripts.length) {
               targetCap = 82;
               for (var i = 0; i < scripts.length; i++) {
+                if (window.__JYX3_MAIN_BOOTED__) break;
                 var src = scripts[i];
-                await loadWithRetry('scripts', function (a) { return loadModuleOnce(src, a + extraOffset, 28000); }, runId);
+                await loadWithRetry('scripts', function (a) { return loadModuleOnce(src, a + extraOffset, 45000); }, runId);
               }
               paintProgress(84);
             }

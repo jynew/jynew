@@ -1853,11 +1853,13 @@ export function applyNativeWuxiaMaterials(
 
       const hasWindSway =
         kind === 'billboard' || (kind === 'grass' && shouldEnableGrassWindSway(rawMat));
+      const isGroundFoliage = isGroundFoliageMeshMaterial(std.name, mesh);
       replacement.userData = {
         ...rawMat.userData,
         ...replacement.userData,
         jyx2Converted: kind,
         jyx2WindSway: hasWindSway,
+        ...(isGroundFoliage ? { jyx3GroundFoliage: true } : {}),
       };
       delete replacement.userData._sharedCachedMaterial;
       if (willProtectView && options.viewTarget) {
@@ -1971,6 +1973,36 @@ export function applyNativeWuxiaMaterials(
     t.mesh.userData._jyx2OutlineMesh = outObj;
     parent.add(outObj);
   }
+}
+
+/** Ground grass/flower materials hidden automatically while snow or heavy ground cover is active. */
+export const GROUND_FOLIAGE_MAT_RE =
+  /^(?:(?:b\d+_)?grass(?:_t)?_\d+|flowers?(?:_t)?_\d+|environment_grass_xiaocao)/i;
+
+export function isGroundFoliageMeshMaterial(matName: string, mesh?: THREE.Object3D | null): boolean {
+  const name = (matName || '').trim();
+  if (GROUND_FOLIAGE_MAT_RE.test(name)) return true;
+  let cur: THREE.Object3D | null | undefined = mesh;
+  while (cur) {
+    const rawPath = String(cur.userData?._jyx3NodePath ?? cur.userData?._jyx3RawPath ?? '');
+    if (/(?:^|\/)Dynamic\/Grass(?:\/|$)/i.test(rawPath)) return true;
+    if (cur.name === 'Grass' && cur.parent?.name === 'Dynamic') return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+export function collectGroundFoliageMaterials(root: THREE.Object3D): THREE.Material[] {
+  const seen = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (mat && mat.userData?.jyx3GroundFoliage) seen.add(mat);
+    }
+  });
+  return Array.from(seen);
 }
 
 function hasBrightEmission(em: THREE.Color): boolean {

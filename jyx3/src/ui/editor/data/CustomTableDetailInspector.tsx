@@ -113,10 +113,16 @@ export const CustomTableDetailInspector: React.FC<CustomTableDetailInspectorProp
                 <input
                   type="number"
                   step="any"
-                  value={typeof val === 'number' && Number.isFinite(val) ? val : Number(val) || 0}
+                  value={typeof val === 'number' && Number.isFinite(val) ? val : ''}
+                  placeholder={val === null ? 'null' : undefined}
                   onChange={(e) => {
-                    const n = Number(e.target.value);
-                    onUpdateField(row.id, field.key, Number.isFinite(n) ? n : 0);
+                    const raw = e.target.value.trim();
+                    if (raw === '' && !field.required) {
+                      onUpdateField(row.id, field.key, null);
+                      return;
+                    }
+                    const n = Number(raw);
+                    onUpdateField(row.id, field.key, Number.isFinite(n) ? n : field.required ? 0 : null);
                   }}
                   className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 font-mono text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
                 />

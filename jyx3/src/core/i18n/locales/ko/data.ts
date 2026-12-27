@@ -209,6 +209,8 @@ const messages: TranslationCatalog = {
   "敌方阵容 (": "적 진영 (",
   "敌方阵容 JSON": "적 진영 JSON",
   "敌人·掉落·场景": "적 · 드롭 · 씬",
+  "第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略": "{lineNum}행 ({rawId})의 _extraJson이 객체가 아니어서 무시되었습니다",
+  "第 {lineNum} 行 ({rawId}) 的 _extraJson 不是对象，已忽略扩展字段": "{lineNum}행 ({rawId})의 _extraJson이 객체가 아니어서 확장 필드가 무시되었습니다",
   "第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略": "{lineNum}행 ({rawId})의 _extraJson 파싱에 실패하여 무시되었습니다",
   "第 {lineNum} 行 ({rawId}) 的 _extraJson 解析失败，已忽略扩展字段": "{lineNum}행 ({rawId})의 _extraJson 파싱에 실패하여 확장 필드가 무시되었습니다",
   "第 {lineNum} 行 ({rawId}) 敌方阵容为空，已保留默认敌人配置": "{lineNum}행 ({rawId})의 적 진영이 비어 있어 기본 적 설정을 유지했습니다",

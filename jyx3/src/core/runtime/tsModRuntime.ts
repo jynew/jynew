@@ -281,6 +281,9 @@ export function sanitizeSceneWeather(weather: unknown): Record<string, unknown> 
     const trimmed = src.groundTexture.trim();
     if (trimmed) out.groundTexture = trimmed;
   }
+  if (typeof src.hideGroundFoliage === 'boolean') {
+    out.hideGroundFoliage = src.hideGroundFoliage;
+  }
   if (typeof src.applyInBattle === 'boolean') {
     out.applyInBattle = src.applyInBattle;
   }
@@ -849,6 +852,7 @@ export class TsModRuntime implements CoreHookInvoker {
         toast: (msg, tone) => this.adapter.toast?.(String(msg ?? ''), tone ?? 'info'),
         autoSave: () => this.adapter.autoSave?.(),
         teleport: (sid, opts) => this.adapter.teleport?.(String(sid), opts && typeof opts === 'object' ? opts : undefined),
+        getPlayerPos: () => this.adapter.getPlayerPos?.() ?? null,
         getWorldBoat: () => this.adapter.getWorldBoat?.() ?? null,
         setWorldBoat: (patch) =>
           this.adapter.setWorldBoat?.(patch && typeof patch === 'object' ? patch : null),
@@ -1211,6 +1215,8 @@ export class TsModRuntime implements CoreHookInvoker {
         },
         playVoice: (path, opts) => this.adapter.playAudioVoice?.(String(path ?? ''), opts),
         stopVoice: () => this.adapter.stopAudioVoice?.(),
+        playAmbient: (path, opts) => this.adapter.playAudioAmbient?.(String(path ?? ''), opts),
+        stopAmbient: (channel) => this.adapter.stopAudioAmbient?.(channel !== undefined ? String(channel) : undefined),
       },
       i18n: {
         getLocale: () => getLocale(),
@@ -1495,6 +1501,8 @@ export class TsModRuntime implements CoreHookInvoker {
     this.disposed = true;
     for (const timer of this.pendingDelays) clearTimeout(timer);
     this.pendingDelays.clear();
+    this.adapter.stopAudioAmbient?.();
+    this.adapter.stopAudioVoice?.();
     this.releaseEngineResources();
     runtimesByOwner.delete(this.ownerId);
     if (runtimesByOwner.size === 0) setEngineOverrideErrorListener(null);

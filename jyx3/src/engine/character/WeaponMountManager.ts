@@ -263,9 +263,15 @@ async function loadWeaponTemplate(def: Jyx2WeaponMeshDef): Promise<THREE.Group> 
 export async function preloadBattleWeapons(extraWeaponIds: Iterable<string> = []): Promise<void> {
   const catalog = await loadJyx2WeaponCatalog();
   if (!catalog) return;
-  const ids = new Set<string>(Object.values(catalog.defaults));
+  const ids = new Set<string>();
   for (const id of extraWeaponIds) {
     if (id && catalog.weapons[id]) ids.add(id);
+  }
+  // Only fall back to downloading all default weapon FBXs when the current battle has no resolved participant weapons.
+  if (ids.size === 0) {
+    for (const id of Object.values(catalog.defaults)) {
+      if (id && catalog.weapons[id]) ids.add(id);
+    }
   }
   await Promise.allSettled(
     Array.from(ids).map((id) => {

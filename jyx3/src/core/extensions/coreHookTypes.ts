@@ -133,6 +133,8 @@ export interface RoleSheetSkillView {
 }
 
 export interface RoleSheetSkillStyle {
+  /** Optional rich-text prefix badge(s) shown before the skill name (e.g. category & range). */
+  prefix?: string;
   /** CSS color of the skill name. */
   nameColor?: string;
   /** CSS color of the skill level text. */
@@ -142,6 +144,8 @@ export interface RoleSheetSkillStyle {
 }
 
 export interface RoleSheetItemStyle {
+  /** Optional replacement label for the row (e.g. a custom resource name replacing 体力). */
+  label?: string;
   /** CSS color of the label. */
   labelColor?: string;
   /** CSS color of the value. */
@@ -179,6 +183,8 @@ export interface BattleInspectExtraData extends RoleSheetExtra {
   showSkills?: boolean;
   /** Show the unit's read-only equipped weapon / armor / manual strip (default true). */
   showEquipment?: boolean;
+  /** Optional styles (including label override) for the HP / MP / Tili vitals rows. */
+  vitalsStyles?: Partial<Record<'hp' | 'mp' | 'tili', RoleSheetItemStyle>>;
   /** Optional styles for the weapon / armor / manual equipment slots. */
   equipSlotStyles?: Partial<Record<'weapon' | 'armor' | 'manual', RoleSheetItemStyle>>;
   /** Extra rich-text lines under the vitals. */
@@ -261,6 +267,8 @@ export interface BattleHudExtraData {
   unitNameColors?: Record<string, string>;
   /** Extra rich-text lines under a unit's vitals (actor and inspect panels), by `unitId`. */
   unitLines?: Record<string, string[]>;
+  /** Per-unit styles (including label override) for the HP / MP / Tili vitals rows, by `unitId`. */
+  unitVitalsStyles?: Record<string, Partial<Record<'hp' | 'mp' | 'tili', RoleSheetItemStyle>>>;
   badges?: BattleHudExtraBadge[];
   /** Extra status tags of a unit (rich text), by `unitId`. */
   unitBadges?: Record<string, string[]>;
@@ -362,6 +370,19 @@ export interface SkillSupportHookResult {
   logs?: string[];
 }
 
+/** Result of `battle.calcConsumableEffect` (in-battle consumable item use on an ally or self). Deltas, all optional. */
+export interface ConsumableEffectHookResult {
+  hp?: number;
+  maxHp?: number;
+  mp?: number;
+  maxMp?: number;
+  tili?: number;
+  hurt?: number;
+  poison?: number;
+  extraPopups?: Array<{ col?: number; row?: number; unitId?: string; text: string; tone?: CombatPopup['tone']; color?: string; scale?: number }>;
+  logs?: string[];
+}
+
 export interface MainHudExtraButton {
   id: string;
   label: string;
@@ -396,6 +417,64 @@ export interface MainHudPartyCard {
   actionApi?: string;
 }
 
+/** A clickable corner icon/image widget on the exploration HUD (`MainHudExtraData.cornerWidgets`). */
+export interface MainHudCornerWidget {
+  id: string;
+  corner: 'bottom-left' | 'bottom-right' | 'top-right';
+  /** MOD image (`assets/...`, `pack://...`) or URL. */
+  image?: string;
+  /** Optional short label rendered below or instead of the image. */
+  label?: string;
+  /** Optional small counter/badge overlaid at the corner of the icon. */
+  badge?: string;
+  /** Width in px (default 56). */
+  width?: number;
+  /** Height in px (default 56). */
+  height?: number;
+  /** Tooltip text. */
+  hint?: string;
+  /** Custom API called with `actionArgs` (default `[id]`) on click. */
+  actionApi?: string;
+  actionArgs?: unknown[];
+}
+
+/** One normalized marker inside `MainHudMinimapSpec.markers` (`x` and `y` in `0..1`). */
+export interface MainHudMinimapMarker {
+  /** Normalized horizontal coordinate (`0` = left edge, `1` = right edge). */
+  x: number;
+  /** Normalized vertical coordinate (`0` = top edge, `1` = bottom edge). */
+  y: number;
+  /** CSS dot color when `image` is omitted. */
+  color?: string;
+  /** Optional tooltip label. */
+  label?: string;
+  /** Optional marker icon (`assets/...`, `pack://...`, or URL). */
+  image?: string;
+  /** Optional clockwise rotation in degrees (e.g. player heading arrow). */
+  rotY?: number;
+}
+
+/** Clickable minimap widget rendered in the bottom-right corner of the exploration HUD. */
+export interface MainHudMinimapSpec {
+  /** Minimap background image (`assets/...`, `pack://...`, or URL). */
+  image: string;
+  /** Width in px (default 96). */
+  width?: number;
+  /** Height in px (default 96). */
+  height?: number;
+  /** Optional caption shown at top/bottom edge. */
+  title?: string;
+  /** Optional badge counter (e.g. teleport ticket count). */
+  badge?: string;
+  /** Tooltip text. */
+  hint?: string;
+  /** Normalized markers rendered on top of the minimap. */
+  markers?: MainHudMinimapMarker[];
+  /** Custom API called with `actionArgs` (default `[]`) when clicked. */
+  actionApi?: string;
+  actionArgs?: unknown[];
+}
+
 export interface MainHudExtraData {
   statusText?: string;
   difficultyBadge?: string;
@@ -404,6 +483,10 @@ export interface MainHudExtraData {
   lines?: Array<string | MainHudExtraLine>;
   /** Party strip along the bottom of the exploration screen. */
   partyCards?: MainHudPartyCard[];
+  /** Clickable custom icon/image widgets placed in screen corners. */
+  cornerWidgets?: MainHudCornerWidget[];
+  /** Clickable minimap widget rendered in the bottom-right corner. */
+  minimap?: MainHudMinimapSpec | null;
   /** CSS color of the leader's name in the HUD header. */
   leaderNameColor?: string;
   /**
@@ -892,8 +975,10 @@ export type CustomPanelWidget =
       src: string;
       alt?: string;
       caption?: string;
-      /** Max image height in CSS pixels (default 420). */
-      maxHeight?: number;
+      /** Max image height in CSS pixels (default 440), `'auto'` to fill available viewport height, or `'none'` for 100% natural height. */
+      maxHeight?: number | 'auto' | 'none';
+      /** Initial image sizing mode: `'fit'` (scale to stage, default) or `'actual'` (100% natural pixel size with scroll). */
+      sizing?: 'fit' | 'actual';
       fit?: 'contain' | 'cover';
       /** Allow click-to-zoom fullscreen lightbox preview (default `true`). */
       zoomable?: boolean;
@@ -914,7 +999,7 @@ export interface CustomPanelSpec {
   id: string;
   title: string;
   subtitle?: string;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
   closable?: boolean;
   /** Visual aesthetic preset: `'ink'` (Xuan rice-paper scroll, default) or `'ritual'` (obsidian-gold altar). */
   theme?: CustomPanelTheme;
@@ -1068,6 +1153,7 @@ export interface ModExtensionHostAdapter {
   toast?: (msg: string, tone?: 'info' | 'success' | 'warn') => void;
   autoSave?: () => void;
   teleport?: (sceneId: string, opts?: ModTeleportOptions) => void;
+  getPlayerPos?: () => { x: number; y: number; z: number; rotY: number } | null;
   getWorldBoat?: () => ModWorldBoatState | null;
   setWorldBoat?: (patch: Partial<ModWorldBoatState> | null) => void;
   setPartyOrder?: (ids: string[]) => boolean;
@@ -1162,6 +1248,8 @@ export interface ModExtensionHostAdapter {
   playAudioSynth?: (steps: ModAudioSynthStep[], volume?: number) => void;
   playAudioVoice?: (path: string, opts?: { volume?: number }) => void;
   stopAudioVoice?: () => void;
+  playAudioAmbient?: (path: string, opts?: { channel?: string; volume?: number; loop?: boolean }) => void;
+  stopAudioAmbient?: (channel?: string) => void;
 
   // Optional external media packs (`jyx3.mediaPacks.*`)
   mediaPackList?: () => Promise<import('../../platform/mediaPacks').ModMediaPackInfo[]>;

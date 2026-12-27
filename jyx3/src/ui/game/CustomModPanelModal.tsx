@@ -214,21 +214,41 @@ const PanelBackdropImage: React.FC<{ src?: string; fit?: string; opacity?: numbe
 const PanelImageStage: React.FC<{
   widget: Extract<CustomPanelWidget, { kind: 'image' }>;
   theme: CustomPanelTheme;
-}> = ({ widget, theme }) => {
+  fullViewport?: boolean;
+}> = ({ widget, theme, fullViewport }) => {
   const { url: resolved, pending } = useResolvedAsset(widget.src);
   const [zoomed, setZoomed] = useState(false);
+  const [lightboxActual, setLightboxActual] = useState(false);
+  const [actualSize, setActualSize] = useState(
+    widget.sizing === 'actual' || widget.maxHeight === 'none'
+  );
+  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [failed, setFailed] = useState(false);
   const zoomable = widget.zoomable !== false;
-  const maxHeight = Math.max(120, Math.min(900, Number(widget.maxHeight) || 440));
+  const isFlexibleHeight =
+    widget.maxHeight === 'auto' ||
+    widget.maxHeight === 'none' ||
+    (fullViewport && widget.maxHeight === undefined);
+  const fixedMaxHeight = isFlexibleHeight
+    ? undefined
+    : Math.max(120, Math.min(2400, Number(widget.maxHeight) || 440));
   const sideLines = toLuaArray<string>(widget.sideLines);
   const hasSide = Boolean(widget.sideTitle || sideLines.length > 0);
 
   useEffect(() => {
     setFailed(false);
+    setNaturalSize(null);
   }, [resolved]);
 
   useEffect(() => {
-    if (!zoomed) return;
+    setActualSize(widget.sizing === 'actual' || widget.maxHeight === 'none');
+  }, [widget.sizing, widget.maxHeight]);
+
+  useEffect(() => {
+    if (!zoomed) {
+      setLightboxActual(false);
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -239,34 +259,84 @@ const PanelImageStage: React.FC<{
     return () => window.removeEventListener('keydown', onKey, true);
   }, [zoomed]);
 
+  const imgStyle: React.CSSProperties = actualSize
+    ? {
+        maxWidth: 'none',
+        maxHeight: 'none',
+        width: 'auto',
+        height: 'auto',
+        objectFit: 'none',
+      }
+    : fixedMaxHeight !== undefined
+      ? {
+          maxHeight: `${fixedMaxHeight}px`,
+          objectFit: widget.fit === 'cover' ? 'cover' : 'contain',
+        }
+      : {
+          maxWidth: '100%',
+          maxHeight: '100%',
+          width: 'auto',
+          height: 'auto',
+          objectFit: widget.fit === 'cover' ? 'cover' : 'contain',
+        };
+
   return (
     <div
-      className={`cp-image-stage ${hasSide ? 'cp-image-stage--split' : ''}`}
+      className={`cp-image-stage ${hasSide ? 'cp-image-stage--split' : ''} ${
+        isFlexibleHeight ? 'cp-image-stage--flex' : ''
+      }`}
       data-testid="custom-panel-image-widget"
     >
-      <div className="cp-image-frame">
-        {resolved && !failed ? (
-          <img
-            src={resolved}
-            alt={widget.alt ? tMod(widget.alt) : ''}
-            className={`cp-image-el ${zoomable ? 'cp-image-el--zoomable' : ''}`}
-            style={{
-              maxHeight: `${maxHeight}px`,
-              objectFit: widget.fit === 'cover' ? 'cover' : 'contain',
-            }}
-            onClick={() => {
-              if (zoomable) setZoomed(true);
-            }}
-            onError={() => setFailed(true)}
-            draggable={false}
-          />
-        ) : pending ? (
-          <div className="cp-image-missing">{tr('载入中...')}</div>
-        ) : (
-          <div className="cp-image-missing">
-            {tr('图片未能加载（请检查数据包是否包含该编号的图片文件）')}
+      <div className={`cp-image-frame ${isFlexibleHeight ? 'cp-image-frame--flex' : ''}`}>
+        {resolved && !failed && (isFlexibleHeight || widget.sizing !== undefined) && (
+          <div className="cp-image-toolbar">
+            {naturalSize && (
+              <span className="cp-image-dims">
+                {naturalSize.w}×{naturalSize.h}
+              </span>
+            )}
+            <button
+              type="button"
+              className="cp-image-toggle"
+              onClick={() => setActualSize((v) => !v)}
+            >
+              {actualSize ? tr('适应窗口') : tr('100% 原图')}
+            </button>
           </div>
         )}
+        <div
+          className={`cp-image-viewport ${actualSize ? 'cp-image-viewport--actual' : ''} ${
+            isFlexibleHeight ? 'cp-image-viewport--flex' : ''
+          }`}
+        >
+          {resolved && !failed ? (
+            <img
+              src={resolved}
+              alt={widget.alt ? tMod(widget.alt) : ''}
+              className={`cp-image-el ${zoomable ? 'cp-image-el--zoomable' : ''} ${
+                actualSize ? 'cp-image-el--actual' : ''
+              }`}
+              style={imgStyle}
+              onLoad={(e) => {
+                const el = e.currentTarget;
+                if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                  setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
+                }
+              }}
+              onClick={() => {
+                if (zoomable) setZoomed(true);
+              }}
+              onError={() => setFailed(true)}
+              draggable={false}
+            />
+          ) : pending ? (
+            <div className="cp-image-missing">{tr('载入中...')}</div>
+          ) : (
+            <div className="cp-image-missing">
+              {tr('图片未能加载（请检查数据包是否包含该编号的图片文件）')}
+            </div>
+          )}
+        </div>
         {widget.caption && (
           <div className="cp-image-caption">{renderPanelRichText(widget.caption, theme)}</div>
         )}
@@ -285,7 +355,7 @@ const PanelImageStage: React.FC<{
       )}
       {zoomed && resolved && !failed && (
         <div
-          className="cp-image-lightbox"
+          className={`cp-image-lightbox ${lightboxActual ? 'cp-image-lightbox--actual' : ''}`}
           role="dialog"
           aria-modal="true"
           onClick={() => setZoomed(false)}
@@ -293,17 +363,32 @@ const PanelImageStage: React.FC<{
           <img
             src={resolved}
             alt={widget.alt ? tMod(widget.alt) : ''}
-            className="cp-image-lightbox-img"
+            className={`cp-image-lightbox-img ${
+              lightboxActual ? 'cp-image-lightbox-img--actual' : ''
+            }`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLightboxActual((v) => !v);
+            }}
             draggable={false}
           />
-          <button
-            type="button"
-            className="cp-image-lightbox-close"
-            onClick={() => setZoomed(false)}
-            aria-label={tr('关闭大图预览')}
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="cp-image-lightbox-tools" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="cp-image-lightbox-mode"
+              onClick={() => setLightboxActual((v) => !v)}
+            >
+              {lightboxActual ? tr('适应窗口') : tr('100% 原图')}
+            </button>
+            <button
+              type="button"
+              className="cp-image-lightbox-close"
+              onClick={() => setZoomed(false)}
+              aria-label={tr('关闭大图预览')}
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -1236,7 +1321,14 @@ export const CustomModPanelModal: React.FC = () => {
     }
 
     if (w.kind === 'image') {
-      return <PanelImageStage key={`w_img_${idx}`} widget={w} theme={theme} />;
+      return (
+        <PanelImageStage
+          key={`w_img_${idx}`}
+          widget={w}
+          theme={theme}
+          fullViewport={sizeKey === 'full'}
+        />
+      );
     }
 
     if (w.kind === 'layer') {
