@@ -1597,6 +1597,14 @@ fn find_external_www_dir() -> Option<PathBuf> {
                     return Some(candidate);
                 }
             }
+            // macOS .app bundle: Contents/MacOS/<exe> with game files in Contents/Resources/www.
+            #[cfg(target_os = "macos")]
+            {
+                let candidate = parent.join("../Resources/www");
+                if candidate.join("index.html").is_file() {
+                    return candidate.canonicalize().ok();
+                }
+            }
         }
     }
     None
