@@ -8,12 +8,21 @@
  * - On Web: reads `File` / `Blob` in 4 MiB chunks with a byte-level JSON splitter, streaming each
  *   embedded `assets/...` entry directly into IndexedDB staging without calling `file.text()`.
  */
+import {
+  deserializeProjectFilesToMod,
+  mergeDiscoveredModelAssets,
+} from '../core/mod/modProjectFormat';
 import { normalizeModAssetPath } from '../core/store/modAssetPlan';
+import { t } from '../core/i18n';
 import {
   clearAssetBlobUrlCache,
   guessAssetMimeType,
   invalidateTauriStagedAssetsCache,
 } from './localWorkspace';
+import {
+  detectArchiveFormat,
+  preparePortableModFromZipBlob,
+} from './modArchiveImport';
 import {
   deleteModAssetBlob,
   deleteModAssetBlobsByModId,
@@ -411,10 +420,28 @@ class BlobByteReader {
 }
 
 /**
- * Pure Web / `Blob` streaming importer: never calls `file.text()` on large bundled MODs.
- * Staged assets are written under a temporary IndexedDB namespace until `commit(modId)` is called.
+ * Pure Web / `Blob` streaming importer: supports `.jyx3mod.json`, `.json`, and `.zip` archives.
+ * Never calls `file.text()` on large bundled MODs; staged assets write straight to IndexedDB.
  */
 export async function preparePortableModFromFile(
+  file: Blob,
+  fileName: string,
+  onProgress?: (p: PortableImportProgress) => void
+): Promise<PreparedPortableImport> {
+  const headBytes = new Uint8Array(await file.slice(0, Math.min(8, file.size)).arrayBuffer());
+  const archiveFmt = detectArchiveFormat(headBytes, fileName);
+  if (archiveFmt === '7z') {
+    throw new Error(
+      t('网页版暂不支持直接解压 .7z 压缩包，请使用桌面版客户端导入 .7z，或在本地转为 .zip / .jyx3mod.json 后再导入。')
+    );
+  }
+  if (archiveFmt === 'zip') {
+    return preparePortableModFromZipBlob(file, fileName, onProgress, preparePortableModFromJsonBlob);
+  }
+  return preparePortableModFromJsonBlob(file, fileName, onProgress);
+}
+
+async function preparePortableModFromJsonBlob(
   file: Blob,
   fileName: string,
   onProgress?: (p: PortableImportProgress) => void
@@ -646,8 +673,33 @@ export async function pickAndPreparePortableModOnTauri(
     }>('import_portable_mod_file', { filePath: pickedPath });
 
     let raw: unknown;
+    let baseJson = resp.baseJson;
     try {
-      raw = JSON.parse(resp.baseJson) as unknown;
+      const parsed = JSON.parse(resp.baseJson) as unknown;
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        (parsed as { __jyx3ProjectFiles?: unknown }).__jyx3ProjectFiles === true
+      ) {
+        const env = parsed as { files?: Record<string, string>; assetPaths?: string[] };
+        const assembled = deserializeProjectFilesToMod(env.files ?? {});
+        if (!assembled.ok) {
+          throw new Error(t('压缩包内多文件 MOD 工程解析失败：{error}', { error: assembled.error }));
+        }
+        const assetPaths = Array.isArray(env.assetPaths) ? env.assetPaths : [];
+        const merged = {
+          ...assembled.mod,
+          assets: mergeDiscoveredModelAssets(
+            assembled.mod.assets,
+            assetPaths.map((p) => ({ path: p })),
+            assembled.mod.ignoredAssetPaths
+          ),
+        };
+        raw = merged;
+        baseJson = JSON.stringify(merged);
+      } else {
+        raw = parsed;
+      }
     } catch (err) {
       await invoke<void>('discard_imported_mod_assets', { stagingId: resp.stagingId }).catch(
         () => undefined
@@ -659,7 +711,7 @@ export async function pickAndPreparePortableModOnTauri(
     return {
       cancelled: false,
       raw,
-      baseJson: resp.baseJson,
+      baseJson,
       fileName,
       assetCount: resp.assetCount,
       totalBytes: resp.totalBytes,

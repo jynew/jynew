@@ -414,58 +414,115 @@ export const EndingModal: React.FC = () => {
   const [creditsDone, setCreditsDone] = useState(false);
   const [fastForward, setFastForward] = useState(false);
 
+  const isScroll = Boolean(ending?.scroll);
+  const baseDurationMs = Math.max(
+    4000,
+    Math.min(120000, ending?.scrollDurationMs ?? (isScroll ? 24000 : 5200))
+  );
+
   useEffect(() => {
     if (!ending) {
       setCreditsDone(false);
       setFastForward(false);
       return;
     }
-    const timer = window.setTimeout(() => setCreditsDone(true), fastForward ? 1800 : 5200);
+    const waitMs = fastForward
+      ? Math.min(2400, Math.round(baseDurationMs / 3))
+      : baseDurationMs;
+    const timer = window.setTimeout(() => setCreditsDone(true), waitMs);
     return () => window.clearTimeout(timer);
-  }, [ending, fastForward]);
+  }, [ending, fastForward, baseDurationMs]);
 
   if (!ending) return null;
 
-  const isDefeat = ending.title.includes('败') || ending.title.includes('死');
+  const isDefeat = ending.endingKind === 'bad' || ending.title.includes('败') || ending.title.includes('死');
   const lead = getPartyLeader(runtime?.party, useGameStore.getState().activeMod.protagonistId);
+  const lines = Array.isArray(ending.lines) ? ending.lines : [];
+  const scrollCssDur = `${Math.max(3, Math.round((fastForward ? baseDurationMs / 3 : baseDurationMs) / 1000))}s`;
+
+  const renderBody = () => (
+    <>
+      <span className="ink-seal">{ending.seal ? tMod(ending.seal) : t('终章')}</span>
+      <h2>{tMod(ending.title)}</h2>
+      {ending.summary && <p>{tMod(ending.summary)}</p>}
+      {lines.map((line, i) =>
+        line.trim() === '' ? (
+          <div key={i} className="ending-spacer" aria-hidden="true" />
+        ) : (
+          <p key={i} className="ending-credit-line">
+            {renderRichWuxiaText(tMod(line))}
+          </p>
+        )
+      )}
+      {!ending.hideDefaultStats && lead && (
+        <p>
+          {tMod(lead.name)} · {lead.level} {t('级 声望')} {lead.shengwang}　{t('道德')} {lead.pinde}　{t('同行')}{' '}
+          {runtime?.party.length ?? 1} {t('人')}
+        </p>
+      )}
+      {!ending.hideDefaultFooter && (
+        <small>{ending.footer ? tMod(ending.footer) : t('飞雪连天射白鹿 笑书神侠倚碧鸳')}</small>
+      )}
+      {ending.hideDefaultFooter && ending.footer && <small>{tMod(ending.footer)}</small>}
+    </>
+  );
 
   return (
     <section
-      className={'ink-end ' + (isDefeat ? 'ink-defeat' : '')}
+      className={'ink-end ' + (isDefeat ? 'ink-defeat' : '') + (isScroll ? ' ink-end-scroll' : '')}
       data-game-scope="ending"
       data-layer="68"
       onClick={() => {
         if (!creditsDone) setFastForward(true);
       }}
     >
-      <div className="ending-prose" data-scroll="">
-        <span className="ink-seal">{t('终章')}</span>
-        <h2>{tMod(ending.title)}</h2>
-        <p>{tMod(ending.summary)}</p>
-        {lead && (
-          <p>
-            {tMod(lead.name)} · {lead.level} {t('级 声望')} {lead.shengwang}　{t('道德')} {lead.pinde}　{t('同行')}{' '}
-            {runtime?.party.length ?? 1} {t('人')}
-          </p>
-        )}
-        <small>{t('飞雪连天射白鹿 笑书神侠倚碧鸳')}</small>
-      </div>
+      {isScroll ? (
+        <div className="ending-scroll-stage" data-scroll="">
+          <div
+            className={'ending-prose ending-scroll-track' + (creditsDone ? ' is-done' : '')}
+            style={{ ['--ending-scroll-dur' as string]: scrollCssDur }}
+          >
+            {renderBody()}
+          </div>
+        </div>
+      ) : (
+        <div className="ending-prose" data-scroll="">
+          {renderBody()}
+        </div>
+      )}
       {!creditsDone && !fastForward ? (
-        <button className="ink-btn" data-default>
-          {t('加速显示')}
-          <KeyHint keyName="Space" action="accept" />
-        </button>
+        <div className="ink-actions">
+          <button
+            className="ink-btn"
+            data-default
+            onClick={(e) => {
+              e.stopPropagation();
+              setFastForward(true);
+            }}
+          >
+            {t('加速显示')}
+            <KeyHint keyName="Space" action="accept" />
+          </button>
+        </div>
       ) : (
         <div className="ink-actions">
           {!ending.returnToTitleOnly && (
-            <button className="ink-primary" data-default onClick={() => ending.resolve()}>
+            <button
+              className="ink-primary"
+              data-default
+              onClick={(e) => {
+                e.stopPropagation();
+                ending.resolve();
+              }}
+            >
               {t('继续江湖')}
             </button>
           )}
           <button
             className={ending.returnToTitleOnly ? 'ink-primary' : 'ink-btn'}
             data-default={ending.returnToTitleOnly ? true : undefined}
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
               ending.resolve();
               exitToTitle();
             }}
@@ -576,7 +633,7 @@ export const BattleSelectRoleModal: React.FC = () => {
   const canSelectNone =
     pendingBattleSelect.maxSize > 1 || pendingBattleSelect.requiredIds.length === 0;
   const minSelected = minSelectedForCmd;
-  const showOrder = Boolean(config?.keepSelectionOrder || config?.reorderParty);
+  const showOrder = config?.keepSelectionOrder !== false || Boolean(config?.reorderParty);
 
   const toggle = (cid: string) => {
     if (reqSet.has(cid) || lockedReasons.has(cid)) return;

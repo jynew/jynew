@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerAssetCacheInvalidator } from '../../assets/assetResolver';
 import type { ModelStyle } from '../../core/schema/modSchema';
 import type { Jyx2VfxPrefabDef } from '../../core/vfx/jyx2VfxTypes';
 import {
@@ -18,6 +19,7 @@ export type ThumbnailPreset = 'prop' | 'character';
 
 interface QueueItem {
   key: string;
+  gen: number;
   renderFn: () => Promise<string | null>;
   resolve: (dataUrl: string | null) => void;
 }
@@ -29,6 +31,7 @@ const thumbCache = new Map<string, string>();
 const inflightMap = new Map<string, Promise<string | null>>();
 const queue: QueueItem[] = [];
 let processing = false;
+let cacheGeneration = 0;
 
 let sharedRenderer: THREE.WebGLRenderer | null = null;
 let sharedScene: THREE.Scene | null = null;
@@ -183,10 +186,10 @@ async function drainQueue(): Promise<void> {
       }
       try {
         const result = await item.renderFn();
-        if (result) {
+        if (result && item.gen === cacheGeneration) {
           cacheSet(item.key, result);
         }
-        item.resolve(result);
+        item.resolve(item.gen === cacheGeneration ? result : null);
       } catch {
         item.resolve(null);
       }
@@ -205,14 +208,42 @@ export function getCachedModelThumbnail(
   return thumbCache.get(`model::${preset}::${url}`) ?? null;
 }
 
+function thumbKeyMatchesUrl(key: string, rawUrl: string, normUrl: string): boolean {
+  if (key.includes(rawUrl) || key.includes(normUrl)) return true;
+  try {
+    const decoded = decodeURIComponent(key);
+    if (decoded.includes(rawUrl) || decoded.includes(normUrl)) return true;
+  } catch {
+    // ignore malformed URI sequences
+  }
+  return false;
+}
+
 export function invalidateThumbnailCache(url?: string): void {
+  cacheGeneration++;
   if (!url) {
     thumbCache.clear();
+    inflightMap.clear();
+    for (const item of queue.splice(0, queue.length)) {
+      item.resolve(null);
+    }
     return;
   }
+  const norm = url.trim().split(/[?#]/)[0].replace(/\\/g, '/').replace(/^\.\//, '');
   for (const key of Array.from(thumbCache.keys())) {
-    if (key.includes(url)) {
+    if (thumbKeyMatchesUrl(key, url, norm)) {
       thumbCache.delete(key);
+    }
+  }
+  for (const key of Array.from(inflightMap.keys())) {
+    if (thumbKeyMatchesUrl(key, url, norm)) {
+      inflightMap.delete(key);
+    }
+  }
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (thumbKeyMatchesUrl(queue[i].key, url, norm)) {
+      const [removed] = queue.splice(i, 1);
+      removed.resolve(null);
     }
   }
 }
@@ -228,9 +259,11 @@ export function requestModelThumbnail(
   const pending = inflightMap.get(key);
   if (pending) return pending;
 
+  const gen = cacheGeneration;
   const p = new Promise<string | null>((resolve) => {
     queue.push({
       key,
+      gen,
       renderFn: async () => {
         const { root } = await loadNativeModelAsset(url);
         root.traverse((obj) => {
@@ -246,12 +279,16 @@ export function requestModelThumbnail(
     });
     void drainQueue();
   }).finally(() => {
-    inflightMap.delete(key);
+    if (inflightMap.get(key) === p) {
+      inflightMap.delete(key);
+    }
   });
 
   inflightMap.set(key, p);
   return p;
 }
+
+registerAssetCacheInvalidator(invalidateThumbnailCache);
 
 export function requestModelStyleThumbnail(style: ModelStyle): Promise<string | null> {
   if (style === 'none') return Promise.resolve(null);
@@ -261,9 +298,11 @@ export function requestModelStyleThumbnail(style: ModelStyle): Promise<string | 
   const pending = inflightMap.get(key);
   if (pending) return pending;
 
+  const gen = cacheGeneration;
   const p = new Promise<string | null>((resolve) => {
     queue.push({
       key,
+      gen,
       renderFn: async () => {
         const rig = createCharacterRig(style, 0x38bdf8);
         rig.ringMesh.visible = false;
@@ -279,6 +318,8 @@ export function requestModelStyleThumbnail(style: ModelStyle): Promise<string | 
   inflightMap.set(key, p);
   return p;
 }
+
+registerAssetCacheInvalidator(invalidateThumbnailCache);
 
 // ============================================================================
 // Battle VFX Typical Peak-Frame Thumbnail Renderer (Shared Offscreen Context)
@@ -521,17 +562,23 @@ export function requestVfxThumbnail(prefabId: string): Promise<string | null> {
   const pending = inflightMap.get(key);
   if (pending) return pending;
 
+  const gen = cacheGeneration;
   const p = new Promise<string | null>((resolve) => {
     queue.push({
       key,
+      gen,
       renderFn: () => renderVfxTypicalFrame(prefabId),
       resolve,
     });
     void drainQueue();
   }).finally(() => {
-    inflightMap.delete(key);
+    if (inflightMap.get(key) === p) {
+      inflightMap.delete(key);
+    }
   });
 
   inflightMap.set(key, p);
   return p;
 }
+
+registerAssetCacheInvalidator(invalidateThumbnailCache);

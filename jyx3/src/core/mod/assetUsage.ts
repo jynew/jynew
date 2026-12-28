@@ -83,6 +83,16 @@ export function findAssetReferences(
         hits.push({ section: t('场景'), entityId: sc.id, label: `${sc.name} / ${ch.name}`, field: t('宝箱 3D') });
       }
     }
+    for (const fl of sc.foliage?.layers ?? []) {
+      if (matchesStr(fl.gltfUrl)) {
+        hits.push({
+          section: t('场景'),
+          entityId: sc.id,
+          label: `${sc.name} / ${fl.speciesId}`,
+          field: t('散布植被 3D 模型'),
+        });
+      }
+    }
   }
 
   for (const ch of mod.characters) {

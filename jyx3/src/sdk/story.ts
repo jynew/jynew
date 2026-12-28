@@ -155,7 +155,7 @@ export interface StoryContext {
   screenVignette: (on: boolean) => void;
   openScene: (sceneId: number) => Promise<void>;
   openAllScene: () => void;
-  showEndScene: () => Promise<void>;
+  showEndScene: (opts?: import('./types').ShowEndSceneOptions) => Promise<void>;
   backToMainMenu: () => void;
   dead: () => void;
   askSoftStar: () => Promise<void>;
@@ -488,10 +488,10 @@ export function createStoryContext(
       await host.openScene(Number(resolved.sceneId) || 0);
     },
     openAllScene: () => host.openAllScene(),
-    showEndScene: async () => {
-      const resolved = runBridge('bridge.showEndScene', {}, (c) => c);
+    showEndScene: async (opts) => {
+      const resolved = runBridge('bridge.showEndScene', { options: opts }, (c) => c);
       if ((resolved as { cancel?: boolean }).cancel) return;
-      await host.showEndScene();
+      await host.showEndScene((resolved as { options?: import('./types').ShowEndSceneOptions }).options ?? opts);
     },
     backToMainMenu: () => host.backToMainMenu(),
     dead: () => {

@@ -9,9 +9,40 @@ import {
   type OfflineCopyResult,
   type OfflineCopySummary,
 } from '../core/store/offlineCopy';
+import { getLocale } from '../core/i18n';
 import { getAppBasePath, withBasePath } from './basePath';
 import type { ModLoadMode } from './modLoadMode';
 import { isTauriRuntime } from './storage';
+
+function isTouchMobileClient(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+    navigator.userAgent || ''
+  );
+}
+
+/**
+ * Skips non-active language bundles (all clients) and heavy desktop-only editor chunks
+ * (Monaco / AG Grid / STUDIO showcase shots) on mobile touch clients so offline downloads stay lean.
+ */
+export function shouldSkipOfflineAssetForDevice(relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, '/');
+  const localeMatch = /^assets\/(en|ja|ko|zh-TW)-[A-Za-z0-9_-]+\.js$/i.exec(norm);
+  if (localeMatch && localeMatch[1].toLowerCase() !== getLocale().toLowerCase()) {
+    return true;
+  }
+  if (isTouchMobileClient()) {
+    if (
+      /^assets\/(?:EditorShell|Monaco|ag-grid|DataConfigHubPanel|SceneEditorPanel|EventGraphEditor|StudioShowcaseModal|HandbookModal)[.-]/i.test(
+        norm
+      ) ||
+      /^assets\/studio-shots\//i.test(norm)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Browser side of the web offline copies (see `core/store/offlineCopy.ts`): registers the
@@ -102,12 +133,20 @@ export async function installWebOfflineCopy(
   try {
     await ensureWorker();
     await writeServing(true);
+    // Ask browser to retain offline caches across low-storage sweeps on iOS/Android.
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      void navigator.storage.persist().catch(() => {});
+    }
   } catch (err) {
     // Without the worker nothing could serve the copy, so downloading it would be wasted.
     console.warn('[JYX3] offline copy worker unavailable', err);
     return { status: 'unsupported', error: err instanceof Error ? err.message : String(err) };
   }
-  return installOfflineCopy({ ...opts, deps: { caches, fetch: window.fetch.bind(window) } });
+  return installOfflineCopy({
+    ...opts,
+    skipFile: opts.skipFile ?? shouldSkipOfflineAssetForDevice,
+    deps: { caches, fetch: window.fetch.bind(window) },
+  });
 }
 
 export async function listWebOfflineCopies(): Promise<{ copies: OfflineCopySummary[]; storedBytes: number }> {

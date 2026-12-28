@@ -116,7 +116,15 @@ export type AiAttachment =
 
 export type AiChatMessage =
   | { role: 'user'; content: string; attachments?: AiAttachment[] }
-  | { role: 'assistant'; content: string; toolCalls?: AiToolCall[] }
+  | {
+      role: 'assistant';
+      content: string;
+      toolCalls?: AiToolCall[];
+      /** Reasoning trace returned by OpenAI-compatible thinking models (DeepSeek / Kimi / Qwen / MiniMax). */
+      reasoningContent?: string;
+      /** Verbatim Anthropic thinking / redacted_thinking blocks required across tool-use turns. */
+      thinkingBlocks?: Array<Record<string, unknown>>;
+    }
   | { role: 'tool'; toolCallId: string; name: string; content: string };
 
 export interface AiToolDefinition {
@@ -142,6 +150,8 @@ export interface AiCompletionRequest {
 export interface AiCompletionResult {
   text: string;
   toolCalls: AiToolCall[];
+  reasoningContent?: string;
+  thinkingBlocks?: Array<Record<string, unknown>>;
   usage?: { inputTokens?: number; outputTokens?: number };
 }
 
@@ -295,6 +305,9 @@ export function buildOpenAiRequestBody(model: string, req: AiCompletionRequest):
       }
     } else if (m.role === 'assistant') {
       const out: Record<string, unknown> = { role: 'assistant', content: m.content || null };
+      if (m.reasoningContent !== undefined) {
+        out.reasoning_content = m.reasoningContent;
+      }
       if (m.toolCalls?.length) {
         out.tool_calls = m.toolCalls.map((tc) => ({
           id: tc.id,
@@ -322,6 +335,7 @@ export function parseOpenAiResponse(json: unknown): AiCompletionResult {
     choices?: Array<{
       message?: {
         content?: string | Array<{ type?: string; text?: string }> | null;
+        reasoning_content?: string | null;
         tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: unknown } }>;
       };
     }>;
@@ -359,9 +373,14 @@ export function parseOpenAiResponse(json: unknown): AiCompletionResult {
       ...(raw !== undefined ? { rawArguments: raw } : {}),
     };
   });
+  const reasoningContent =
+    typeof msg.reasoning_content === 'string' && msg.reasoning_content.length > 0
+      ? msg.reasoning_content
+      : undefined;
   return {
     text,
     toolCalls,
+    ...(reasoningContent !== undefined ? { reasoningContent } : {}),
     usage: root.usage
       ? { inputTokens: root.usage.prompt_tokens, outputTokens: root.usage.completion_tokens }
       : undefined,
@@ -398,11 +417,16 @@ export function buildAnthropicRequestBody(model: string, req: AiCompletionReques
       }
       push('user', { type: 'text', text: formatUserTextWithAttachments(m.content, m.attachments) });
     } else if (m.role === 'assistant') {
+      for (const tb of m.thinkingBlocks ?? []) {
+        push('assistant', tb);
+      }
       if (m.content) push('assistant', { type: 'text', text: m.content });
       for (const tc of m.toolCalls ?? []) {
         push('assistant', { type: 'tool_use', id: tc.id, name: tc.name, input: tc.arguments });
       }
-      if (!m.content && !m.toolCalls?.length) push('assistant', { type: 'text', text: '…' });
+      if (!m.thinkingBlocks?.length && !m.content && !m.toolCalls?.length) {
+        push('assistant', { type: 'text', text: '…' });
+      }
     } else {
       push('user', { type: 'tool_result', tool_use_id: m.toolCallId, content: m.content });
     }
@@ -431,7 +455,7 @@ export function buildAnthropicRequestBody(model: string, req: AiCompletionReques
 
 export function parseAnthropicResponse(json: unknown): AiCompletionResult {
   const root = (json ?? {}) as {
-    content?: Array<{ type?: string; text?: string; id?: string; name?: string; input?: unknown }>;
+    content?: Array<Record<string, unknown> & { type?: string; text?: string; id?: string; name?: string; input?: unknown }>;
     usage?: { input_tokens?: number; output_tokens?: number };
   };
   if (!Array.isArray(root.content)) {
@@ -439,8 +463,11 @@ export function parseAnthropicResponse(json: unknown): AiCompletionResult {
   }
   let text = '';
   const toolCalls: AiToolCall[] = [];
+  const thinkingBlocks: Array<Record<string, unknown>> = [];
   for (const block of root.content) {
-    if (block.type === 'text' && block.text) {
+    if (block.type === 'thinking' || block.type === 'redacted_thinking') {
+      thinkingBlocks.push({ ...block });
+    } else if (block.type === 'text' && block.text) {
       text += block.text;
     } else if (block.type === 'tool_use') {
       const { args, raw } = parseArgs(block.input);
@@ -455,6 +482,7 @@ export function parseAnthropicResponse(json: unknown): AiCompletionResult {
   return {
     text,
     toolCalls,
+    ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
     usage: root.usage
       ? { inputTokens: root.usage.input_tokens, outputTokens: root.usage.output_tokens }
       : undefined,

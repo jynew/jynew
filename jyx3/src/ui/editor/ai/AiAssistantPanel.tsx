@@ -769,6 +769,8 @@ export const AiAssistantPanel: React.FC = () => {
   useLocale();
   const entries = useAiAssistantStore((s) => s.entries);
   const running = useAiAssistantStore((s) => s.running);
+  const stepProgress = useAiAssistantStore((s) => s.stepProgress);
+  const canContinue = useAiAssistantStore((s) => s.canContinue);
   const settings = useAiAssistantStore((s) => s.settings);
   const settingsOpen = useAiAssistantStore((s) => s.settingsOpen);
   const historyOpen = useAiAssistantStore((s) => s.historyOpen);
@@ -785,6 +787,7 @@ export const AiAssistantPanel: React.FC = () => {
   const newTask = useAiAssistantStore((s) => s.newTask);
   const deleteTask = useAiAssistantStore((s) => s.deleteTask);
   const send = useAiAssistantStore((s) => s.send);
+  const continueTask = useAiAssistantStore((s) => s.continueTask);
   const stop = useAiAssistantStore((s) => s.stop);
   const clearConversation = useAiAssistantStore((s) => s.clearConversation);
 
@@ -1075,7 +1078,25 @@ export const AiAssistantPanel: React.FC = () => {
         {running && (
           <div className="flex items-center gap-1.5 text-[11px] text-stone-400" data-testid="ai-thinking">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
-            {tr('AI 正在思考…')}
+            {stepProgress
+              ? tr('AI 正在执行（第 {current}/{max} 步）…', {
+                  current: stepProgress.current,
+                  max: stepProgress.max,
+                })
+              : tr('AI 正在思考…')}
+          </div>
+        )}
+        {!running && canContinue && (
+          <div className="flex items-center justify-end pt-1">
+            <button
+              type="button"
+              data-testid="ai-continue-btn"
+              onClick={() => void continueTask()}
+              className="flex items-center gap-1 rounded-md border border-amber-500/60 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+            >
+              <ListRestart className="h-3.5 w-3.5" />
+              {tr('继续执行')}
+            </button>
           </div>
         )}
       </div>

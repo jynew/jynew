@@ -128,7 +128,7 @@ const vertexShader = /* glsl */ `
 const fragmentShader = /* glsl */ `
   uniform int uEffect;
   uniform sampler2D uMap;
-  uniform float uHasMap, uMapTiles;
+  uniform float uHasMap, uMapTiles, uMapRatio;
   varying vec2 vUv;
   varying float vLife, vFade, vSeed;
 
@@ -154,8 +154,9 @@ const fragmentShader = /* glsl */ `
 
     // Snow settle & melt.
     float env = smoothstep(0.0, 0.12, vLife) * (1.0 - smoothstep(0.55, 1.0, vLife));
-    if (uHasMap > 0.5) {
-      float tile = floor(vSeed * max(1.0, uMapTiles));
+    if (uHasMap > 0.5 && vSeed < uMapRatio) {
+      float subSeed = clamp(vSeed / max(0.001, uMapRatio), 0.0, 0.9999);
+      float tile = floor(subSeed * max(1.0, uMapTiles));
       vec2 uv = vec2((tile + vUv.x) / max(1.0, uMapTiles), vUv.y);
       vec4 tex = texture2D(uMap, uv);
       float alpha = tex.a * env * 0.88 * vFade;
@@ -240,6 +241,7 @@ export class WeatherGroundDecals extends THREE.InstancedMesh<THREE.PlaneGeometry
         uMap: { value: null },
         uHasMap: { value: 0 },
         uMapTiles: { value: 1 },
+        uMapRatio: { value: 1 },
       },
       vertexShader,
       fragmentShader,
@@ -292,9 +294,10 @@ export class WeatherGroundDecals extends THREE.InstancedMesh<THREE.PlaneGeometry
     }
   }
 
-  setTexture(spec?: string | string[] | null, scale = 1): void {
+  setTexture(spec?: string | string[] | null, scale = 1, ratio = 1): void {
     const u = this.material.uniforms;
     u.uSizeScale.value = Number.isFinite(scale) && scale > 0 ? Math.max(0.2, Math.min(5, scale)) : 1;
+    u.uMapRatio.value = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 1;
     const rawList = (Array.isArray(spec) ? spec : spec ? [spec] : [])
       .map((s) => String(s ?? '').trim())
       .filter(Boolean);

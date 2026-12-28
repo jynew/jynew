@@ -26,7 +26,8 @@ import type {
   Jyx2SceneMeta,
   ScreenLabelItem,
 } from '../core/types';
-import type { ItemDef, SkillCategory, SkillDef, SkillVfxConfig } from '../../core/schema/modSchema';
+import type { ItemDef, SceneLight, SkillCategory, SkillDef, SkillVfxConfig } from '../../core/schema/modSchema';
+import { extractPunctualLightsFromObject } from '../core/glbLights';
 import { getEffectiveStats } from '../../core/rpg/roleLogic';
 import { loadNativeCharacter } from '../character/CharacterAnimator';
 import {
@@ -40,7 +41,10 @@ import {
   loadModVfxCatalog,
   preloadJyx2VfxPrefabAssets,
 } from './Jyx2VfxPlayer';
-import { resolveEffectiveWeaponCode } from '../../core/battle/jyx2WeaponTypes';
+import {
+  resolveEffectiveWeaponCode,
+  resolveWeaponMountFromCatalog,
+} from '../../core/battle/jyx2WeaponTypes';
 import {
   applyNativeWuxiaMaterials,
   collectGroundFoliageMaterials,
@@ -119,6 +123,15 @@ interface GhostShadowEmitter {
   ghostLife: number;
 }
 
+const _snapBonePool: THREE.Matrix4[] = [];
+const _snapTmpMat = new THREE.Matrix4();
+const _snapBaseP = new THREE.Vector3();
+const _snapTmpP = new THREE.Vector3();
+const _snapAccP = new THREE.Vector3();
+const _snapBaseN = new THREE.Vector3();
+const _snapTmpN = new THREE.Vector3();
+const _snapAccN = new THREE.Vector3();
+
 function bakeMeshSnapshotGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
   const srcGeo = mesh.geometry;
   const skinned = mesh as THREE.SkinnedMesh;
@@ -138,28 +151,19 @@ function bakeMeshSnapshotGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
       const outNorm = normAttr ? new Float32Array(vCount * 3) : null;
 
       const boneCount = skinned.skeleton.bones.length;
-      const boneMats: THREE.Matrix4[] = new Array(boneCount);
-      const tmpMat = new THREE.Matrix4();
+      while (_snapBonePool.length < boneCount) _snapBonePool.push(new THREE.Matrix4());
       for (let b = 0; b < boneCount; b++) {
-        const m = new THREE.Matrix4();
-        tmpMat.multiplyMatrices(skinned.skeleton.bones[b].matrixWorld, skinned.skeleton.boneInverses[b]);
-        m.multiplyMatrices(skinned.bindMatrixInverse, tmpMat).multiply(skinned.bindMatrix);
-        boneMats[b] = m;
+        const m = _snapBonePool[b];
+        _snapTmpMat.multiplyMatrices(skinned.skeleton.bones[b].matrixWorld, skinned.skeleton.boneInverses[b]);
+        m.multiplyMatrices(skinned.bindMatrixInverse, _snapTmpMat).multiply(skinned.bindMatrix);
       }
 
-      const baseP = new THREE.Vector3();
-      const tmpP = new THREE.Vector3();
-      const accP = new THREE.Vector3();
-      const baseN = new THREE.Vector3();
-      const tmpN = new THREE.Vector3();
-      const accN = new THREE.Vector3();
-
       for (let i = 0; i < vCount; i++) {
-        baseP.fromBufferAttribute(posAttr, i);
-        accP.set(0, 0, 0);
+        _snapBaseP.fromBufferAttribute(posAttr, i);
+        _snapAccP.set(0, 0, 0);
         if (outNorm && normAttr) {
-          baseN.fromBufferAttribute(normAttr, i);
-          accN.set(0, 0, 0);
+          _snapBaseN.fromBufferAttribute(normAttr, i);
+          _snapAccN.set(0, 0, 0);
         }
         const i0 = skinIdxAttr.getX(i);
         const i1 = skinIdxAttr.getY(i);
@@ -169,28 +173,35 @@ function bakeMeshSnapshotGeometry(mesh: THREE.Mesh): THREE.BufferGeometry {
         const w1 = skinWtAttr.getY(i);
         const w2 = skinWtAttr.getZ(i);
         const w3 = skinWtAttr.getW(i);
-        const idxs = [i0, i1, i2, i3];
-        const wts = [w0, w1, w2, w3];
-
-        for (let k = 0; k < 4; k++) {
-          const w = wts[k];
-          if (w === 0) continue;
-          const m = boneMats[idxs[k]];
-          if (!m) continue;
-          accP.addScaledVector(tmpP.copy(baseP).applyMatrix4(m), w);
-          if (outNorm) {
-            accN.addScaledVector(tmpN.copy(baseN).transformDirection(m), w);
-          }
+        if (w0 !== 0 && i0 < boneCount) {
+          const m = _snapBonePool[i0];
+          _snapAccP.addScaledVector(_snapTmpP.copy(_snapBaseP).applyMatrix4(m), w0);
+          if (outNorm) _snapAccN.addScaledVector(_snapTmpN.copy(_snapBaseN).transformDirection(m), w0);
         }
-        outPos[i * 3] = accP.x;
-        outPos[i * 3 + 1] = accP.y;
-        outPos[i * 3 + 2] = accP.z;
+        if (w1 !== 0 && i1 < boneCount) {
+          const m = _snapBonePool[i1];
+          _snapAccP.addScaledVector(_snapTmpP.copy(_snapBaseP).applyMatrix4(m), w1);
+          if (outNorm) _snapAccN.addScaledVector(_snapTmpN.copy(_snapBaseN).transformDirection(m), w1);
+        }
+        if (w2 !== 0 && i2 < boneCount) {
+          const m = _snapBonePool[i2];
+          _snapAccP.addScaledVector(_snapTmpP.copy(_snapBaseP).applyMatrix4(m), w2);
+          if (outNorm) _snapAccN.addScaledVector(_snapTmpN.copy(_snapBaseN).transformDirection(m), w2);
+        }
+        if (w3 !== 0 && i3 < boneCount) {
+          const m = _snapBonePool[i3];
+          _snapAccP.addScaledVector(_snapTmpP.copy(_snapBaseP).applyMatrix4(m), w3);
+          if (outNorm) _snapAccN.addScaledVector(_snapTmpN.copy(_snapBaseN).transformDirection(m), w3);
+        }
+        outPos[i * 3] = _snapAccP.x;
+        outPos[i * 3 + 1] = _snapAccP.y;
+        outPos[i * 3 + 2] = _snapAccP.z;
         if (outNorm) {
-          if (accN.lengthSq() > 1e-8) accN.normalize();
-          else accN.set(0, 1, 0);
-          outNorm[i * 3] = accN.x;
-          outNorm[i * 3 + 1] = accN.y;
-          outNorm[i * 3 + 2] = accN.z;
+          if (_snapAccN.lengthSq() > 1e-8) _snapAccN.normalize();
+          else _snapAccN.set(0, 1, 0);
+          outNorm[i * 3] = _snapAccN.x;
+          outNorm[i * 3 + 1] = _snapAccN.y;
+          outNorm[i * 3 + 2] = _snapAccN.z;
         }
       }
 
@@ -325,6 +336,7 @@ export class BattleStageRenderer {
   private terrainMeshes: THREE.Mesh[] = [];
   private surfaceHeightField: TerrainHeightField | null = null;
   private groundFoliageMaterials: THREE.Material[] = [];
+  private embeddedLights: SceneLight[] = [];
   private fixtures?: SceneFixtures;
 
   public getTerrainMeshes(): THREE.Mesh[] {
@@ -520,7 +532,8 @@ export class BattleStageRenderer {
         fixtures?: SceneFixtures,
         terrainMeshes?: THREE.Mesh[],
         surfaceHeightField?: TerrainHeightField | null,
-        groundFoliageMaterials?: THREE.Material[]
+        groundFoliageMaterials?: THREE.Material[],
+        embeddedLights?: SceneLight[]
       ) => void;
       onWarmupShaders?: () => Promise<void> | void;
     } = {}
@@ -585,7 +598,8 @@ export class BattleStageRenderer {
           this.fixtures,
           this.terrainMeshes,
           this.surfaceHeightField,
-          this.groundFoliageMaterials
+          this.groundFoliageMaterials,
+          this.embeddedLights
         );
         await opts.onWarmupShaders?.();
         if (this.loadSeq !== seq) return;
@@ -615,6 +629,10 @@ export class BattleStageRenderer {
       this.loadedSceneUrl = gltfUrl;
       this.loadedMeta = meta;
       const bRoot = gltf.scene;
+      this.embeddedLights = extractPunctualLightsFromObject(bRoot, {
+        strip: true,
+        sourceGltfUrl: gltfUrl,
+      });
       repairUnskinnedSkinNodes(bRoot);
       let terrainMesh: THREE.Mesh | null = null;
       const terrainMeshes: THREE.Mesh[] = [];
@@ -759,7 +777,8 @@ export class BattleStageRenderer {
         this.fixtures,
         this.terrainMeshes,
         this.surfaceHeightField,
-        this.groundFoliageMaterials
+        this.groundFoliageMaterials,
+        this.embeddedLights
       );
 
       await this.awaitPendingUnits(seq, 6000);
@@ -895,6 +914,20 @@ export class BattleStageRenderer {
             for (const m of Object.values(cat.byCharacterId?.[u.role.characterId] ?? {})) extraIds.add(m.weaponId);
             for (const m of Object.values(roleMounts ?? {})) extraIds.add(m.weaponId);
             for (const m of Object.values(modelMounts ?? {})) extraIds.add(m.weaponId);
+            // Also preload default weapons required by each participant's learned skills (e.g. 五轮大法 weaponCode=3)
+            for (const learned of u.role.skills) {
+              const sk = this.skills.get(learned.skillId);
+              if (!sk) continue;
+              const code = resolveEffectiveWeaponCode(sk.weaponCode, sk.category);
+              if (!code) continue;
+              const resolvedMount = resolveWeaponMountFromCatalog(cat, code, {
+                characterId: u.role.characterId,
+                roleName: rName,
+                modelUrl: cInfo?.gltfUrl,
+              });
+              const wid = resolvedMount?.weaponId ?? cat.defaults[String(code)];
+              if (wid) extraIds.add(wid);
+            }
           }
         }
         await preloadBattleWeapons(extraIds);
@@ -905,8 +938,8 @@ export class BattleStageRenderer {
         });
       this.pendingUnitLoads.add(weaponPreloadPromise);
 
-      // Background-preload heavy 3D/dragon VFX FBXs used by this battle's participants so the
-      // very first cast of dragon skills (降龙十八掌 / 擒龙功 / 潜龙功) has zero download/parse hitch.
+      // Background-preload ALL VFX textures, flipbooks, and 3D meshes used by this battle's participants
+      // so the very first cast of skills like 九阳神功 / 五轮大法 / 降龙十八掌 has zero download/decode hitch.
       const skillIdsInBattle = new Set<string>();
       for (const u of state.units) {
         for (const learned of u.role.skills) skillIdsInBattle.add(learned.skillId);
@@ -922,7 +955,7 @@ export class BattleStageRenderer {
               const pid = layer?.prefabId;
               if (!pid || prefabsToWarm.has(pid)) continue;
               const def = getCachedJyx2VfxPrefab(pid);
-              if (def?.meshes && def.meshes.length > 0) {
+              if (def) {
                 prefabsToWarm.set(pid, def);
               }
             }
@@ -997,8 +1030,25 @@ export class BattleStageRenderer {
         if (effectiveGltf) {
           const targetEntry = entry;
           const bId = state.battleId;
+          // If mobile network takes >1.2s to deliver the character GLB, reveal the procedural rig
+          // placeholder so units are never invisible floating HP bars, then swap seamlessly on arrival.
+          const fallbackTimer =
+            typeof window !== 'undefined'
+              ? window.setTimeout(() => {
+                  if (
+                    this.state?.battleId === bId &&
+                    this.units.get(unit.unitId) === targetEntry &&
+                    targetEntry.hasPendingGltf &&
+                    !targetEntry.gltf &&
+                    targetEntry.alive
+                  ) {
+                    targetEntry.rig.group.visible = true;
+                  }
+                }, 1200)
+              : null;
           const loadPromise = loadNativeCharacter(effectiveGltf, ringColor, { battle: true, maxAnisotropy: this.maxAnisotropy })
             .then(async (handle) => {
+              if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
               if (this.state?.battleId !== bId || this.units.get(unit.unitId) !== targetEntry) {
                 disposeObjectSubtree(handle.group);
                 return;
@@ -1030,12 +1080,14 @@ export class BattleStageRenderer {
               }
             })
             .catch(() => {
+              if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
               targetEntry.hasPendingGltf = false;
               if (this.state?.battleId === bId) {
                 targetEntry.rig.group.visible = targetEntry.alive || targetEntry.deathTimer > 0;
               }
             })
             .finally(() => {
+              if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
               this.pendingUnitLoads.delete(loadPromise);
             });
           this.pendingUnitLoads.add(loadPromise);
@@ -1222,14 +1274,21 @@ export class BattleStageRenderer {
       });
       sampledCenterFloorY = this.sampleFloor(centerWorld.x, centerWorld.y, centerWorld.z);
     }
-    const targets = req.cells.map((c) => {
-      const wp = gridToWorld(this.state!.grid, c);
+    const resolveCellY = (c: GridCoord, wp: { x: number; y: number; z: number }): number => {
+      const cachedTile = this.tiles.get(gridKey(c.col, c.row));
+      const baseY = cachedTile?.userData?.baseY;
+      if (typeof baseY === 'number' && Number.isFinite(baseY)) {
+        return baseY - 0.055;
+      }
       const fy =
         sampledCenterFloorY !== undefined
           ? sampledCenterFloorY
           : this.sampleFloor(wp.x, wp.y, wp.z);
-      const finalY = fy !== null && Math.abs(fy - wp.y) <= 0.75 ? fy : wp.y;
-      return new THREE.Vector3(wp.x, finalY, wp.z);
+      return fy !== null && Math.abs(fy - wp.y) <= 0.75 ? fy : wp.y;
+    };
+    const targets = req.cells.map((c) => {
+      const wp = gridToWorld(this.state!.grid, c);
+      return new THREE.Vector3(wp.x, resolveCellY(c, wp), wp.z);
     });
     const center =
       targets.length > 0
@@ -1239,9 +1298,7 @@ export class BattleStageRenderer {
     let fromWorld: THREE.Vector3 | undefined;
     if (req.fromCell) {
       const fp = gridToWorld(this.state.grid, req.fromCell);
-      const fy = this.sampleFloor(fp.x, fp.y, fp.z);
-      const finalY = fy !== null && Math.abs(fy - fp.y) <= 0.75 ? fy : fp.y;
-      fromWorld = new THREE.Vector3(fp.x, finalY, fp.z);
+      fromWorld = new THREE.Vector3(fp.x, resolveCellY(req.fromCell, fp), fp.z);
     }
 
     const baseDelay = this.bySpeed(0.25, 0.14);
@@ -1287,7 +1344,7 @@ export class BattleStageRenderer {
       if (delay <= 0) this.startAttack(attacker);
 
       // GhostShadow translucent afterimage clones matching jyx2 Jyx2SkillDisplayAsset.IsGhostShadowOn
-      if (req.isGhostShadowOn) {
+      if (req.isGhostShadowOn && this.quality !== 'low') {
         const ghostColor = new THREE.Color(req.ghostShadowColor || '#38bdf8');
         const forwardVec = center
           ? center.clone().sub(attacker.rig.group.position).setY(0)
@@ -1295,6 +1352,8 @@ export class BattleStageRenderer {
         if (forwardVec.lengthSq() > 1e-4) forwardVec.normalize();
         else forwardVec.set(0, 0, 1);
         const ghostLife = Math.max(0.55, Math.min(1.1, totalDur * 0.75));
+        const maxGhosts =
+          this.quality === 'medium' ? 2 : Math.max(2, Math.round(4 * GRAPHICS_PROFILES[this.quality].particles));
         this.ghostEmitters.push({
           attacker,
           color: ghostColor,
@@ -1304,7 +1363,7 @@ export class BattleStageRenderer {
           interval: 0.16,
           nextSpawnAt: 0.08,
           spawnedCount: 0,
-          maxCount: Math.round(4 * GRAPHICS_PROFILES[this.quality].particles),
+          maxCount: maxGhosts,
           ghostLife,
         });
       }
@@ -1601,10 +1660,16 @@ export class BattleStageRenderer {
         const sourceRoot = em.attacker.gltf?.modelRoot ?? em.attacker.rig.group;
         sourceRoot.updateWorldMatrix(true, true);
         const cloneRoot = new THREE.Group();
-        const ghostMats: THREE.ShaderMaterial[] = [];
-        const depthMats: THREE.MeshBasicMaterial[] = [];
         const geos: THREE.BufferGeometry[] = [];
         const baseAlpha = Math.max(0.42, 0.85 - (em.spawnedCount - 1) * 0.12);
+        const orderBase = 10 + (em.spawnedCount - 1) * 2;
+        const sharedDepthMat = createGhostDepthMaterial(THREE.FrontSide, 'BattleGhostDepth');
+        const sharedRimMat = createGhostShadowMaterial({
+          name: 'BattleGhostShadow',
+          rimColor: em.color,
+          rimIntensity: 0.4,
+          alpha: baseAlpha,
+        });
 
         sourceRoot.traverseVisible((child) => {
           const m = child as THREE.Mesh;
@@ -1621,23 +1686,13 @@ export class BattleStageRenderer {
           geos.push(bakedGeo);
           m.updateWorldMatrix(true, false);
 
-          const orderBase = 10 + (em.spawnedCount - 1) * 2;
-          const depthMat = createGhostDepthMaterial(THREE.FrontSide, 'BattleGhostDepth');
-          depthMats.push(depthMat);
-          const dMesh = new THREE.Mesh(bakedGeo, depthMat);
+          const dMesh = new THREE.Mesh(bakedGeo, sharedDepthMat);
           dMesh.applyMatrix4(m.matrixWorld);
           dMesh.renderOrder = orderBase;
           dMesh.userData = { isJyx2GhostDepth: true };
           cloneRoot.add(dMesh);
 
-          const rimMat = createGhostShadowMaterial({
-            name: 'BattleGhostShadow',
-            rimColor: em.color,
-            rimIntensity: 0.4,
-            alpha: baseAlpha,
-          });
-          ghostMats.push(rimMat);
-          const gMesh = new THREE.Mesh(bakedGeo, rimMat);
+          const gMesh = new THREE.Mesh(bakedGeo, sharedRimMat);
           gMesh.applyMatrix4(m.matrixWorld);
           gMesh.renderOrder = orderBase + 1;
           cloneRoot.add(gMesh);
@@ -1648,13 +1703,16 @@ export class BattleStageRenderer {
           this.battleGroup.add(cloneRoot);
           this.ghostShadows.push({
             root: cloneRoot,
-            materials: ghostMats,
-            depthMaterials: depthMats,
+            materials: [sharedRimMat],
+            depthMaterials: [sharedDepthMat],
             geometries: geos,
             age: 0,
             duration: em.ghostLife,
             baseAlpha,
           });
+        } else {
+          sharedDepthMat.dispose();
+          sharedRimMat.dispose();
         }
       }
       if (em.remaining <= 0 || em.spawnedCount >= em.maxCount) {

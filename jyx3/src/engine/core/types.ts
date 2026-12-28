@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { GridCoord } from '../../core/battle/battleEngine';
 import type { TerrainBrushMode } from '../../core/editor/terrainBrush';
+import type { WaterBrushMode } from '../../core/editor/waterBrush';
 import type {
   SceneAtmosphere,
   SceneTheme,
@@ -15,7 +16,7 @@ export type RendererMode = EngineMode;
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'extreme';
 export type FrameRateMode = 'steady60' | 'high_refresh';
 export type ViewportMode = 'topdown' | 'topdown_close' | 'follow';
-export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'spawn' | 'sceneNode';
+export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'light' | 'spawn' | 'sceneNode';
 
 export interface SelectedEditorTarget {
   kind: EditorEntityKind;
@@ -49,11 +50,13 @@ export type SceneAtmosphereOverrides = SceneAtmosphere & {
   fogColor?: string;
   particleTexture?: string | string[];
   particleScale?: number;
+  particleTextureRatio?: number;
   particleGroundEffect?: WeatherGroundEffect;
   secondaryParticleMode?: SceneAtmosphere['particleMode'];
   secondaryParticleDensity?: number;
   secondaryParticleTexture?: string | string[];
   secondaryParticleScale?: number;
+  secondaryParticleTextureRatio?: number;
   secondaryParticleGroundEffect?: WeatherGroundEffect;
   groundTexture?: string;
   groundCover?: number;
@@ -158,6 +161,7 @@ export interface EditorMarqueeRect {
 export type EditorWalkablePaintMode = 'off' | 'walkable' | 'blocked' | 'erase';
 export type EditorTerrainBrushMode = TerrainBrushMode;
 export type EditorFoliageBrushMode = 'off' | 'scatter' | 'erase';
+export type EditorWaterBrushMode = WaterBrushMode;
 export type EditorGizmoMode = 'hand' | 'translate' | 'rotate' | 'scale';
 export type EditorGizmoSpace = 'world' | 'local';
 export type EditorShadingMode = 'shaded' | 'wireframe';
@@ -226,6 +230,10 @@ export interface WuxiaEngineCallbacks {
   onEditorPaintTerrain?: (pos: { x: number; y: number; z: number }, phase: 'start' | 'move') => void;
   onEditorCommitTerrain?: (edits: import('../../core/schema/modSchema').TerrainEditConfig | undefined) => void;
   onEditorCommitFoliage?: (foliage: import('../../core/schema/modSchema').SceneFoliageConfig | undefined) => void;
+  onEditorCommitWater?: (
+    water: import('../../core/schema/modSchema').SceneWaterConfig | undefined,
+    terrainEdits?: import('../../core/schema/modSchema').TerrainEditConfig | undefined
+  ) => void;
   onEditorModelError?: (entityKey: string, url: string, message: string) => void;
   onEditorContextMenu?: (info: {
     clientX: number;

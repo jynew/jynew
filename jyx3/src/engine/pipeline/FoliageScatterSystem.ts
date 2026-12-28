@@ -1,17 +1,24 @@
 /**
- * GPU-instanced scattered foliage renderer (#1545).
- * Renders each vegetation species as a single zero-collision `THREE.InstancedMesh`
- * with stylized wuxia shading, vertex wind sway, and automatic winter snow hiding
+ * GPU-instanced scattered foliage renderer (#1545, #1549).
+ * Renders built-in procedural grass/flower/shrub cards AND custom imported 3D models
+ * (`layer.gltfUrl`) as zero-collision `THREE.InstancedMesh` batches with stylized
+ * wuxia shading, vertex wind sway, and automatic winter snow hiding
  * (`mat.userData.jyx3GroundFoliage = true`).
  */
 
 import * as THREE from 'three';
 import {
+  getRuntimeAssetContextVersion,
+  isLocalModAssetPath,
+} from '../../assets/assetResolver';
+import {
   FOLIAGE_SPECIES_MAP,
   type FoliageSpeciesPreset,
 } from '../../core/editor/foliageBrush';
 import type { FoliageLayer, SceneFoliageConfig } from '../../core/schema/modSchema';
+import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
 import {
+  applyNativeWuxiaMaterials,
   patchStylizedWuxiaLambert,
   type MaterialAnimationContext,
 } from './NativeMaterialSystem';
@@ -20,6 +27,121 @@ const NOOP_RAYCAST = (): void => {};
 
 const cachedSpeciesTextures = new Map<string, THREE.CanvasTexture>();
 const cachedSpeciesGeoms = new Map<string, THREE.BufferGeometry>();
+
+interface CustomFoliageSubmeshTemplate {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  castShadow: boolean;
+}
+
+interface CustomFoliageModelTemplate {
+  submeshes: CustomFoliageSubmeshTemplate[];
+  height: number;
+}
+
+const resolvedCustomTemplates = new Map<string, CustomFoliageModelTemplate>();
+const inflightCustomTemplates = new Map<string, Promise<CustomFoliageModelTemplate | null>>();
+
+function getCustomTemplateCacheKey(gltfUrl: string): string {
+  const rev = isLocalModAssetPath(gltfUrl) ? getRuntimeAssetContextVersion() : 0;
+  return `${gltfUrl}|rev=${rev}`;
+}
+
+/**
+ * Loads and normalizes a custom 3D foliage asset (GLB/GLTF/FBX/OBJ) into baked
+ * static submesh geometries anchored flush at `(0, 0, 0)` for zero-overhead GPU instancing.
+ */
+function ensureCustomFoliageTemplate(
+  gltfUrl: string
+): Promise<CustomFoliageModelTemplate | null> {
+  const key = getCustomTemplateCacheKey(gltfUrl);
+  const existing = resolvedCustomTemplates.get(key);
+  if (existing) return Promise.resolve(existing);
+
+  const pending = inflightCustomTemplates.get(key);
+  if (pending) return pending;
+
+  const task = loadNativeModelAsset(gltfUrl)
+    .then(({ root }) => {
+      applyNativeWuxiaMaterials(root, {
+        defaultShader: 'static',
+        enableOutlines: false,
+        maxAnisotropy: 4,
+      });
+      root.updateMatrixWorld(true);
+
+      const box = new THREE.Box3().setFromObject(root);
+      const offset = new THREE.Vector3();
+      let height = 1;
+      if (!box.isEmpty()) {
+        const center = new THREE.Vector3();
+        const size = new THREE.Vector3();
+        box.getCenter(center);
+        box.getSize(size);
+        offset.set(-center.x, -box.min.y, -center.z);
+        height = Math.max(0.1, size.y);
+      }
+
+      const normMatrix = new THREE.Matrix4().makeTranslation(offset.x, offset.y, offset.z);
+      const bakedMatrix = new THREE.Matrix4();
+      const submeshes: CustomFoliageSubmeshTemplate[] = [];
+
+      root.traverse((obj) => {
+        if (!obj.visible) return;
+        if (
+          obj.userData?.isJyx2Outline ||
+          obj.userData?.isJyx2GhostDepth ||
+          obj.userData?.isShadowsOnly ||
+          obj.userData?.isJyx2Lightbeam
+        ) {
+          return;
+        }
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.geometry) return;
+
+        bakedMatrix.multiplyMatrices(normMatrix, mesh.matrixWorld);
+        const geo = mesh.geometry.clone();
+        geo.applyMatrix4(bakedMatrix);
+        if (!geo.getAttribute('normal')) {
+          geo.computeVertexNormals();
+        }
+        geo.computeBoundingSphere();
+
+        const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const firstMat = rawMats.find((m): m is THREE.Material => Boolean(m));
+        const mat = firstMat
+          ? firstMat.clone()
+          : new THREE.MeshLambertMaterial({ color: 0x5c8a47 });
+        mat.userData = {
+          ...(mat.userData ?? {}),
+          jyx2Converted: 'grass',
+          jyx3GroundFoliage: height < 2.2,
+        };
+        submeshes.push({
+          geometry: geo,
+          material: mat,
+          castShadow: height >= 1.1,
+        });
+      });
+
+      disposeObjectSubtree(root);
+      if (submeshes.length === 0) return null;
+
+      const tpl: CustomFoliageModelTemplate = { submeshes, height };
+      resolvedCustomTemplates.set(key, tpl);
+      return tpl;
+    })
+    .catch((err) => {
+      console.warn(`[FoliageScatterSystem] Failed to load custom foliage model "${gltfUrl}":`, err);
+      return null;
+    })
+    .finally(() => {
+      inflightCustomTemplates.delete(key);
+    });
+
+  inflightCustomTemplates.set(key, task);
+  return task;
+}
 
 function createProceduralFoliageTexture(preset: FoliageSpeciesPreset): THREE.CanvasTexture {
   const existing = cachedSpeciesTextures.get(preset.id);
@@ -49,7 +171,6 @@ function createProceduralFoliageTexture(preset: FoliageSpeciesPreset): THREE.Can
   const lightHex = `#${baseColor.clone().lerp(new THREE.Color('#c8e48e'), 0.32).getHexString()}`;
 
   if (preset.style === 'bush') {
-    // Layered leafy shrub dome
     const blobs: Array<[number, number, number, string]> = [
       [64, 86, 36, darkHex],
       [42, 78, 28, darkHex],
@@ -67,7 +188,6 @@ function createProceduralFoliageTexture(preset: FoliageSpeciesPreset): THREE.Can
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Tiny leaf notches around silhouette
     for (let i = 0; i < 28; i++) {
       const ang = (i / 28) * Math.PI * 2;
       const dist = 28 + (i % 3) * 7;
@@ -85,7 +205,6 @@ function createProceduralFoliageTexture(preset: FoliageSpeciesPreset): THREE.Can
       ctx.fill();
     }
   } else if (preset.style === 'fern') {
-    // Arching fern fronds radiating from base
     const fronds = [-0.85, -0.52, -0.2, 0.2, 0.52, 0.85];
     for (let f = 0; f < fronds.length; f++) {
       const lean = fronds[f];
@@ -100,7 +219,6 @@ function createProceduralFoliageTexture(preset: FoliageSpeciesPreset): THREE.Can
       ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
       ctx.stroke();
 
-      // Leaflets along frond
       for (let t = 0.18; t <= 0.92; t += 0.12) {
         const inv = 1 - t;
         const px = inv * inv * 64 + 2 * inv * t * ctrlX + t * t * tipX;
@@ -114,7 +232,6 @@ function createProceduralFoliageTexture(preset: FoliageSpeciesPreset): THREE.Can
       }
     }
   } else {
-    // Grass / tall grass / wildflower blades
     const bladeCount = preset.style === 'tall_grass' ? 13 : 16;
     for (let i = 0; i < bladeCount; i++) {
       const frac = i / Math.max(1, bladeCount - 1);
@@ -183,7 +300,7 @@ function createCrossedCardGeometry(preset: FoliageSpeciesPreset): THREE.BufferGe
   const w = preset.baseWidth;
   const h = preset.baseHeight;
   const hw = w * 0.5;
-  const planes = preset.style === 'bush' ? 3 : 3;
+  const planes = 3;
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
@@ -194,7 +311,6 @@ function createCrossedCardGeometry(preset: FoliageSpeciesPreset): THREE.BufferGe
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
     const baseV = p * 4;
-    // Slight inward tilt at top for richer overhead camera readability
     const tilt = preset.style === 'bush' ? 0.12 : 0.06;
     const x0 = -hw * ca;
     const z0 = -hw * sa;
@@ -206,7 +322,6 @@ function createCrossedCardGeometry(preset: FoliageSpeciesPreset): THREE.BufferGe
       x1 * (1 - tilt), h, z1 * (1 - tilt),
       x0 * (1 - tilt), h, z0 * (1 - tilt)
     );
-    // Soft upward-biased normals prevent harsh dark back-faces on grass tufts
     for (let k = 0; k < 4; k++) {
       normals.push(0, 1, 0);
     }
@@ -226,10 +341,13 @@ function createCrossedCardGeometry(preset: FoliageSpeciesPreset): THREE.BufferGe
 
 export class FoliageScatterSystem {
   public readonly group = new THREE.Group();
-  private layerMeshes = new Map<string, THREE.InstancedMesh>();
-  private ownedMaterials: THREE.MeshLambertMaterial[] = [];
+  private layerMeshes: THREE.InstancedMesh[] = [];
+  private ownedMaterials: THREE.Material[] = [];
   private registeredWindRefs: Array<{ uTime: { value: number }; uWindStrength: { value: number } }> = [];
   private matAnims?: MaterialAnimationContext;
+  private lastConfig: SceneFoliageConfig | null = null;
+  private disposed = false;
+  private syncSeq = 0;
 
   constructor(matAnims?: MaterialAnimationContext) {
     this.matAnims = matAnims;
@@ -250,30 +368,89 @@ export class FoliageScatterSystem {
     return this.ownedMaterials;
   }
 
-  public sync(config?: SceneFoliageConfig | null): void {
-    // Clear previous instanced meshes cleanly (textures & shared geometries stay cached)
+  private clearMeshes(): void {
     this.unregisterWindRefs();
-    for (const mesh of this.layerMeshes.values()) {
+    for (const mesh of this.layerMeshes) {
       this.group.remove(mesh);
       mesh.dispose();
     }
-    this.layerMeshes.clear();
+    this.layerMeshes = [];
     for (const mat of this.ownedMaterials) {
       mat.dispose();
     }
     this.ownedMaterials = [];
+  }
+
+  public sync(config?: SceneFoliageConfig | null): void {
+    if (this.disposed) return;
+    this.lastConfig = config ?? null;
+    const mySeq = ++this.syncSeq;
+
+    this.clearMeshes();
 
     const layers: FoliageLayer[] = config?.layers ?? [];
     if (layers.length === 0) return;
 
     const dummy = new THREE.Object3D();
     const tmpColor = new THREE.Color();
+    const missingCustomUrls = new Set<string>();
 
     for (const layer of layers) {
       if (!layer.instances?.length) continue;
+      const count = layer.instances.length;
+
+      // Custom 3D model foliage layer (#1549)
+      if (layer.gltfUrl) {
+        const key = getCustomTemplateCacheKey(layer.gltfUrl);
+        const tpl = resolvedCustomTemplates.get(key);
+        if (tpl && tpl.submeshes.length > 0) {
+          const tint = layer.colorTint ? new THREE.Color(layer.colorTint) : null;
+          for (let sIdx = 0; sIdx < tpl.submeshes.length; sIdx++) {
+            const sub = tpl.submeshes[sIdx];
+            const mat = sub.material.clone();
+            if (tint && 'color' in mat && (mat as THREE.MeshLambertMaterial).color) {
+              (mat as THREE.MeshLambertMaterial).color.multiply(tint);
+            }
+            this.ownedMaterials.push(mat);
+
+            const inst = new THREE.InstancedMesh(sub.geometry, mat, count);
+            inst.name = `ScatteredCustomFoliage_${layer.speciesId}_${sIdx}`;
+            inst.castShadow = sub.castShadow;
+            inst.receiveShadow = true;
+            inst.frustumCulled = false;
+            inst.raycast = NOOP_RAYCAST;
+            inst.userData._jyx3StaticBatch = true;
+            inst.userData.isLandscapeDetail = true;
+
+            for (let i = 0; i < count; i++) {
+              const [x, y, z, rotY, scale] = layer.instances[i];
+              dummy.position.set(x, y - 0.02, z);
+              dummy.rotation.set(0, rotY, 0);
+              const s = Math.max(0.2, Math.min(4.0, scale || 1));
+              dummy.scale.set(s, s, s);
+              dummy.updateMatrix();
+              inst.setMatrixAt(i, dummy.matrix);
+
+              const shade =
+                0.92 + ((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1 + 1) % 1 * 0.14;
+              tmpColor.setRGB(shade, shade, shade);
+              inst.setColorAt(i, tmpColor);
+            }
+            inst.instanceMatrix.needsUpdate = true;
+            if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+
+            this.group.add(inst);
+            this.layerMeshes.push(inst);
+          }
+          continue;
+        }
+        // Trigger async template load; fall through to render lightweight bush placeholder while loading
+        missingCustomUrls.add(layer.gltfUrl);
+      }
+
       const preset =
         FOLIAGE_SPECIES_MAP.get(layer.speciesId) ??
-        FOLIAGE_SPECIES_MAP.get('grass_short')!;
+        FOLIAGE_SPECIES_MAP.get(layer.gltfUrl ? 'bush_low' : 'grass_short')!;
       const geom = createCrossedCardGeometry(preset);
       const tex = createProceduralFoliageTexture(preset);
       const mat = new THREE.MeshLambertMaterial({
@@ -303,7 +480,6 @@ export class FoliageScatterSystem {
       mat.userData.jyx3GroundFoliage = true;
       this.ownedMaterials.push(mat);
 
-      const count = layer.instances.length;
       const inst = new THREE.InstancedMesh(geom, mat, count);
       inst.name = `ScatteredFoliage_${layer.speciesId}`;
       inst.castShadow = false;
@@ -322,8 +498,8 @@ export class FoliageScatterSystem {
         dummy.updateMatrix();
         inst.setMatrixAt(i, dummy.matrix);
 
-        // Subtle deterministic brightness variation per tuft (0.88..1.08)
-        const shade = 0.9 + ((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1 + 1) % 1 * 0.18;
+        const shade =
+          0.9 + ((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1 + 1) % 1 * 0.18;
         tmpColor.setRGB(shade, shade, shade);
         inst.setColorAt(i, tmpColor);
       }
@@ -331,20 +507,24 @@ export class FoliageScatterSystem {
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
 
       this.group.add(inst);
-      this.layerMeshes.set(layer.speciesId, inst);
+      this.layerMeshes.push(inst);
+    }
+
+    if (missingCustomUrls.size > 0) {
+      void Promise.all(Array.from(missingCustomUrls).map((u) => ensureCustomFoliageTemplate(u))).then(
+        (results) => {
+          if (this.disposed || this.syncSeq !== mySeq) return;
+          if (results.some(Boolean) && this.lastConfig) {
+            this.sync(this.lastConfig);
+          }
+        }
+      );
     }
   }
 
   public dispose(): void {
-    this.unregisterWindRefs();
-    for (const mesh of this.layerMeshes.values()) {
-      this.group.remove(mesh);
-      mesh.dispose();
-    }
-    this.layerMeshes.clear();
-    for (const mat of this.ownedMaterials) {
-      mat.dispose();
-    }
-    this.ownedMaterials = [];
+    this.disposed = true;
+    this.lastConfig = null;
+    this.clearMeshes();
   }
 }

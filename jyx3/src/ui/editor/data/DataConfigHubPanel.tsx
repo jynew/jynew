@@ -251,12 +251,18 @@ export const DataConfigHubPanel: React.FC = () => {
     }
   }, [activeDataTable, activeCustomTable, setActiveDataTable]);
 
-  // Reset per-table transient UI state when switching table
+  // Reset per-table transient UI state when switching table and keep viewMode valid for table kind
   useEffect(() => {
     setSearchQuery('');
     setFilterChip('all');
     setCheckedRowIds(new Set());
     setColMenuOpen(false);
+    setViewMode((prev) => {
+      if (activeDataTable.startsWith('custom:')) {
+        return prev === 'form' ? 'split' : prev;
+      }
+      return prev === 'split' ? 'form' : prev;
+    });
   }, [activeDataTable]);
 
   // Close column menu on outside pointerdown
@@ -1220,7 +1226,6 @@ export const DataConfigHubPanel: React.FC = () => {
         totalCount: mod.characters.length,
         rows,
         columns: characterColumns as unknown as SpreadsheetColumn<{ id: string }>[],
-        selectedRowId: selectedCharacterId,
         filterChips: [],
       };
     }
@@ -1236,7 +1241,6 @@ export const DataConfigHubPanel: React.FC = () => {
         totalCount: mod.skills.length,
         rows,
         columns: skillColumns as unknown as SpreadsheetColumn<{ id: string }>[],
-        selectedRowId: selectedSkillId,
         filterChips: [
           { value: 'all', label: tr('全部') },
           ...SKILL_CATEGORY_OPTIONS.map((o) => ({ value: o.value, label: tr(o.label) })),
@@ -1255,7 +1259,6 @@ export const DataConfigHubPanel: React.FC = () => {
         totalCount: mod.items.length,
         rows,
         columns: itemColumns as unknown as SpreadsheetColumn<{ id: string }>[],
-        selectedRowId: selectedItemId,
         filterChips: [
           { value: 'all', label: tr('全部') },
           ...ITEM_TYPE_OPTIONS.map((o) => ({ value: o.value, label: tr(o.label) })),
@@ -1273,7 +1276,6 @@ export const DataConfigHubPanel: React.FC = () => {
         totalCount: mod.battles.length,
         rows,
         columns: battleColumns as unknown as SpreadsheetColumn<{ id: string }>[],
-        selectedRowId: selectedBattleId,
         filterChips: [],
       };
     }
@@ -1287,7 +1289,6 @@ export const DataConfigHubPanel: React.FC = () => {
       totalCount: mod.shops.length,
       rows,
       columns: shopColumns as unknown as SpreadsheetColumn<{ id: string }>[],
-      selectedRowId: selectedShopId,
       filterChips: [],
     };
   }, [
@@ -1296,7 +1297,6 @@ export const DataConfigHubPanel: React.FC = () => {
     searchQuery,
     filterChip,
     customColumns,
-    selectedCustomRowId,
     mod.characters,
     mod.skills,
     mod.items,
@@ -1307,12 +1307,29 @@ export const DataConfigHubPanel: React.FC = () => {
     itemColumns,
     battleColumns,
     shopColumns,
+    locale,
+  ]);
+
+  const activeSelectedRowId = useMemo(() => {
+    if (activeCustomTable) {
+      return activeCustomTable.rows.some((r) => r.id === selectedCustomRowId)
+        ? selectedCustomRowId
+        : activeCustomTable.rows[0]?.id ?? '';
+    }
+    if (activeDataTable === 'characters') return selectedCharacterId;
+    if (activeDataTable === 'skills') return selectedSkillId;
+    if (activeDataTable === 'items') return selectedItemId;
+    if (activeDataTable === 'battles') return selectedBattleId;
+    return selectedShopId;
+  }, [
+    activeCustomTable,
+    activeDataTable,
+    selectedCustomRowId,
     selectedCharacterId,
     selectedSkillId,
     selectedItemId,
     selectedBattleId,
     selectedShopId,
-    locale,
   ]);
 
   const hiddenCols = useMemo(() => {
@@ -2462,7 +2479,7 @@ export const DataConfigHubPanel: React.FC = () => {
                 rows={activeMeta.rows}
                 columns={activeMeta.columns}
                 hiddenColumnKeys={hiddenCols}
-                selectedRowId={activeMeta.selectedRowId}
+                selectedRowId={activeSelectedRowId}
                 checkedRowIds={checkedRowIds}
                 quickFilterText={searchQuery}
                 showFloatingFilter={showFloatingFilter}

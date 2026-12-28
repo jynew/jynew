@@ -11,6 +11,7 @@ import {
   type BuiltinModKey,
 } from '../src/core/store/builtinModsMeta';
 import { prepareBuiltinProjects } from './builtinModProjects';
+import { deferShadowingSlotEvents } from './jyx2ImportFixups';
 import { detectAvailableBuiltinKeys, writeModAssetManifests } from './modBundleUtils';
 import { normalizeBasePath } from '../src/platform/basePath';
 import { assertReleaseMods } from './releaseMods';
@@ -91,6 +92,22 @@ async function main(): Promise<void> {
         throw new Error(
           `缺少打包所需 MOD 文件: ${target}。请先运行 "pnpm run import:jyx2" 导入。`
         );
+      }
+      if (key === 'sample') {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
+          const deferred = deferShadowingSlotEvents(
+            parsed.scenes ?? [],
+            parsed.luaScripts ?? {},
+            parsed.scripts ?? {}
+          );
+          if (deferred > 0) {
+            fs.writeFileSync(target, JSON.stringify(parsed));
+            console.log(`[JYX3 Build] 已自动修正 ${desc.jsonFile} 重叠槽位事件 ${deferred} 处`);
+          }
+        } catch {
+          // Schema validation / assertReleaseMods will catch malformed packages.
+        }
       }
     }
   }

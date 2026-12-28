@@ -18,6 +18,8 @@ export interface GraphicsProfile {
   particles: number;
   detail: number;
   pointLights: number;
+  spotLights: number;
+  customShadows: number;
 }
 
 export const GRAPHICS_PROFILES: Record<GraphicsQuality, GraphicsProfile> = {
@@ -25,25 +27,25 @@ export const GRAPHICS_PROFILES: Record<GraphicsQuality, GraphicsProfile> = {
     width: 1280, height: 720, pixelRatio: 1, mobileRatio: 1, anisotropy: 1,
     shadowSize: 0, samples: 0, bloom: false, contactSamples: 0,
     occlusionSamples: 0, shaftSteps: 0,
-    particles: 0.25, detail: 0, pointLights: 2,
+    particles: 0.25, detail: 0, pointLights: 2, spotLights: 1, customShadows: 0,
   },
   medium: {
-    width: 1600, height: 900, pixelRatio: 1.25, mobileRatio: 1.25, anisotropy: 4,
+    width: 1600, height: 900, pixelRatio: 1.25, mobileRatio: 1.0, anisotropy: 4,
     shadowSize: 1024, samples: 0, bloom: false, contactSamples: 0,
     occlusionSamples: 8, shaftSteps: 0,
-    particles: 0.5, detail: 0.35, pointLights: 4,
+    particles: 0.5, detail: 0.35, pointLights: 4, spotLights: 2, customShadows: 1,
   },
   high: {
     width: 1920, height: 1080, pixelRatio: 1.5, mobileRatio: 1.5, anisotropy: 8,
     shadowSize: 2048, samples: 4, bloom: true, contactSamples: 6,
     occlusionSamples: 12, shaftSteps: 10,
-    particles: 0.75, detail: 0.7, pointLights: 6,
+    particles: 0.75, detail: 0.7, pointLights: 6, spotLights: 4, customShadows: 2,
   },
   extreme: {
     width: 1920, height: 1080, pixelRatio: 2, mobileRatio: 1.5, anisotropy: 16,
     shadowSize: 4096, samples: 4, bloom: true, contactSamples: 12,
     occlusionSamples: 20, shaftSteps: 18,
-    particles: 1, detail: 1, pointLights: 10,
+    particles: 1, detail: 1, pointLights: 10, spotLights: 6, customShadows: 2,
   },
 };
 

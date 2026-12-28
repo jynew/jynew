@@ -35,6 +35,23 @@ export function assertReleaseMods(dist: string, keys: readonly BuiltinModKey[], 
     assert.equal(entry.packageUrl, `${base}mods/${desc.jsonFile}`);
     const packaged = read(desc.jsonFile);
     assert.equal(packaged.meta.id, entry.id);
+    if (key === 'sample' && Array.isArray(packaged.scenes)) {
+      const startScene = packaged.scenes.find((s: { id?: string }) => s.id === '0');
+      if (startScene) {
+        const openingTrig = (startScene.triggers ?? []).find(
+          (t: { id?: string; eventIndex?: number }) => t.id === 'trig_0_0_0' || t.eventIndex === 0
+        );
+        const corpse = (startScene.npcs ?? []).find((n: { id?: string }) => n.id === 'npc_0_1_0');
+        const shadowedBed = (startScene.npcs ?? []).find((n: { id?: string }) => n.id === 'npc_0_3_1');
+        assert.ok(openingTrig?.eventId, 'Sample scene 0 opening trigger must keep its opening event');
+        assert.ok(corpse, 'Sample scene 0 corpse npc_0_1_0 must exist');
+        assert.equal(
+          shadowedBed?.eventId,
+          undefined,
+          'Sample scene 0 npc_0_3_1 must not shadow npc_0_1_0 with an initial eventId'
+        );
+      }
+    }
     if (key === 'autochess') {
       const mod = readBuiltinProject(key, fileURLToPath(new URL('../', import.meta.url)));
       assert.ok(JSON.stringify(packaged) === JSON.stringify(mod), 'Stale built-in autochess package');

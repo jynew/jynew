@@ -9,6 +9,7 @@ import {
   Globe,
   Grid3X3,
   Layers,
+  Lightbulb,
   Lock,
   MapPin,
   Mountain,
@@ -29,6 +30,7 @@ import {
   resolvePropCollidable,
   type ModPackage,
   type SceneDef,
+  type SceneLightType,
   type SceneNodeOverride,
 } from '../../../core/schema/modSchema';
 import type { SelectedEditorTarget } from '../../../engine/core/types';
@@ -76,6 +78,8 @@ interface SceneInspectorPanelProps {
   onResetSceneNodeOverride: (nodePath: string) => void;
   onOpenTerrainPanel: () => void;
   onOpenBattlefieldEditor: () => void;
+  onAddSceneLight?: (type: SceneLightType) => void;
+  onExtractGlbLights?: () => void;
 }
 
 export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
@@ -104,6 +108,8 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
   onResetSceneNodeOverride,
   onOpenTerrainPanel,
   onOpenBattlefieldEditor,
+  onAddSceneLight,
+  onExtractGlbLights,
 }) => {
   useLocale();
   const [uniformPropScale, setUniformPropScale] = useState(false);
@@ -130,6 +136,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
   const selectedTrigger =
     selectedTarget?.kind === 'trigger'
       ? scene.triggers.find((t) => t.id === selectedTarget.id)
+      : undefined;
+  const selectedLight =
+    selectedTarget?.kind === 'light'
+      ? (scene.lights ?? []).find((l) => l.id === selectedTarget.id)
       : undefined;
   const isSpawnSelected = selectedTarget?.kind === 'spawn';
   const selectedSceneNodePath =
@@ -163,6 +173,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
     if (t.kind === 'trigger') {
       const trig = scene.triggers.find((x) => x.id === t.id);
       return { tag: tr('触发'), label: trig?.name ?? t.id };
+    }
+    if (t.kind === 'light') {
+      const l = (scene.lights ?? []).find((x) => x.id === t.id);
+      return { tag: tr('灯光'), label: l?.name ?? t.id };
     }
     if (t.kind === 'spawn') {
       return { tag: tr('出生点'), label: tr('玩家出生点') };
@@ -625,6 +639,80 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         </button>
                       )}
                     </div>
+                  </Field>
+                  <Field label={tr('自发光 Emissive（可选）')}>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={selectedProp.emissive || '#ffaa44'}
+                        onChange={(e) =>
+                          onMutateMod((d) => {
+                            const p = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.props.find((x) => x.id === selectedProp.id);
+                            if (p) {
+                              p.emissive = e.target.value;
+                              if (p.emissiveIntensity === undefined) p.emissiveIntensity = 1.5;
+                            }
+                          })
+                        }
+                        className="h-7 w-10 rounded border border-stone-700 bg-stone-950"
+                      />
+                      <input
+                        value={selectedProp.emissive ?? ''}
+                        placeholder={tr('默认（按模型自带自发光）')}
+                        onChange={(e) =>
+                          onMutateMod((d) => {
+                            const p = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.props.find((x) => x.id === selectedProp.id);
+                            if (p) p.emissive = e.target.value || undefined;
+                          })
+                        }
+                        className="inp flex-1"
+                      />
+                      {(selectedProp.emissive || selectedProp.emissiveIntensity !== undefined) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onMutateMod((d) => {
+                              const p = d.scenes
+                                .find((s) => s.id === scene.id)
+                                ?.props.find((x) => x.id === selectedProp.id);
+                              if (p) {
+                                p.emissive = undefined;
+                                p.emissiveIntensity = undefined;
+                              }
+                            })
+                          }
+                          className="text-stone-400 hover:text-white"
+                        >
+                          {tr('清除')}
+                        </button>
+                      )}
+                    </div>
+                  </Field>
+                  <Field
+                    label={tr('自发光强度 ({val})', {
+                      val: (selectedProp.emissiveIntensity ?? 1).toFixed(2),
+                    })}
+                  >
+                    <input
+                      type="range"
+                      min={0}
+                      max={10}
+                      step={0.1}
+                      value={selectedProp.emissiveIntensity ?? 1}
+                      onChange={(e) =>
+                        onMutateMod((d) => {
+                          const p = d.scenes
+                            .find((s) => s.id === scene.id)
+                            ?.props.find((x) => x.id === selectedProp.id);
+                          if (p) p.emissiveIntensity = Number(e.target.value);
+                        })
+                      }
+                      className="w-full accent-amber-400"
+                    />
                   </Field>
                   <label className="flex items-center gap-2 pt-1 text-stone-300">
                     <input
@@ -1593,6 +1681,50 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                         />
                         {tr('启用碰撞阻挡（阻挡角色穿行）')}
                       </label>
+                      <Field label={tr('自发光 Emissive 覆盖（可选）')}>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={selectedSceneNodeOverride?.emissive || '#ffaa44'}
+                            onChange={(e) =>
+                              onUpdateSceneNodeOverride(selectedSceneNodePath, {
+                                emissive: e.target.value,
+                                emissiveIntensity: selectedSceneNodeOverride?.emissiveIntensity ?? 1.5,
+                              })
+                            }
+                            className="h-7 w-10 rounded border border-stone-700 bg-stone-950"
+                          />
+                          <input
+                            value={selectedSceneNodeOverride?.emissive ?? ''}
+                            placeholder={tr('默认（按原模型自发光）')}
+                            onChange={(e) =>
+                              onUpdateSceneNodeOverride(selectedSceneNodePath, {
+                                emissive: e.target.value || undefined,
+                              })
+                            }
+                            className="inp flex-1"
+                          />
+                        </div>
+                      </Field>
+                      <Field
+                        label={tr('自发光强度 ({val})', {
+                          val: (selectedSceneNodeOverride?.emissiveIntensity ?? 1).toFixed(2),
+                        })}
+                      >
+                        <input
+                          type="range"
+                          min={0}
+                          max={10}
+                          step={0.1}
+                          value={selectedSceneNodeOverride?.emissiveIntensity ?? 1}
+                          onChange={(e) =>
+                            onUpdateSceneNodeOverride(selectedSceneNodePath, {
+                              emissiveIntensity: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-sky-400"
+                        />
+                      </Field>
                       <button
                         type="button"
                         onClick={() => onResetSceneNodeOverride(selectedSceneNodePath)}
@@ -1603,6 +1735,242 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     </ComponentSection>
                   );
                 })()}
+              </>
+            )}
+
+            {/* === SCENE LIGHT (#1548) === */}
+            {selectedLight && (
+              <>
+                <ComponentSection
+                  title={tr('Light Transform (灯光位置与朝向)')}
+                  icon={<Lightbulb className="h-3.5 w-3.5 text-yellow-300" />}
+                  accent="amber"
+                >
+                  <Vec3Fields
+                    label="Position"
+                    val={selectedLight.position}
+                    onChange={(v) =>
+                      onMutateMod((d) => {
+                        const l = d.scenes
+                          .find((s) => s.id === scene.id)
+                          ?.lights?.find((x) => x.id === selectedLight.id);
+                        if (l) l.position = v;
+                      })
+                    }
+                  />
+                  {selectedLight.type !== 'point' && (
+                    <Vec3Fields
+                      label={tr('Rotation (度 · -Z 为照射方向)')}
+                      step={5}
+                      val={{
+                        x: radToDeg(selectedLight.rotation?.x ?? -Math.PI / 3),
+                        y: radToDeg(selectedLight.rotation?.y ?? 0),
+                        z: radToDeg(selectedLight.rotation?.z ?? 0),
+                      }}
+                      onChange={(v) =>
+                        onMutateMod((d) => {
+                          const l = d.scenes
+                            .find((s) => s.id === scene.id)
+                            ?.lights?.find((x) => x.id === selectedLight.id);
+                          if (l) {
+                            l.rotation = {
+                              x: degToRad(v.x),
+                              y: degToRad(v.y),
+                              z: degToRad(v.z),
+                            };
+                          }
+                        })
+                      }
+                    />
+                  )}
+                </ComponentSection>
+
+                <ComponentSection
+                  title={tr('Light Parameters (光源参数)')}
+                  icon={<Sparkles className="h-3.5 w-3.5 text-yellow-300" />}
+                >
+                  <Field label={tr('灯光名称')}>
+                    <input
+                      value={selectedLight.name}
+                      onChange={(e) =>
+                        onMutateMod((d) => {
+                          const l = d.scenes
+                            .find((s) => s.id === scene.id)
+                            ?.lights?.find((x) => x.id === selectedLight.id);
+                          if (l) l.name = e.target.value;
+                        })
+                      }
+                      className="inp"
+                    />
+                  </Field>
+                  <Field label={tr('光源类型')}>
+                    <select
+                      value={selectedLight.type}
+                      onChange={(e) =>
+                        onMutateMod((d) => {
+                          const l = d.scenes
+                            .find((s) => s.id === scene.id)
+                            ?.lights?.find((x) => x.id === selectedLight.id);
+                          if (l) l.type = e.target.value as SceneLightType;
+                        })
+                      }
+                      className="inp"
+                    >
+                      <option value="point">{tr('点光源 (PointLight)')}</option>
+                      <option value="spot">{tr('聚光灯 (SpotLight)')}</option>
+                      <option value="directional">{tr('平行补光 (DirectionalLight)')}</option>
+                    </select>
+                  </Field>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label={tr('光色 Color')}>
+                      <input
+                        type="color"
+                        value={selectedLight.color || '#ffe3b3'}
+                        onChange={(e) =>
+                          onMutateMod((d) => {
+                            const l = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.lights?.find((x) => x.id === selectedLight.id);
+                            if (l) l.color = e.target.value;
+                          })
+                        }
+                        className="h-7 w-full rounded border border-stone-700 bg-stone-950"
+                      />
+                    </Field>
+                    <Field label={tr('强度 ({val})', { val: selectedLight.intensity.toFixed(2) })}>
+                      <input
+                        type="range"
+                        min={0}
+                        max={20}
+                        step={0.1}
+                        value={selectedLight.intensity}
+                        onChange={(e) =>
+                          onMutateMod((d) => {
+                            const l = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.lights?.find((x) => x.id === selectedLight.id);
+                            if (l) l.intensity = Number(e.target.value);
+                          })
+                        }
+                        className="w-full accent-yellow-300"
+                      />
+                    </Field>
+                  </div>
+                  {selectedLight.type !== 'directional' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <Field label={tr('照射半径 ({val}m)', { val: selectedLight.distance.toFixed(1) })}>
+                        <input
+                          type="range"
+                          min={0}
+                          max={60}
+                          step={0.5}
+                          value={selectedLight.distance}
+                          onChange={(e) =>
+                            onMutateMod((d) => {
+                              const l = d.scenes
+                                .find((s) => s.id === scene.id)
+                                ?.lights?.find((x) => x.id === selectedLight.id);
+                              if (l) l.distance = Number(e.target.value);
+                            })
+                          }
+                          className="w-full accent-yellow-300"
+                        />
+                      </Field>
+                      <Field label={tr('衰减 Decay ({val})', { val: selectedLight.decay.toFixed(2) })}>
+                        <input
+                          type="range"
+                          min={0}
+                          max={3}
+                          step={0.05}
+                          value={selectedLight.decay}
+                          onChange={(e) =>
+                            onMutateMod((d) => {
+                              const l = d.scenes
+                                .find((s) => s.id === scene.id)
+                                ?.lights?.find((x) => x.id === selectedLight.id);
+                              if (l) l.decay = Number(e.target.value);
+                            })
+                          }
+                          className="w-full accent-yellow-300"
+                        />
+                      </Field>
+                    </div>
+                  )}
+                  {selectedLight.type === 'spot' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <Field label={tr('光锥角 ({val}°)', { val: Math.round(selectedLight.angleDeg) })}>
+                        <input
+                          type="range"
+                          min={5}
+                          max={85}
+                          step={1}
+                          value={selectedLight.angleDeg}
+                          onChange={(e) =>
+                            onMutateMod((d) => {
+                              const l = d.scenes
+                                .find((s) => s.id === scene.id)
+                                ?.lights?.find((x) => x.id === selectedLight.id);
+                              if (l) l.angleDeg = Number(e.target.value);
+                            })
+                          }
+                          className="w-full accent-yellow-300"
+                        />
+                      </Field>
+                      <Field label={tr('羽化 Penumbra ({val})', { val: selectedLight.penumbra.toFixed(2) })}>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={selectedLight.penumbra}
+                          onChange={(e) =>
+                            onMutateMod((d) => {
+                              const l = d.scenes
+                                .find((s) => s.id === scene.id)
+                                ?.lights?.find((x) => x.id === selectedLight.id);
+                              if (l) l.penumbra = Number(e.target.value);
+                            })
+                          }
+                          className="w-full accent-yellow-300"
+                        />
+                      </Field>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-3 pt-1">
+                    <label className="flex items-center gap-1.5 text-stone-300">
+                      <input
+                        type="checkbox"
+                        checked={selectedLight.enabled !== false}
+                        onChange={(e) =>
+                          onMutateMod((d) => {
+                            const l = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.lights?.find((x) => x.id === selectedLight.id);
+                            if (l) l.enabled = e.target.checked;
+                          })
+                        }
+                        className="accent-yellow-300"
+                      />
+                      {tr('启用光源')}
+                    </label>
+                    <label className="flex items-center gap-1.5 text-stone-300">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedLight.castShadow)}
+                        onChange={(e) =>
+                          onMutateMod((d) => {
+                            const l = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.lights?.find((x) => x.id === selectedLight.id);
+                            if (l) l.castShadow = e.target.checked;
+                          })
+                        }
+                        className="accent-yellow-300"
+                      />
+                      {tr('投射实时阴影（受画质配额限制）')}
+                    </label>
+                  </div>
+                </ComponentSection>
               </>
             )}
 
@@ -1759,6 +2127,57 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
             <div data-scene-lighting tabIndex={-1} className="scroll-mt-2 outline-none">
               {atmospherePanel}
             </div>
+
+            <ComponentSection
+              title={tr('Scene Lights (自定义灯光 · {count})', { count: scene.lights?.length ?? 0 })}
+              icon={<Lightbulb className="h-3.5 w-3.5 text-yellow-300" />}
+              defaultOpen={(scene.lights?.length ?? 0) > 0}
+            >
+              <div className="grid grid-cols-3 gap-1">
+                {(['point', 'spot', 'directional'] as const).map((lt) => (
+                  <button
+                    key={lt}
+                    type="button"
+                    onClick={() => onAddSceneLight?.(lt)}
+                    className="rounded border border-yellow-600/40 bg-yellow-950/30 py-1 text-[10px] font-medium text-yellow-200 hover:bg-yellow-900/40"
+                  >
+                    + {lt === 'point' ? tr('点光源') : lt === 'spot' ? tr('聚光灯') : tr('平行光')}
+                  </button>
+                ))}
+              </div>
+              {scene.sceneGltfUrl && onExtractGlbLights && (
+                <button
+                  type="button"
+                  onClick={onExtractGlbLights}
+                  className="flex w-full items-center justify-center gap-1 rounded border border-sky-700/50 bg-sky-950/30 py-1.5 text-[11px] text-sky-200 hover:bg-sky-900/40"
+                >
+                  <Sparkles className="h-3 w-3" /> {tr('从底图 GLB 提取内置灯光 (KHR_lights_punctual)')}
+                </button>
+              )}
+              {(scene.lights?.length ?? 0) > 0 && (
+                <div className="space-y-1 pt-1">
+                  {(scene.lights ?? []).map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      onClick={() => onSelectTarget({ kind: 'light', id: l.id })}
+                      className="flex w-full items-center justify-between rounded border border-stone-800 bg-stone-950/70 px-2 py-1 text-left text-[11px] hover:border-yellow-500/50"
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5 truncate">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/20"
+                          style={{ backgroundColor: l.enabled !== false ? l.color : '#44403c' }}
+                        />
+                        <span className="truncate text-stone-200">{l.name}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-stone-400">
+                        {l.type} · {l.intensity.toFixed(1)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </ComponentSection>
 
             <ComponentSection
               title={tr('Audio (背景音乐)')}

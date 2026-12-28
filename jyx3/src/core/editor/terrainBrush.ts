@@ -19,6 +19,197 @@ export type TerrainBrushMode =
   | 'blend'
   | 'erase';
 
+export type TerrainBrushShape =
+  | 'dome'
+  | 'ridge'
+  | 'hill'
+  | 'plateau'
+  | 'cliff'
+  | 'ravine'
+  | 'noise'
+  | 'custom';
+
+export type TerrainFalloffCurve = 'smooth' | 'linear' | 'sharp' | 'flat';
+
+/** Grayscale heightmap mask sampled bilinearly over the brush footprint (`0..1`). */
+export interface TerrainHeightmapMask {
+  id: string;
+  name: string;
+  size: number;
+  /** Row-major `size * size` normalized heights in `[0, 1]`. */
+  values: number[];
+  /** Optional small preview thumbnail data URL for the Studio UI. */
+  previewDataUrl?: string;
+}
+
+export interface TerrainBrushProfileOptions {
+  shape?: TerrainBrushShape;
+  falloffCurve?: TerrainFalloffCurve;
+  /** Brush rotation around vertical Y axis in degrees (`0..360`). */
+  angleDeg?: number;
+  /** Elongation ratio along local X axis (`0.25..3.0`, 1 = circular). */
+  aspect?: number;
+  /** Procedural ridged/FBM noise modulation amplitude (`0..1`). */
+  noiseIntensity?: number;
+  /** Procedural noise frequency multiplier (`0.5..8`). */
+  noiseScale?: number;
+  /** Flat top fraction for `plateau` shape (`0.15..0.85`). */
+  plateauTopRatio?: number;
+  /** Single-click stamp mode (applies full profile once per click instead of dragging). */
+  stampMode?: boolean;
+  /** Custom imported grayscale heightmap when `shape === 'custom'`. */
+  customMask?: TerrainHeightmapMask | null;
+}
+
+export interface TerrainBrushPreset {
+  id: string;
+  name: string;
+  desc: string;
+  mode?: Exclude<TerrainBrushMode, 'off'>;
+  radius?: number;
+  strength?: number;
+  shape: TerrainBrushShape;
+  falloffCurve: TerrainFalloffCurve;
+  angleDeg: number;
+  aspect: number;
+  noiseIntensity: number;
+  noiseScale: number;
+  plateauTopRatio: number;
+  stampMode: boolean;
+  customMask?: TerrainHeightmapMask | null;
+  builtin?: boolean;
+}
+
+export const TERRAIN_BRUSH_SHAPES: Array<{
+  id: TerrainBrushShape;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'dome', label: '圆顶平滑', desc: '经典余弦圆丘衰减' },
+  { id: 'ridge', label: '锐利山脊', desc: '沿方向拉长的峻峭山脊' },
+  { id: 'hill', label: '自然缓丘', desc: '柔和起伏的天然小山坡' },
+  { id: 'plateau', label: '平顶台地', desc: '顶部平坦、四周陡落的高台' },
+  { id: 'cliff', label: '陡峭断崖', desc: '一侧高台、一侧峭壁的阶崖' },
+  { id: 'ravine', label: '峡谷裂壑', desc: '适合压低刻画山涧与峡谷' },
+  { id: 'noise', label: '嶙峋奇峰', desc: '多频山脊噪声形成的天然岩峰' },
+  { id: 'custom', label: '自定义图', desc: '导入 PNG/JPG 灰度高度图笔刷' },
+];
+
+export const TERRAIN_FALLOFF_CURVES: Array<{
+  id: TerrainFalloffCurve;
+  label: string;
+}> = [
+  { id: 'smooth', label: '平滑' },
+  { id: 'linear', label: '线性' },
+  { id: 'sharp', label: '锐利' },
+  { id: 'flat', label: '硬边' },
+];
+
+export const TERRAIN_BRUSH_PRESETS: TerrainBrushPreset[] = [
+  {
+    id: 'soft_hill',
+    name: '连绵缓丘',
+    desc: '自然柔和的江南远山丘陵',
+    mode: 'raise',
+    radius: 8,
+    strength: 0.55,
+    shape: 'hill',
+    falloffCurve: 'smooth',
+    angleDeg: 0,
+    aspect: 1.25,
+    noiseIntensity: 0.18,
+    noiseScale: 2.0,
+    plateauTopRatio: 0.55,
+    stampMode: false,
+    builtin: true,
+  },
+  {
+    id: 'sharp_ridge',
+    name: '险峻山脊',
+    desc: '可旋转方向的狭长武侠剑脊',
+    mode: 'raise',
+    radius: 7.5,
+    strength: 0.7,
+    shape: 'ridge',
+    falloffCurve: 'sharp',
+    angleDeg: 25,
+    aspect: 2.1,
+    noiseIntensity: 0.25,
+    noiseScale: 2.8,
+    plateauTopRatio: 0.5,
+    stampMode: false,
+    builtin: true,
+  },
+  {
+    id: 'table_mountain',
+    name: '平顶高台',
+    desc: '山寨/祭坛/论剑台专用平顶山台',
+    mode: 'raise',
+    radius: 8,
+    strength: 0.75,
+    shape: 'plateau',
+    falloffCurve: 'sharp',
+    angleDeg: 0,
+    aspect: 1.0,
+    noiseIntensity: 0.08,
+    noiseScale: 2.4,
+    plateauTopRatio: 0.62,
+    stampMode: true,
+    builtin: true,
+  },
+  {
+    id: 'sheer_cliff',
+    name: '绝壁断崖',
+    desc: '一侧平坡一侧陡壁的悬崖地貌',
+    mode: 'raise',
+    radius: 7,
+    strength: 0.75,
+    shape: 'cliff',
+    falloffCurve: 'sharp',
+    angleDeg: 0,
+    aspect: 1.6,
+    noiseIntensity: 0.16,
+    noiseScale: 3.0,
+    plateauTopRatio: 0.55,
+    stampMode: false,
+    builtin: true,
+  },
+  {
+    id: 'canyon_cut',
+    name: '裂谷深涧',
+    desc: '快速切出溪谷或一线天峡道',
+    mode: 'lower',
+    radius: 6,
+    strength: 0.7,
+    shape: 'ravine',
+    falloffCurve: 'sharp',
+    angleDeg: 0,
+    aspect: 2.0,
+    noiseIntensity: 0.22,
+    noiseScale: 2.6,
+    plateauTopRatio: 0.5,
+    stampMode: false,
+    builtin: true,
+  },
+  {
+    id: 'craggy_peak',
+    name: '峥嵘奇峰',
+    desc: '单点盖章生成自然嶙峋主峰',
+    mode: 'raise',
+    radius: 9,
+    strength: 0.85,
+    shape: 'noise',
+    falloffCurve: 'smooth',
+    angleDeg: 0,
+    aspect: 1.15,
+    noiseIntensity: 0.65,
+    noiseScale: 3.2,
+    plateauTopRatio: 0.55,
+    stampMode: true,
+    builtin: true,
+  },
+];
+
 export const TERRAIN_LAYERS: Array<{
   id: TerrainPaintLayerId;
   label: string;
@@ -35,7 +226,7 @@ export const TERRAIN_LAYERS: Array<{
 
 export const TERRAIN_LAYER_IDS: TerrainPaintLayerId[] = TERRAIN_LAYERS.map((l) => l.id);
 
-export interface TerrainBrushStrokeInput {
+export interface TerrainBrushStrokeInput extends TerrainBrushProfileOptions {
   mode: Exclude<TerrainBrushMode, 'off'>;
   worldX: number;
   worldZ: number;
@@ -83,6 +274,171 @@ function terrainKey(gx: number, gz: number): string {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function hash2D(ix: number, iz: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function valueNoise2D(x: number, z: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const n00 = hash2D(ix, iz);
+  const n10 = hash2D(ix + 1, iz);
+  const n01 = hash2D(ix, iz + 1);
+  const n11 = hash2D(ix + 1, iz + 1);
+  const nx0 = n00 + (n10 - n00) * ux;
+  const nx1 = n01 + (n11 - n01) * ux;
+  return nx0 + (nx1 - nx0) * uz;
+}
+
+function ridgedFbm2D(x: number, z: number, octaves = 3): number {
+  let sum = 0;
+  let amp = 0.55;
+  let freq = 1;
+  let norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    const n = valueNoise2D(x * freq + 17.3 * o, z * freq + 31.7 * o);
+    const ridge = 1 - Math.abs(n * 2 - 1);
+    sum += ridge * ridge * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.05;
+  }
+  return norm > 0 ? sum / norm : 0;
+}
+
+function applyFalloffCurve(t: number, curve: TerrainFalloffCurve): number {
+  const c = clamp(t, 0, 1);
+  if (curve === 'linear') return c;
+  if (curve === 'sharp') return c * c;
+  if (curve === 'flat') return c <= 0 ? 0 : c >= 0.25 ? 1 : c / 0.25;
+  // 'smooth': cosine dome
+  return 0.5 * (1 - Math.cos(Math.PI * c));
+}
+
+function sampleCustomHeightmapMask(
+  mask: TerrainHeightmapMask,
+  u: number,
+  v: number
+): number {
+  const size = Math.max(2, Math.floor(mask.size));
+  if (!mask.values || mask.values.length < size * size) return 0;
+  const su = (u * 0.5 + 0.5) * (size - 1);
+  const sv = (v * 0.5 + 0.5) * (size - 1);
+  if (su < 0 || su > size - 1 || sv < 0 || sv > size - 1) return 0;
+  const x0 = clamp(Math.floor(su), 0, size - 1);
+  const z0 = clamp(Math.floor(sv), 0, size - 1);
+  const x1 = clamp(x0 + 1, 0, size - 1);
+  const z1 = clamp(z0 + 1, 0, size - 1);
+  const tx = su - x0;
+  const tz = sv - z0;
+  const v00 = mask.values[z0 * size + x0] ?? 0;
+  const v10 = mask.values[z0 * size + x1] ?? 0;
+  const v01 = mask.values[z1 * size + x0] ?? 0;
+  const v11 = mask.values[z1 * size + x1] ?? 0;
+  const a = v00 * (1 - tx) + v10 * tx;
+  const b = v01 * (1 - tx) + v11 * tx;
+  return clamp(a * (1 - tz) + b * tz, 0, 1);
+}
+
+/**
+ * Evaluates a normalized terrain brush weight in `[0, 1]` at local coordinates `(normX, normZ)`
+ * where `normX = (worldX - centerX) / radius`, `normZ = (worldZ - centerZ) / radius`.
+ * Supports mountain ridges, plateaus, cliffs, ravines, ridged noise peaks, rotation, elongation,
+ * and imported grayscale heightmap masks (#1551).
+ */
+export function evaluateTerrainBrushProfile(
+  normX: number,
+  normZ: number,
+  opts?: TerrainBrushProfileOptions
+): number {
+  const shape: TerrainBrushShape = opts?.shape ?? 'dome';
+  const curve: TerrainFalloffCurve = opts?.falloffCurve ?? 'smooth';
+  const angleRad = -((opts?.angleDeg ?? 0) * Math.PI) / 180;
+  const aspect = clamp(opts?.aspect ?? 1, 0.25, 3.0);
+  const cosA = Math.cos(angleRad);
+  const sinA = Math.sin(angleRad);
+  const rx = normX * cosA - normZ * sinA;
+  const rz = normX * sinA + normZ * cosA;
+  const u = rx / aspect;
+  const v = rz;
+  const r = Math.hypot(u, v);
+
+  if (shape === 'custom' && opts?.customMask && opts.customMask.values.length >= 4) {
+    if (Math.abs(u) > 1 || Math.abs(v) > 1) return 0;
+    const sampled = sampleCustomHeightmapMask(opts.customMask, u, v);
+    const edgeFade = r >= 1 ? 0 : r <= 0.85 ? 1 : (1 - r) / 0.15;
+    let val = sampled * applyFalloffCurve(edgeFade, curve);
+    const nInt = clamp(opts.noiseIntensity ?? 0, 0, 1);
+    if (nInt > 1e-3 && val > 1e-4) {
+      const nScale = clamp(opts.noiseScale ?? 2.2, 0.5, 8);
+      const n = ridgedFbm2D(u * nScale + 4.1, v * nScale + 7.3, 3);
+      val = clamp(val * (1 - nInt * 0.45 + n * nInt * 0.75), 0, 1);
+    }
+    return val;
+  }
+
+  if (r >= 1) return 0;
+  const radialFade = applyFalloffCurve(1 - r, curve);
+
+  let base = 0;
+  if (shape === 'dome') {
+    base = radialFade;
+  } else if (shape === 'hill') {
+    const gauss = Math.exp(-2.35 * r * r);
+    const rim = r <= 0.75 ? 1 : (1 - r) / 0.25;
+    base = gauss * applyFalloffCurve(rim, curve);
+  } else if (shape === 'plateau') {
+    const topR = clamp(opts?.plateauTopRatio ?? 0.55, 0.15, 0.85);
+    if (r <= topR) {
+      base = 1;
+    } else {
+      base = applyFalloffCurve(1 - (r - topR) / (1 - topR), curve);
+    }
+  } else if (shape === 'ridge') {
+    // Winding mountain spine along local X with steep ridged flanks
+    const spineOffset = Math.sin(u * Math.PI * 0.85) * 0.14;
+    const crossDist = clamp(Math.abs(v - spineOffset) / 0.85, 0, 1);
+    const alongFade = applyFalloffCurve(1 - Math.abs(u), 'smooth');
+    const crossRidge = Math.pow(1 - crossDist, curve === 'sharp' ? 1.85 : 1.35);
+    base = crossRidge * alongFade * (0.35 + 0.65 * radialFade);
+  } else if (shape === 'cliff') {
+    // Terraced high shelf on v < 0 dropping steeply across v ≈ 0 to low ground on v > 0
+    const cliffSlope = clamp(0.5 - v * 2.8, 0, 1);
+    const terrace = cliffSlope * cliffSlope * (3 - 2 * cliffSlope);
+    base = terrace * radialFade;
+  } else if (shape === 'ravine') {
+    // Deep V-shaped trench running along local X with soft tapering ends
+    const trenchOffset = Math.sin(u * Math.PI * 0.7) * 0.12;
+    const crossDist = clamp(Math.abs(v - trenchOffset) / 0.72, 0, 1);
+    const vCut = Math.pow(1 - crossDist, 1.55);
+    const along = applyFalloffCurve(1 - Math.abs(u), 'smooth');
+    base = vCut * along * radialFade;
+  } else if (shape === 'noise') {
+    const nScale = clamp(opts?.noiseScale ?? 2.8, 0.5, 8);
+    const fbm = ridgedFbm2D(u * nScale + 3.7, v * nScale + 9.2, 3);
+    base = (0.3 + 0.7 * fbm) * radialFade;
+  } else {
+    base = radialFade;
+  }
+
+  const nInt = clamp(opts?.noiseIntensity ?? 0, 0, 1);
+  if (nInt > 1e-3 && shape !== 'noise' && base > 1e-4) {
+    const nScale = clamp(opts?.noiseScale ?? 2.2, 0.5, 8);
+    const n = ridgedFbm2D(u * nScale + 5.1, v * nScale + 2.9, 3);
+    // Modulate while keeping edge envelope strictly zero at r >= 1
+    base = clamp(base * (1 - nInt * 0.42 + n * nInt * 0.78), 0, 1);
+  }
+
+  return clamp(base, 0, 1);
 }
 
 function getEffectiveBounds(edits: TerrainEditConfig): TerrainBounds {
@@ -231,14 +587,16 @@ export function applyTerrainBrushStroke(
 
   const N = edits.gridSize;
   const radius = Math.max(0.6, Math.min(24, input.radius));
+  const aspect = clamp(input.aspect ?? 1, 0.25, 3.0);
+  const maxExtent = radius * Math.max(1, aspect);
   const strength = clamp(input.strength, 0.05, 1.0);
   const stepX = spanX / N;
   const stepZ = spanZ / N;
 
-  const minGx = clamp(Math.floor((input.worldX - radius - b.minX) / stepX), 0, N);
-  const maxGx = clamp(Math.ceil((input.worldX + radius - b.minX) / stepX), 0, N);
-  const minGz = clamp(Math.floor((input.worldZ - radius - b.minZ) / stepZ), 0, N);
-  const maxGz = clamp(Math.ceil((input.worldZ + radius - b.minZ) / stepZ), 0, N);
+  const minGx = clamp(Math.floor((input.worldX - maxExtent - b.minX) / stepX), 0, N);
+  const maxGx = clamp(Math.ceil((input.worldX + maxExtent - b.minX) / stepX), 0, N);
+  const minGz = clamp(Math.floor((input.worldZ - maxExtent - b.minZ) / stepZ), 0, N);
+  const maxGz = clamp(Math.ceil((input.worldZ + maxExtent - b.minZ) / stepZ), 0, N);
 
   if (minGx > maxGx || minGz > maxGz) {
     return { changed: false, heightChanged: false, splatChanged: false, affectedCells: 0 };
@@ -260,6 +618,7 @@ export function applyTerrainBrushStroke(
         sampleTerrainHeightDelta(edits, input.worldX, input.worldZ))
       : 0;
   const activeLayer: TerrainPaintLayerId = input.layer ?? 'grass';
+  const stampBoost = input.stampMode ? 3.2 : 1.0;
 
   let changed = false;
   let heightChanged = false;
@@ -270,11 +629,9 @@ export function applyTerrainBrushStroke(
     const cz = b.minZ + gz * stepZ;
     for (let gx = minGx; gx <= maxGx; gx++) {
       const cx = b.minX + gx * stepX;
-      const dist = Math.hypot(cx - input.worldX, cz - input.worldZ);
-      if (dist > radius) continue;
-
-      // Smooth cosine dome falloff (1.0 at center -> 0.0 at edge)
-      const falloff = 0.5 * (1 + Math.cos(Math.PI * (dist / radius)));
+      const normX = (cx - input.worldX) / radius;
+      const normZ = (cz - input.worldZ) / radius;
+      const falloff = evaluateTerrainBrushProfile(normX, normZ, input);
       if (falloff <= 1e-4) continue;
 
       const key = terrainKey(gx, gz);
@@ -282,7 +639,7 @@ export function applyTerrainBrushStroke(
 
       if (input.mode === 'raise' || input.mode === 'lower') {
         const sign = input.mode === 'raise' ? 1 : -1;
-        const deltaStep = sign * strength * 0.42 * falloff;
+        const deltaStep = sign * strength * 0.42 * stampBoost * falloff;
         const prev = edits.heightDeltas[key] ?? 0;
         const next = Number(clamp(prev + deltaStep, -16, 24).toFixed(3));
         if (Math.abs(next) < 0.005) {
@@ -439,10 +796,10 @@ export function applyTerrainBrushStroke(
     affectedCells,
     dirtyRect: changed
       ? {
-          minX: input.worldX - radius - stepX * 2,
-          maxX: input.worldX + radius + stepX * 2,
-          minZ: input.worldZ - radius - stepZ * 2,
-          maxZ: input.worldZ + radius + stepZ * 2,
+          minX: input.worldX - maxExtent - stepX * 2,
+          maxX: input.worldX + maxExtent + stepX * 2,
+          minZ: input.worldZ - maxExtent - stepZ * 2,
+          maxZ: input.worldZ + maxExtent + stepZ * 2,
         }
       : undefined,
   };

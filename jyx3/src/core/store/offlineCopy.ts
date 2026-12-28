@@ -61,6 +61,8 @@ export interface InstallOfflineCopyOptions {
   name: string;
   deps: OfflineCopyDeps;
   onProgress?: (p: ModInstallProgress) => void;
+  /** Optional filter to skip non-essential files (e.g. inactive locales or desktop editor chunks on mobile). */
+  skipFile?: (relPath: string) => boolean;
   now?: () => Date;
 }
 
@@ -184,7 +186,7 @@ function errorText(err: unknown): string {
  * it is; offline without one, throws `ModNotInstalledOfflineError`.
  */
 export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promise<OfflineCopyResult> {
-  const { manifestUrl, name, deps, onProgress } = opts;
+  const { manifestUrl, name, deps, onProgress, skipFile } = opts;
   const now = opts.now ?? (() => new Date());
   const cache = await deps.caches.open(OFFLINE_COPY_CACHE);
   const prev = await readCommitted(cache, manifestUrl);
@@ -218,7 +220,16 @@ export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promi
     if (prev) return keepOld(error);
     throw new Error(error);
   }
-  const next = parseOfflineManifest(await res.json());
+  const nextRaw = parseOfflineManifest(await res.json());
+  const filteredFiles = skipFile ? nextRaw.files.filter(([rel]) => !skipFile(rel)) : nextRaw.files;
+  const next: OfflineCopyManifest =
+    filteredFiles.length === nextRaw.files.length
+      ? nextRaw
+      : {
+          ...nextRaw,
+          files: filteredFiles,
+          totalBytes: filteredFiles.reduce((n, f) => n + f[1], 0),
+        };
   const siteBase = siteBaseOf(manifestUrl);
 
   if (prev && prev.manifest.buildId === next.buildId) {

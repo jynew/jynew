@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Database,
   ExternalLink,
@@ -56,12 +56,7 @@ import { openSteamExternalUrl } from '../../platform/steamWorkshop';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
-import { LocalProjectModal, type CloneSourcePayload } from './LocalProjectModal';
-import { ModDetailModal } from './ModDetailModal';
-import { SaveManagerModal } from './SaveManagerModal';
-import { SourceManagerModal } from './SourceManagerModal';
-import { StudioShowcaseModal } from './StudioShowcaseModal';
-import { HandbookModal } from '../common/HandbookModal';
+import type { CloneSourcePayload } from './LocalProjectModal';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import { Confirm, GitHubLink, SteamIcon, SteamLink, sampleId } from '../game/Ink';
@@ -69,12 +64,19 @@ import { displayModeSupported, exitDesktopApp } from '../../platform/displayMode
 import { isTauriRuntime } from '../../platform/storage';
 import { KeyHint, Back } from '../game/controls/Controls';
 import { useCommands } from '../game/controls/navigation';
-import { GameSettings } from '../game/GameSettings';
-import { DonorWall } from '../common/DonorWall';
 import { useStoreModLaunch } from './useStoreModLaunch';
 import './library.css';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
+
+const LocalProjectModal = lazy(() => import('./LocalProjectModal').then((m) => ({ default: m.LocalProjectModal })));
+const ModDetailModal = lazy(() => import('./ModDetailModal').then((m) => ({ default: m.ModDetailModal })));
+const SaveManagerModal = lazy(() => import('./SaveManagerModal').then((m) => ({ default: m.SaveManagerModal })));
+const SourceManagerModal = lazy(() => import('./SourceManagerModal').then((m) => ({ default: m.SourceManagerModal })));
+const StudioShowcaseModal = lazy(() => import('./StudioShowcaseModal').then((m) => ({ default: m.StudioShowcaseModal })));
+const HandbookModal = lazy(() => import('../common/HandbookModal').then((m) => ({ default: m.HandbookModal })));
+const GameSettings = lazy(() => import('../game/GameSettings').then((m) => ({ default: m.GameSettings })));
+const DonorWall = lazy(() => import('../common/DonorWall').then((m) => ({ default: m.DonorWall })));
 
 const SHORT_CATEGORY_LABELS: Record<ModCategory, string> = {
   wuxia: '武侠',
@@ -950,25 +952,27 @@ export const ModStoreHub: React.FC = () => {
           <GitHubLink />
         </div>
       </footer>
-      {open === 'settings' && <GameSettings onBack={() => setOpen(null)} />}
-      {open === 'donors' && (
-        <div className="ink-shade" data-game-scope="donors" data-layer="25">
-          <section
-            className="ink-paper ink-dialog library-changelog"
-            role="dialog"
-            aria-label={t('捐赠与支持者名单')}
-            data-testid="store-donors-dialog"
-          >
-            <div className="ink-row">
-              <h2>{t('捐赠致谢')}</h2>
-              <Back onClick={() => setOpen(null)} />
-            </div>
-            <div className="ink-scroll" data-scroll="">
-              <DonorWall variant="ink" showDonateCta={!isDesktopRuntime} />
-            </div>
-          </section>
-        </div>
-      )}
+      <Suspense fallback={null}>
+        {open === 'settings' && <GameSettings onBack={() => setOpen(null)} />}
+        {open === 'donors' && (
+          <div className="ink-shade" data-game-scope="donors" data-layer="25">
+            <section
+              className="ink-paper ink-dialog library-changelog"
+              role="dialog"
+              aria-label={t('捐赠与支持者名单')}
+              data-testid="store-donors-dialog"
+            >
+              <div className="ink-row">
+                <h2>{t('捐赠致谢')}</h2>
+                <Back onClick={() => setOpen(null)} />
+              </div>
+              <div className="ink-scroll" data-scroll="">
+                <DonorWall variant="ink" showDonateCta={!isDesktopRuntime} />
+              </div>
+            </section>
+          </div>
+        )}
+      </Suspense>
       {open === 'changelog' && (
         <div className="ink-shade" data-game-scope="changelog" data-layer="25">
           <section
@@ -1110,6 +1114,7 @@ export const ModStoreHub: React.FC = () => {
           </section>
         </div>
       )}
+      <Suspense fallback={null}>
       {open === 'handbook' && <HandbookModal onClose={() => setOpen(null)} />}
       {open === 'studio' && (
         <StudioShowcaseModal
@@ -1158,6 +1163,7 @@ export const ModStoreHub: React.FC = () => {
       {open === 'saves' && (
         <SaveManagerModal modNameById={modNameById} onClose={() => setOpen(null)} />
       )}
+      </Suspense>
 
       {confirmQuitApp && (
         <Confirm

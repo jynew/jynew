@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  BookmarkPlus,
+  Box,
   Compass,
   Eraser,
   Footprints,
   Grid3X3,
+  ImagePlus,
   Mountain,
   Package,
   Paintbrush,
@@ -13,22 +16,42 @@ import {
   ShieldAlert,
   Sparkles,
   Sprout,
+  Trash2,
   UserPlus,
+  Waves,
   Zap,
   MapPin,
 } from 'lucide-react';
 import {
   FOLIAGE_SPECIES,
   countFoliageInstances,
+  getFoliageSpeciesDisplayName,
   type FoliageBrushMode,
 } from '../../../core/editor/foliageBrush';
 import {
+  countPaintedWaterCells,
+  type WaterBrushMode,
+  type WaterElevationMode,
+} from '../../../core/editor/waterBrush';
+import {
+  TERRAIN_BRUSH_PRESETS,
+  TERRAIN_BRUSH_SHAPES,
+  TERRAIN_FALLOFF_CURVES,
   TERRAIN_LAYERS,
   type TerrainBrushMode,
+  type TerrainBrushPreset,
+  type TerrainBrushProfileOptions,
 } from '../../../core/editor/terrainBrush';
+import { isModelAssetFormat } from '../../../core/mod/modProjectFormat';
 import type { ModPackage, SceneDef } from '../../../core/schema/modSchema';
 import type { EditorPlacementTool } from '../../../store/editorStore';
 import { ComponentSection } from './EditorFieldWidgets';
+import {
+  importHeightmapImageFile,
+  loadSavedTerrainBrushPresets,
+  renderTerrainBrushPreviewDataUrl,
+  saveCustomTerrainBrushPresets,
+} from './heightmapImport';
 import { t } from '../../../core/i18n';
 import { useLocale } from '../../common/useI18n';
 
@@ -40,6 +63,7 @@ interface SceneTerrainPanelProps {
   terrainBrushRadius: number;
   terrainBrushStrength: number;
   terrainBrushLayer: SceneDef['terrainEdits'] extends infer _ ? Parameters<typeof TERRAIN_LAYERS.find>[0] extends never ? never : (typeof TERRAIN_LAYERS)[number]['id'] : never;
+  terrainBrushProfile: TerrainBrushProfileOptions;
   walkablePaintTool: 'off' | 'walkable' | 'blocked' | 'erase';
   walkableBrushRadius: number;
   showWalkableOverlay: boolean;
@@ -50,6 +74,15 @@ interface SceneTerrainPanelProps {
   foliageScaleMin: number;
   foliageScaleMax: number;
   foliageSelectedSpecies: string[];
+  foliageCustomGltfUrls: Record<string, string>;
+  waterBrushMode: WaterBrushMode;
+  waterBrushRadius: number;
+  waterElevationMode: WaterElevationMode;
+  waterFixedY: number;
+  waterAutoCarve: boolean;
+  waterCarveDepth: number;
+  waterPaintBankSand: boolean;
+  waterRestoreTerrainOnErase: boolean;
   placementTool: EditorPlacementTool | null;
   continuousPlace: boolean;
   placementYawDeg: number;
@@ -66,6 +99,8 @@ interface SceneTerrainPanelProps {
   onSetTerrainBrushRadius: (r: number) => void;
   onSetTerrainBrushStrength: (s: number) => void;
   onSetTerrainBrushLayer: (layer: (typeof TERRAIN_LAYERS)[number]['id']) => void;
+  onSetTerrainBrushProfile: (patch: Partial<TerrainBrushProfileOptions>) => void;
+  onApplyTerrainBrushPreset: (preset: TerrainBrushPreset) => void;
   onSetTerrainTileRepeat: (repeat: number) => void;
   onClearTerrainHeightEdits: () => void;
   onClearTerrainPaintEdits: () => void;
@@ -84,7 +119,29 @@ interface SceneTerrainPanelProps {
   onSetFoliageBrushDensity: (d: number) => void;
   onSetFoliageScaleRange: (min: number, max: number) => void;
   onToggleFoliageSpecies: (speciesId: string) => void;
+  onAddCustomFoliageModel: (gltfUrl: string) => void;
+  onRemoveCustomFoliageModel: (speciesId: string) => void;
   onClearFoliage: () => void;
+
+  onSetWaterBrushMode: (mode: WaterBrushMode) => void;
+  onSetWaterBrushRadius: (r: number) => void;
+  onSetWaterBrushOptions: (patch: {
+    elevationMode?: WaterElevationMode;
+    fixedY?: number;
+    autoCarve?: boolean;
+    carveDepth?: number;
+    paintBankSand?: boolean;
+    restoreTerrainOnErase?: boolean;
+  }) => void;
+  onUpdateSceneWaterProps: (
+    patch: Partial<
+      Pick<
+        NonNullable<SceneDef['water']>,
+        'deepColor' | 'shallowColor' | 'opacity' | 'waveScale' | 'blockWalkable'
+      >
+    >
+  ) => void;
+  onClearSceneWater: () => void;
 
   onSetPlacementTool: (tool: EditorPlacementTool | null) => void;
   onSetContinuousPlace: (v: boolean) => void;
@@ -103,7 +160,7 @@ interface SceneTerrainPanelProps {
   onOpenBattlefieldEditor: () => void;
 }
 
-type TerrainSubTab = 'sculpt' | 'paint' | 'foliage' | 'navmesh' | 'brush';
+type TerrainSubTab = 'sculpt' | 'paint' | 'water' | 'foliage' | 'navmesh' | 'brush';
 
 export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   mod,
@@ -113,6 +170,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   terrainBrushRadius,
   terrainBrushStrength,
   terrainBrushLayer,
+  terrainBrushProfile,
   walkablePaintTool,
   walkableBrushRadius,
   showWalkableOverlay,
@@ -123,6 +181,15 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   foliageScaleMin,
   foliageScaleMax,
   foliageSelectedSpecies,
+  foliageCustomGltfUrls,
+  waterBrushMode,
+  waterBrushRadius,
+  waterElevationMode,
+  waterFixedY,
+  waterAutoCarve,
+  waterCarveDepth,
+  waterPaintBankSand,
+  waterRestoreTerrainOnErase,
   placementTool,
   continuousPlace,
   placementYawDeg,
@@ -138,6 +205,8 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   onSetTerrainBrushRadius,
   onSetTerrainBrushStrength,
   onSetTerrainBrushLayer,
+  onSetTerrainBrushProfile,
+  onApplyTerrainBrushPreset,
   onSetTerrainTileRepeat,
   onClearTerrainHeightEdits,
   onClearTerrainPaintEdits,
@@ -154,7 +223,14 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   onSetFoliageBrushDensity,
   onSetFoliageScaleRange,
   onToggleFoliageSpecies,
+  onAddCustomFoliageModel,
+  onRemoveCustomFoliageModel,
   onClearFoliage,
+  onSetWaterBrushMode,
+  onSetWaterBrushRadius,
+  onSetWaterBrushOptions,
+  onUpdateSceneWaterProps,
+  onClearSceneWater,
   onSetPlacementTool,
   onSetContinuousPlace,
   onSetPlacementYawDeg,
@@ -172,6 +248,13 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
 }) => {
   useLocale();
   const [subTab, setSubTab] = useState<TerrainSubTab>('sculpt');
+  const [customPresets, setCustomPresets] = useState<TerrainBrushPreset[]>(() =>
+    loadSavedTerrainBrushPresets()
+  );
+  const [presetNameDraft, setPresetNameDraft] = useState('');
+  const [heightmapImportError, setHeightmapImportError] = useState<string | null>(null);
+  const [customFoliageUrlInput, setCustomFoliageUrlInput] = useState('');
+  const heightmapInputRef = useRef<HTMLInputElement | null>(null);
 
   const terrainHeightCount = Object.keys(scene.terrainEdits?.heightDeltas ?? {}).length;
   const terrainSplatCount = Object.keys(scene.terrainEdits?.splatWeights ?? {}).length;
@@ -179,6 +262,83 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   const walkableCellsCount = Object.keys(scene.walkableArea?.cells ?? {}).length;
   const walkableAutoObstacles = scene.walkableArea?.autoUpdateFromObstacles ?? true;
   const foliageCount = countFoliageInstances(scene.foliage);
+  const waterCellsCount = countPaintedWaterCells(scene.water);
+
+  const brushPreviewUrl = useMemo(
+    () =>
+      renderTerrainBrushPreviewDataUrl(
+        terrainBrushProfile,
+        64,
+        terrainBrushMode === 'lower' ? '#38bdf8' : '#f59e0b'
+      ),
+    [terrainBrushProfile, terrainBrushMode]
+  );
+
+  const modelAssets = useMemo(
+    () => (mod.assets ?? []).filter((a) => isModelAssetFormat(a.format)),
+    [mod.assets]
+  );
+
+  const customFoliageEntries = useMemo(
+    () =>
+      Object.entries(foliageCustomGltfUrls).map(([speciesId, gltfUrl]) => ({
+        speciesId,
+        gltfUrl,
+        label: getFoliageSpeciesDisplayName(speciesId, gltfUrl),
+      })),
+    [foliageCustomGltfUrls]
+  );
+
+  const handleUploadHeightmap = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setHeightmapImportError(null);
+    try {
+      const mask = await importHeightmapImageFile(file, 64);
+      onSetTerrainBrushProfile({ shape: 'custom', customMask: mask, stampMode: true });
+      if (hasTerrain && terrainBrushMode === 'off') {
+        onActivateTerrainBrush('raise');
+      }
+    } catch (err) {
+      setHeightmapImportError(err instanceof Error ? err.message : t('高度图解析失败'));
+    }
+  };
+
+  const handleSaveCustomPreset = () => {
+    const label = presetNameDraft.trim() || `${t('自定义山地')} ${customPresets.length + 1}`;
+    const nextPreset: TerrainBrushPreset = {
+      id: `user_preset_${Date.now().toString(36)}`,
+      name: label,
+      desc: `${terrainBrushProfile.shape ?? 'dome'} · ${terrainBrushRadius.toFixed(1)}m`,
+      mode: terrainBrushMode === 'off' ? 'raise' : terrainBrushMode,
+      radius: terrainBrushRadius,
+      strength: terrainBrushStrength,
+      shape: terrainBrushProfile.shape ?? 'dome',
+      falloffCurve: terrainBrushProfile.falloffCurve ?? 'smooth',
+      angleDeg: terrainBrushProfile.angleDeg ?? 0,
+      aspect: terrainBrushProfile.aspect ?? 1,
+      noiseIntensity: terrainBrushProfile.noiseIntensity ?? 0,
+      noiseScale: terrainBrushProfile.noiseScale ?? 2.2,
+      plateauTopRatio: terrainBrushProfile.plateauTopRatio ?? 0.55,
+      stampMode: Boolean(terrainBrushProfile.stampMode),
+      customMask:
+        terrainBrushProfile.shape === 'custom'
+          ? (terrainBrushProfile.customMask ?? null)
+          : null,
+      builtin: false,
+    };
+    const nextList = [nextPreset, ...customPresets].slice(0, 24);
+    setCustomPresets(nextList);
+    saveCustomTerrainBrushPresets(nextList);
+    setPresetNameDraft('');
+  };
+
+  const handleDeleteCustomPreset = (id: string) => {
+    const nextList = customPresets.filter((p) => p.id !== id);
+    setCustomPresets(nextList);
+    saveCustomTerrainBrushPresets(nextList);
+  };
 
   return (
     <div
@@ -186,11 +346,12 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
       className="flex h-full w-full min-h-0 flex-col bg-stone-900/95 text-xs text-stone-200"
     >
       {/* Unity Terrain / Level Design Mode Ribbon */}
-      <div className="grid grid-cols-5 gap-1 border-b border-stone-800 bg-stone-950/80 p-1.5 select-none">
+      <div className="grid grid-cols-3 gap-1 border-b border-stone-800 bg-stone-950/80 p-1.5 select-none">
         {(
           [
             ['sculpt', t('地形雕琢'), Mountain, terrainBrushMode === 'raise' || terrainBrushMode === 'lower' || terrainBrushMode === 'flatten' || terrainBrushMode === 'smooth'],
             ['paint', t('地表涂刷'), Paintbrush, terrainBrushMode === 'paint' || terrainBrushMode === 'blend' || terrainBrushMode === 'erase'],
+            ['water', t('水体笔刷'), Waves, waterBrushMode !== 'off'],
             ['foliage', t('植被散布'), Sprout, foliageBrushMode !== 'off'],
             ['navmesh', t('寻路碰撞'), Footprints, walkablePaintTool !== 'off'],
             ['brush', t('实体/氛围'), Sparkles, Boolean(placementTool)],
@@ -281,7 +442,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   <input
                     type="range"
                     min={1}
-                    max={16}
+                    max={24}
                     step={0.5}
                     value={terrainBrushRadius}
                     onChange={(e) => onSetTerrainBrushRadius(Number(e.target.value))}
@@ -304,6 +465,286 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                     onChange={(e) => onSetTerrainBrushStrength(Number(e.target.value))}
                     className="w-full accent-emerald-400"
                   />
+                </div>
+              </div>
+
+              {/* Mountain Shape Mask & Custom Heightmap (#1551) */}
+              <div className="space-y-2 border-t border-stone-800/80 pt-2.5 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-stone-300">{t('山地形态遮罩')}</span>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-amber-200">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(terrainBrushProfile.stampMode)}
+                      onChange={(e) =>
+                        onSetTerrainBrushProfile({ stampMode: e.target.checked })
+                      }
+                      className="accent-amber-400"
+                    />
+                    {t('单点盖章成峰')}
+                  </label>
+                </div>
+
+                <div className="flex items-start gap-2">
+                  <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-stone-700 bg-stone-950">
+                    {brushPreviewUrl && (
+                      <img
+                        src={brushPreviewUrl}
+                        alt="brush-mask"
+                        className="h-full w-full object-contain"
+                      />
+                    )}
+                    <span className="absolute right-0.5 bottom-0.5 rounded bg-black/70 px-1 font-mono text-[8px] text-amber-300">
+                      {Math.round(terrainBrushProfile.angleDeg ?? 0)}°
+                    </span>
+                  </div>
+                  <div className="grid flex-1 grid-cols-2 gap-1">
+                    {TERRAIN_BRUSH_SHAPES.map((sh) => {
+                      const active = (terrainBrushProfile.shape ?? 'dome') === sh.id;
+                      return (
+                        <button
+                          key={sh.id}
+                          type="button"
+                          data-testid={`terrain-shape-${sh.id}`}
+                          title={t(sh.desc)}
+                          onClick={() => onSetTerrainBrushProfile({ shape: sh.id })}
+                          className={`truncate rounded border px-1.5 py-1 text-[10px] transition ${
+                            active
+                              ? 'border-amber-400 bg-amber-500/20 font-semibold text-amber-200'
+                              : 'border-stone-800 bg-stone-950/70 text-stone-400 hover:border-stone-600 hover:text-stone-200'
+                          }`}
+                        >
+                          {t(sh.label)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Falloff curve */}
+                <div className="grid grid-cols-4 gap-1">
+                  {TERRAIN_FALLOFF_CURVES.map((fc) => {
+                    const active = (terrainBrushProfile.falloffCurve ?? 'smooth') === fc.id;
+                    return (
+                      <button
+                        key={fc.id}
+                        type="button"
+                        onClick={() => onSetTerrainBrushProfile({ falloffCurve: fc.id })}
+                        className={`rounded border py-1 text-[10px] transition ${
+                          active
+                            ? 'border-sky-400 bg-sky-500/20 font-semibold text-sky-200'
+                            : 'border-stone-800 bg-stone-950/70 text-stone-400 hover:border-stone-600'
+                        }`}
+                      >
+                        {t(fc.label)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Rotation, Aspect, Noise */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10px] text-stone-400">
+                      <span>{t('旋转角度')}</span>
+                      <span className="font-mono text-stone-200">
+                        {Math.round(terrainBrushProfile.angleDeg ?? 0)}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={360}
+                      step={5}
+                      value={terrainBrushProfile.angleDeg ?? 0}
+                      onChange={(e) =>
+                        onSetTerrainBrushProfile({ angleDeg: Number(e.target.value) })
+                      }
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10px] text-stone-400">
+                      <span>{t('山脊拉长比')}</span>
+                      <span className="font-mono text-stone-200">
+                        {(terrainBrushProfile.aspect ?? 1).toFixed(2)}×
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={2.6}
+                      step={0.05}
+                      value={terrainBrushProfile.aspect ?? 1}
+                      onChange={(e) =>
+                        onSetTerrainBrushProfile({ aspect: Number(e.target.value) })
+                      }
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10px] text-stone-400">
+                      <span>{t('嶙峋噪声')}</span>
+                      <span className="font-mono text-stone-200">
+                        {Math.round((terrainBrushProfile.noiseIntensity ?? 0) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={terrainBrushProfile.noiseIntensity ?? 0}
+                      onChange={(e) =>
+                        onSetTerrainBrushProfile({ noiseIntensity: Number(e.target.value) })
+                      }
+                      className="w-full accent-emerald-400"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10px] text-stone-400">
+                      <span>
+                        {terrainBrushProfile.shape === 'plateau'
+                          ? t('台顶占比')
+                          : t('噪声精细度')}
+                      </span>
+                      <span className="font-mono text-stone-200">
+                        {terrainBrushProfile.shape === 'plateau'
+                          ? `${Math.round((terrainBrushProfile.plateauTopRatio ?? 0.55) * 100)}%`
+                          : `${(terrainBrushProfile.noiseScale ?? 2.2).toFixed(1)}`}
+                      </span>
+                    </div>
+                    {terrainBrushProfile.shape === 'plateau' ? (
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={0.8}
+                        step={0.05}
+                        value={terrainBrushProfile.plateauTopRatio ?? 0.55}
+                        onChange={(e) =>
+                          onSetTerrainBrushProfile({
+                            plateauTopRatio: Number(e.target.value),
+                          })
+                        }
+                        className="w-full accent-sky-400"
+                      />
+                    ) : (
+                      <input
+                        type="range"
+                        min={0.8}
+                        max={6.0}
+                        step={0.2}
+                        value={terrainBrushProfile.noiseScale ?? 2.2}
+                        onChange={(e) =>
+                          onSetTerrainBrushProfile({ noiseScale: Number(e.target.value) })
+                        }
+                        className="w-full accent-sky-400"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* Custom grayscale heightmap uploader */}
+                <div className="rounded-lg border border-stone-800 bg-stone-950/70 p-2">
+                  <input
+                    ref={heightmapInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => void handleUploadHeightmap(e)}
+                    className="hidden"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 text-[10px] text-stone-400">
+                      {terrainBrushProfile.customMask
+                        ? `${t('当前高度图：')}${terrainBrushProfile.customMask.name}`
+                        : t('支持导入 PNG/JPG 灰度高度图作为山形笔刷')}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => heightmapInputRef.current?.click()}
+                      className="flex shrink-0 items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[10px] font-medium text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <ImagePlus className="h-3 w-3" />
+                      {t('导入高度图')}
+                    </button>
+                  </div>
+                  {heightmapImportError && (
+                    <div className="mt-1 text-[10px] text-rose-400">{heightmapImportError}</div>
+                  )}
+                </div>
+
+                {/* Built-in & saved mountain brush presets */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-medium text-stone-400">
+                    {t('山地笔刷预设')}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {TERRAIN_BRUSH_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`terrain-preset-${preset.id}`}
+                        title={t(preset.desc)}
+                        onClick={() => onApplyTerrainBrushPreset(preset)}
+                        className="rounded-md border border-stone-800 bg-stone-900/90 px-2 py-1 text-left transition hover:border-amber-500/60 hover:bg-stone-800"
+                      >
+                        <div className="truncate text-[10px] font-semibold text-stone-200">
+                          {t(preset.name)}
+                        </div>
+                        <div className="truncate text-[9px] text-stone-500">
+                          {t(preset.desc)}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {customPresets.length > 0 && (
+                    <div className="space-y-1 pt-0.5">
+                      {customPresets.map((preset) => (
+                        <div
+                          key={preset.id}
+                          className="flex items-center gap-1 rounded-md border border-stone-800 bg-stone-950/70 px-2 py-1"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onApplyTerrainBrushPreset(preset)}
+                            className="min-w-0 flex-1 truncate text-left text-[10px] text-amber-200 hover:underline"
+                          >
+                            {preset.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomPreset(preset.id)}
+                            title={t('删除预设')}
+                            className="text-stone-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex gap-1 pt-0.5">
+                    <input
+                      type="text"
+                      value={presetNameDraft}
+                      onChange={(e) => setPresetNameDraft(e.target.value)}
+                      placeholder={t('保存当前笔刷为预设...')}
+                      className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[10px] text-stone-200 placeholder:text-stone-600 focus:border-amber-400 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveCustomPreset}
+                      className="flex shrink-0 items-center gap-1 rounded border border-stone-700 bg-stone-800 px-2 py-1 text-[10px] text-stone-200 hover:border-amber-400"
+                    >
+                      <BookmarkPlus className="h-3 w-3" />
+                      {t('保存')}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -483,6 +924,270 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
           </>
         )}
 
+        {/* Sub-tab 2.2: Water Body Brush (#1550) */}
+        {subTab === 'water' && (
+          <>
+            <ComponentSection
+              title={t('水体笔刷 (Water)')}
+              icon={<Waves className="h-3.5 w-3.5 text-cyan-400" />}
+              accent="sky"
+              rightSlot={
+                <span className="font-mono text-[10px] text-stone-400">
+                  {t('已绘')} {waterCellsCount} {t('格')}
+                </span>
+              }
+            >
+              <div className="grid grid-cols-4 gap-1 text-[11px]">
+                {(
+                  [
+                    ['off', t('关闭'), 'bg-stone-700 text-stone-100'],
+                    ['paint', t('绘制水体'), 'bg-cyan-500 text-stone-950'],
+                    ['level', t('拉平水位'), 'bg-sky-400 text-stone-950'],
+                    ['erase', t('擦除水体'), 'bg-rose-500 text-white'],
+                  ] as const
+                ).map(([mode, lbl, activeCls]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-testid={`water-tool-${mode}`}
+                    onClick={() =>
+                      onSetWaterBrushMode(
+                        mode === 'off' ? 'off' : waterBrushMode === mode ? 'off' : mode
+                      )
+                    }
+                    className={`rounded-lg border py-1.5 font-medium transition ${
+                      waterBrushMode === mode
+                        ? `border-transparent font-bold ${activeCls}`
+                        : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-cyan-500/50'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-2 pt-1 text-[11px]">
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-stone-300">
+                    <span>{t('笔刷半径（快捷键 [ / ]）')}</span>
+                    <span className="font-mono text-cyan-300">
+                      {waterBrushRadius.toFixed(1)} m
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={20}
+                    step={0.5}
+                    value={waterBrushRadius}
+                    onChange={(e) => onSetWaterBrushRadius(Number(e.target.value))}
+                    className="w-full accent-cyan-400"
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[10px] text-stone-400">{t('水面海拔模式')}</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ['auto_surface', t('自动贴地')],
+                        ['fixed', t('固定海拔')],
+                        ['follow_slope', t('随坡溪流')],
+                      ] as const
+                    ).map(([em, lbl]) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() => onSetWaterBrushOptions({ elevationMode: em })}
+                        className={`rounded border py-1 text-[10px] transition ${
+                          waterElevationMode === em
+                            ? 'border-cyan-400 bg-cyan-500/20 font-semibold text-cyan-200'
+                            : 'border-stone-800 bg-stone-950/70 text-stone-400 hover:border-stone-600'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {waterElevationMode === 'fixed' && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-stone-400">{t('固定水面高度 Y')}</span>
+                    <input
+                      type="number"
+                      step={0.2}
+                      value={waterFixedY}
+                      onChange={(e) =>
+                        onSetWaterBrushOptions({ fixedY: Number(e.target.value) || 0 })
+                      }
+                      className="w-24 rounded border border-stone-700 bg-stone-950 px-2 py-0.5 font-mono text-[11px] text-cyan-200"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-950/60 p-2">
+                  <label className="flex cursor-pointer items-center justify-between text-[11px] text-stone-200">
+                    <span>{t('自动下挖河床地形')}</span>
+                    <input
+                      type="checkbox"
+                      checked={waterAutoCarve}
+                      onChange={(e) =>
+                        onSetWaterBrushOptions({ autoCarve: e.target.checked })
+                      }
+                      className="accent-cyan-400"
+                    />
+                  </label>
+
+                  {waterAutoCarve && (
+                    <div>
+                      <div className="mb-0.5 flex justify-between text-[10px] text-stone-400">
+                        <span>{t('河床下挖深度')}</span>
+                        <span className="font-mono text-cyan-300">
+                          {waterCarveDepth.toFixed(1)} m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.3}
+                        max={4.5}
+                        step={0.1}
+                        value={waterCarveDepth}
+                        onChange={(e) =>
+                          onSetWaterBrushOptions({ carveDepth: Number(e.target.value) })
+                        }
+                        className="w-full accent-cyan-400"
+                      />
+                    </div>
+                  )}
+
+                  <label className="flex cursor-pointer items-center justify-between text-[11px] text-stone-300">
+                    <span>{t('河岸自动铺设河滩沙')}</span>
+                    <input
+                      type="checkbox"
+                      checked={waterPaintBankSand}
+                      onChange={(e) =>
+                        onSetWaterBrushOptions({ paintBankSand: e.target.checked })
+                      }
+                      className="accent-amber-400"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer items-center justify-between text-[11px] text-stone-300">
+                    <span>{t('擦除水体时恢复河床')}</span>
+                    <input
+                      type="checkbox"
+                      checked={waterRestoreTerrainOnErase}
+                      onChange={(e) =>
+                        onSetWaterBrushOptions({ restoreTerrainOnErase: e.target.checked })
+                      }
+                      className="accent-rose-400"
+                    />
+                  </label>
+                </div>
+
+                {/* Live water appearance & walkability controls */}
+                {scene.water && waterCellsCount > 0 && (
+                  <div className="space-y-2 border-t border-stone-800/80 pt-2">
+                    <div className="text-[10px] font-medium text-stone-400">
+                      {t('水体外观与寻路规则')}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex items-center justify-between rounded border border-stone-800 bg-stone-950/70 px-2 py-1 text-[10px] text-stone-300">
+                        <span>{t('深水色')}</span>
+                        <input
+                          type="color"
+                          value={scene.water.deepColor ?? '#143c5e'}
+                          onChange={(e) =>
+                            onUpdateSceneWaterProps({ deepColor: e.target.value })
+                          }
+                          className="h-4 w-7 cursor-pointer border-0 bg-transparent p-0"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between rounded border border-stone-800 bg-stone-950/70 px-2 py-1 text-[10px] text-stone-300">
+                        <span>{t('浅水色')}</span>
+                        <input
+                          type="color"
+                          value={scene.water.shallowColor ?? '#3c8ca8'}
+                          onChange={(e) =>
+                            onUpdateSceneWaterProps({ shallowColor: e.target.value })
+                          }
+                          className="h-4 w-7 cursor-pointer border-0 bg-transparent p-0"
+                        />
+                      </label>
+                    </div>
+
+                    <div>
+                      <div className="mb-0.5 flex justify-between text-[10px] text-stone-400">
+                        <span>{t('水体透明度')}</span>
+                        <span className="font-mono text-stone-200">
+                          {Math.round((scene.water.opacity ?? 0.84) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={1.0}
+                        step={0.02}
+                        value={scene.water.opacity ?? 0.84}
+                        onChange={(e) =>
+                          onUpdateSceneWaterProps({ opacity: Number(e.target.value) })
+                        }
+                        className="w-full accent-cyan-400"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-0.5 flex justify-between text-[10px] text-stone-400">
+                        <span>{t('波纹密度')}</span>
+                        <span className="font-mono text-stone-200">
+                          {(scene.water.waveScale ?? 1.0).toFixed(1)}×
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.3}
+                        max={3.0}
+                        step={0.1}
+                        value={scene.water.waveScale ?? 1.0}
+                        onChange={(e) =>
+                          onUpdateSceneWaterProps({ waveScale: Number(e.target.value) })
+                        }
+                        className="w-full accent-sky-400"
+                      />
+                    </div>
+
+                    <label className="flex cursor-pointer items-center justify-between rounded border border-cyan-900/50 bg-cyan-950/30 px-2 py-1.5 text-[11px] text-cyan-100">
+                      <span>{t('自动阻挡角色步行入水')}</span>
+                      <input
+                        type="checkbox"
+                        checked={scene.water.blockWalkable !== false}
+                        onChange={(e) =>
+                          onUpdateSceneWaterProps({ blockWalkable: e.target.checked })
+                        }
+                        className="accent-cyan-400"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-stone-800 bg-stone-950/60 px-2.5 py-1.5 text-[10px] leading-relaxed text-stone-400">
+                {t('绘水区域自动生成波光水体并同步阻挡角色步行寻路；若需架桥通行，请在「寻路碰撞」中涂刷桥面为可行走区。')}
+              </div>
+
+              <button
+                type="button"
+                disabled={waterCellsCount === 0}
+                onClick={onClearSceneWater}
+                className="w-full rounded-lg border border-rose-800/60 bg-rose-950/35 py-1.5 text-[11px] text-rose-300 hover:bg-rose-900/50 disabled:opacity-40"
+              >
+                {t('清空全部绘制水体')}
+              </button>
+            </ComponentSection>
+          </>
+        )}
+
         {/* Sub-tab 2.5: Foliage Scatter Brush (#1545) */}
         {subTab === 'foliage' && (
           <>
@@ -564,6 +1269,108 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Custom 3D Model Foliage Brush (#1549) */}
+              <div className="space-y-1.5 border-t border-stone-800/80 pt-2">
+                <div className="flex items-center justify-between text-[11px] font-medium text-stone-300">
+                  <span className="flex items-center gap-1">
+                    <Box className="h-3.5 w-3.5 text-emerald-400" />
+                    {t('自定义 3D 模型植被')}
+                  </span>
+                  <span className="font-mono text-[10px] text-stone-500">
+                    {customFoliageEntries.length}
+                  </span>
+                </div>
+
+                {customFoliageEntries.length > 0 && (
+                  <div className="space-y-1">
+                    {customFoliageEntries.map((entry) => {
+                      const active = foliageSelectedSpecies.includes(entry.speciesId);
+                      return (
+                        <div
+                          key={entry.speciesId}
+                          className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 transition ${
+                            active
+                              ? 'border-emerald-400 bg-emerald-500/15 ring-1 ring-emerald-400/30'
+                              : 'border-stone-800 bg-stone-900/90'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            data-testid={`foliage-custom-${entry.speciesId}`}
+                            onClick={() => onToggleFoliageSpecies(entry.speciesId)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div
+                              className={`truncate text-[11px] ${
+                                active ? 'font-semibold text-emerald-200' : 'text-stone-200'
+                              }`}
+                            >
+                              {entry.label}
+                            </div>
+                            <div className="truncate font-mono text-[9px] text-stone-500">
+                              {entry.gltfUrl}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveCustomFoliageModel(entry.speciesId)}
+                            title={t('移除此植被模型')}
+                            className="shrink-0 text-stone-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {modelAssets.length > 0 && (
+                  <div className="flex gap-1">
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          onAddCustomFoliageModel(e.target.value);
+                          e.target.value = '';
+                        }
+                      }}
+                      className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[10px] text-stone-200 focus:border-emerald-400 focus:outline-none"
+                    >
+                      <option value="">{t('从 MOD 模型库添加为植被笔刷...')}</option>
+                      {modelAssets.map((a) => (
+                        <option key={a.id} value={a.path}>
+                          {a.name} ({a.path})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    value={customFoliageUrlInput}
+                    onChange={(e) => setCustomFoliageUrlInput(e.target.value)}
+                    placeholder={t('输入 GLB/GLTF/FBX 路径，如 assets/models/tree.glb')}
+                    className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[10px] text-stone-200 placeholder:text-stone-600 focus:border-emerald-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!customFoliageUrlInput.trim()}
+                    onClick={() => {
+                      if (!customFoliageUrlInput.trim()) return;
+                      onAddCustomFoliageModel(customFoliageUrlInput.trim());
+                      setCustomFoliageUrlInput('');
+                    }}
+                    className="flex shrink-0 items-center gap-1 rounded border border-emerald-600/60 bg-emerald-600/20 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-600/35 disabled:opacity-40"
+                  >
+                    <Plus className="h-3 w-3" />
+                    {t('添加')}
+                  </button>
                 </div>
               </div>
 

@@ -20,6 +20,7 @@ import {
   SceneAtmosphereSchema,
   SceneChestSchema,
   SceneDefSchema,
+  SceneLightSchema,
   SceneNpcSchema,
   ScenePortalSchema,
   ScenePropSchema,
@@ -175,6 +176,16 @@ export const AiModOperationSchema = z.discriminatedUnion('op', [
     op: z.literal('deleteTrigger'),
     sceneId: z.string().min(1),
     triggerId: z.string().min(1),
+  }),
+  z.object({
+    op: z.literal('upsertLight'),
+    sceneId: z.string().min(1),
+    light: SceneLightSchema,
+  }),
+  z.object({
+    op: z.literal('deleteLight'),
+    sceneId: z.string().min(1),
+    lightId: z.string().min(1),
   }),
   z.object({
     op: z.literal('setBattleGridCells'),
@@ -623,6 +634,30 @@ export function applyAiModPatch(
         summary.push(
           tr('场景[{id}] {val}触发器「{name}」({eventId})', { id: sc.id, val: action === 'inserted' ? tr('放置') : tr('更新'), name: op.trigger.name, eventId: op.trigger.eventId })
         );
+        break;
+      }
+      case 'upsertLight': {
+        const sc = draft.scenes.find((s) => s.id === op.sceneId);
+        if (!sc) return { ok: false, error: tr('upsertLight 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
+        sc.lights ??= [];
+        const action = upsertById(sc.lights, op.light);
+        touchedSceneId = sc.id;
+        summary.push(
+          tr('场景[{id}] {val}灯光「{name}」({type})', {
+            id: sc.id,
+            val: action === 'inserted' ? tr('放置') : tr('更新'),
+            name: op.light.name,
+            type: op.light.type,
+          })
+        );
+        break;
+      }
+      case 'deleteLight': {
+        const sc = draft.scenes.find((s) => s.id === op.sceneId);
+        if (!sc) return { ok: false, error: tr('deleteLight 失败：找不到场景 "{sceneId}"', { sceneId: op.sceneId }) };
+        sc.lights = (sc.lights ?? []).filter((l) => l.id !== op.lightId);
+        touchedSceneId = sc.id;
+        summary.push(tr('场景[{id}] 移除灯光 {lightId}', { id: sc.id, lightId: op.lightId }));
         break;
       }
       case 'deleteTrigger': {

@@ -61,11 +61,14 @@ export interface BattleUnit {
   col: number;
   row: number;
   hasMoved: boolean;
+  /** Steps already spent moving during the current round (preserved across Wait / deferTurnWait). */
+  movedSteps?: number;
   hasActed: boolean;
   alive: boolean;
   facingRotY: number;
   turnStartPos?: GridCoord;
   turnStartFacingRotY?: number;
+  turnStartMovedSteps?: number;
   isWaiting?: boolean;
   hasDeferred?: boolean;
   expGot?: number;
@@ -1846,6 +1849,14 @@ const CARDINAL_DIRS: GridCoord[] = [
   { col: 0, row: -1 },
 ];
 
+export function getRemainingMovePoints(
+  unit: BattleUnit,
+  mod: ModPackage,
+  hooks?: CoreHookInvoker | null
+): number {
+  return Math.max(0, getMovePoints(unit, mod, hooks) - (unit.movedSteps ?? 0));
+}
+
 function getReachableCellsImpl(
   state: BattleState,
   unitId: string,
@@ -1854,7 +1865,8 @@ function getReachableCellsImpl(
 ): GridCoord[] {
   const unit = state.units.find((u) => u.unitId === unitId && u.alive);
   if (!unit) return [];
-  const budget = getMovePoints(unit, mod, hooks);
+  const budget = getRemainingMovePoints(unit, mod, hooks);
+  if (budget <= 0) return [];
   const visited = new Map<string, number>();
   const queue: Array<{ c: GridCoord; dist: number }> = [
     { c: { col: unit.col, row: unit.row }, dist: 0 },
@@ -2156,14 +2168,17 @@ export function executeMove(
     }
   }
 
+  const spentSteps = Math.max(1, path.length - 1);
   const units = state.units.map((u) =>
     u.unitId === unitId
       ? {
           ...u,
           turnStartPos: u.turnStartPos ?? { col: active.col, row: active.row },
           turnStartFacingRotY: u.turnStartFacingRotY ?? active.facingRotY,
+          turnStartMovedSteps: u.turnStartMovedSteps ?? (u.movedSteps ?? 0),
           col: to.col,
           row: to.row,
+          movedSteps: (u.movedSteps ?? 0) + spentSteps,
           hasMoved: true,
           facingRotY,
         }
@@ -2200,9 +2215,11 @@ export function revertMove(state: BattleState, unitId: string): ActionResult {
           col: origin.col,
           row: origin.row,
           facingRotY: u.turnStartFacingRotY ?? u.facingRotY,
+          movedSteps: u.turnStartMovedSteps ?? 0,
           hasMoved: false,
           turnStartPos: undefined,
           turnStartFacingRotY: undefined,
+          turnStartMovedSteps: undefined,
         }
       : u
   );
@@ -2256,6 +2273,7 @@ export function deferTurnWait(
           hasDeferred: true,
           turnStartPos: undefined,
           turnStartFacingRotY: undefined,
+          turnStartMovedSteps: undefined,
         }
       : u
   );
@@ -4339,9 +4357,11 @@ function advanceTurnImpl(
 
   if (prevActive) {
     prevActive.hasMoved = false;
+    prevActive.movedSteps = 0;
     prevActive.isWaiting = false;
     prevActive.turnStartPos = undefined;
     prevActive.turnStartFacingRotY = undefined;
+    prevActive.turnStartMovedSteps = undefined;
 
     if (nextRestore && nextRestore.unitId === prevActive.unitId) {
       // Completing an extra turn: restore unit back to its original queue slot & acted state
@@ -4377,9 +4397,11 @@ function advanceTurnImpl(
     nextOrder.unshift(cand.unitId);
     cand.hasActed = false;
     cand.hasMoved = false;
+    cand.movedSteps = 0;
     cand.isWaiting = false;
     cand.turnStartPos = undefined;
     cand.turnStartFacingRotY = undefined;
+    cand.turnStartMovedSteps = undefined;
     endPopups.push({
       id: `ext_${Date.now()}_${cand.unitId}`,
       col: cand.col,
@@ -4431,21 +4453,26 @@ function advanceTurnImpl(
     for (const u of units) {
       if (u.alive) {
         u.hasMoved = false;
+        u.movedSteps = 0;
         u.hasActed = false;
         u.hasDeferred = false;
         u.isWaiting = false;
         u.turnStartPos = undefined;
         u.turnStartFacingRotY = undefined;
+        u.turnStartMovedSteps = undefined;
       }
     }
     nextOrder = buildTurnOrder(units, mod, nextRound, hooks);
     logs.push(t('—— 第 {nextRound} 回合 ——', { nextRound }));
   } else {
+    // Allow waiting units to continue spending any remaining move points (Row 292).
     if (!nextFront.isWaiting) {
-      nextFront.hasMoved = false;
+      nextFront.movedSteps = 0;
     }
+    nextFront.hasMoved = false;
     nextFront.turnStartPos = undefined;
     nextFront.turnStartFacingRotY = undefined;
+    nextFront.turnStartMovedSteps = undefined;
     nextFront.isWaiting = false;
   }
 

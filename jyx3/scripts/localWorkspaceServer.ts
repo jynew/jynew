@@ -1115,7 +1115,7 @@ export function createLocalWorkspaceMiddleware(projectRoot: string) {
         const total = asset.buffer.length;
         const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
         res.setHeader('Accept-Ranges', 'bytes');
-        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.setHeader('Content-Type', asset.contentType);
         if (rangeHeader) {
           const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);

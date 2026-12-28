@@ -1126,7 +1126,7 @@ fn native_open_file_dialog(
     _filter_pairs: &[(&str, &str)],
 ) -> Option<String> {
     let esc_title = title.replace('\\', "\\\\").replace('"', "\\\"");
-    let script = format!("POSIX path of (choose file with prompt \"{esc_title}\" of type {{\"json\"}})");
+    let script = format!("POSIX path of (choose file with prompt \"{esc_title}\" of type {{\"json\", \"zip\", \"7z\"}})");
     let out = std::process::Command::new("osascript")
         .args(["-e", &script])
         .output()
@@ -1148,7 +1148,7 @@ fn native_open_file_dialog(
         .args([
             "--file-selection",
             &format!("--title={title}"),
-            "--file-filter=JSON (*.json) | *.json",
+            "--file-filter=JYX3 MOD / Archive (*.json *.zip *.7z) | *.json *.zip *.7z",
         ])
         .output()
     {
@@ -1159,7 +1159,7 @@ fn native_open_file_dialog(
         return None;
     }
     let out = std::process::Command::new("kdialog")
-        .args(["--getopenfilename", ".", "*.json|JSON Files"])
+        .args(["--getopenfilename", ".", "*.json *.zip *.7z|JYX3 MOD / Archive Files"])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -1899,6 +1899,362 @@ fn copy_dir_recursive_merge(src: &Path, dst: &Path) -> Result<usize, String> {
     Ok(moved)
 }
 
+const MAX_ARCHIVE_PROJECT_TEXT_BYTES: usize = 16 * 1024 * 1024;
+
+fn detect_archive_kind(path: &Path) -> Result<Option<&'static str>, String> {
+    let mut f = File::open(path).map_err(|e| format!("无法打开导入文件: {e}"))?;
+    let mut head = [0u8; 6];
+    let n = f.read(&mut head).map_err(|e| format!("读取文件头失败: {e}"))?;
+    if n >= 6 && head == [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C] {
+        return Ok(Some("7z"));
+    }
+    if n >= 4 && head[0] == 0x50 && head[1] == 0x4B && matches!(head[2], 0x03 | 0x05 | 0x07) {
+        return Ok(Some("zip"));
+    }
+    let lower = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if lower.ends_with(".7z") {
+        return Ok(Some("7z"));
+    }
+    if lower.ends_with(".zip") {
+        return Ok(Some("zip"));
+    }
+    Ok(None)
+}
+
+fn sanitize_archive_entry_path(raw: &str) -> Option<String> {
+    let norm = raw.replace('\\', "/");
+    let trimmed = norm.trim_start_matches('/');
+    if trimmed.is_empty() || trimmed.ends_with('/') {
+        return None;
+    }
+    let mut clean: Vec<&str> = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." || seg.contains(':') {
+            return None;
+        }
+        clean.push(seg);
+    }
+    if clean.is_empty() {
+        return None;
+    }
+    let joined = clean.join("/");
+    let lower = joined.to_ascii_lowercase();
+    if lower.starts_with("__macosx/")
+        || lower.contains("/__macosx/")
+        || lower == ".ds_store"
+        || lower.ends_with("/.ds_store")
+        || lower == "thumbs.db"
+        || lower.ends_with("/thumbs.db")
+        || lower.starts_with(".git/")
+        || lower.contains("/.git/")
+    {
+        return None;
+    }
+    Some(joined)
+}
+
+enum ArchiveModLayout {
+    ProjectDir { root_prefix: String },
+    SingleJson { root_prefix: String, json_entry: String },
+}
+
+fn detect_archive_layout(entries: &[String]) -> Option<ArchiveModLayout> {
+    let mut manifests: Vec<&String> = entries
+        .iter()
+        .filter(|name| {
+            let segs: Vec<&str> = name.split('/').collect();
+            segs.len() <= 3
+                && segs
+                    .last()
+                    .map(|s| s.eq_ignore_ascii_case("mod.manifest.json"))
+                    .unwrap_or(false)
+        })
+        .collect();
+    manifests.sort_by_key(|n| n.split('/').count());
+    if let Some(m) = manifests.first() {
+        let root_prefix = match m.rfind('/') {
+            Some(i) => m[..=i].to_string(),
+            None => String::new(),
+        };
+        return Some(ArchiveModLayout::ProjectDir { root_prefix });
+    }
+
+    let mut jsons: Vec<&String> = entries
+        .iter()
+        .filter(|name| {
+            let segs: Vec<&str> = name.split('/').collect();
+            if segs.len() > 3 {
+                return false;
+            }
+            let lower = segs.last().copied().unwrap_or("").to_ascii_lowercase();
+            lower.ends_with(".jyx3mod.json") || lower == "mod.json" || lower == "catalog.json"
+        })
+        .collect();
+    jsons.sort_by_key(|n| {
+        let l = n.to_ascii_lowercase();
+        let rank = if l.ends_with(".jyx3mod.json") {
+            0usize
+        } else if l.ends_with("mod.json") {
+            1usize
+        } else {
+            2usize
+        };
+        (rank, n.split('/').count())
+    });
+    if let Some(picked) = jsons.first() {
+        let root_prefix = match picked.rfind('/') {
+            Some(i) => picked[..=i].to_string(),
+            None => String::new(),
+        };
+        return Some(ArchiveModLayout::SingleJson {
+            root_prefix,
+            json_entry: (*picked).clone(),
+        });
+    }
+    None
+}
+
+fn decode_archive_text(bytes: &[u8]) -> String {
+    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    String::from_utf8_lossy(body).into_owned()
+}
+
+fn stream_import_archive_mod_impl<F>(
+    input_path: &Path,
+    kind: &str,
+    staging_dir: &Path,
+    mut on_progress: F,
+) -> Result<(String, usize, u64, Vec<String>), String>
+where
+    F: FnMut(u64, u64, usize),
+{
+    let total_file_bytes = fs::metadata(input_path)
+        .map_err(|e| format!("无法读取压缩包信息: {e}"))?
+        .len()
+        .max(1);
+
+    // Pass 1: enumerate sanitized entry names to determine layout (multi-file project vs single JSON)
+    let mut entry_names: Vec<String> = Vec::new();
+    if kind == "zip" {
+        let file = File::open(input_path).map_err(|e| format!("无法打开 ZIP 文件: {e}"))?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|e| format!("ZIP 文件损坏或格式不受支持: {e}"))?;
+        for i in 0..archive.len() {
+            let entry = archive
+                .by_index_raw(i)
+                .map_err(|e| format!("读取 ZIP 目录项失败: {e}"))?;
+            if entry.is_dir() {
+                continue;
+            }
+            if let Some(clean) = sanitize_archive_entry_path(entry.name()) {
+                entry_names.push(clean);
+            }
+        }
+    } else {
+        let file = File::open(input_path).map_err(|e| format!("无法打开 7z 文件: {e}"))?;
+        let mut reader = BufReader::new(file);
+        let archive = sevenz_rust::Archive::read(&mut reader, total_file_bytes, &[])
+            .map_err(|e| format!("7z 文件损坏、加密或格式不受支持: {e}"))?;
+        for entry in &archive.files {
+            if entry.is_directory() {
+                continue;
+            }
+            if let Some(clean) = sanitize_archive_entry_path(entry.name()) {
+                entry_names.push(clean);
+            }
+        }
+    }
+
+    let Some(layout) = detect_archive_layout(&entry_names) else {
+        return Err(
+            "压缩包中未找到可识别的 JYX3 MOD（需要包含 mod.manifest.json、.jyx3mod.json 或 catalog.json）"
+                .to_string(),
+        );
+    };
+
+    fs::create_dir_all(staging_dir).map_err(|e| format!("创建暂存目录失败: {e}"))?;
+    let mut project_files: HashMap<String, String> = HashMap::new();
+    let mut asset_paths: Vec<String> = Vec::new();
+    let mut asset_count = 0usize;
+    let mut total_asset_bytes = 0u64;
+    let mut rejected: Vec<String> = Vec::new();
+    let mut processed_entries = 0u64;
+    let total_entries = entry_names.len().max(1) as u64;
+    let tmp_single_json = staging_dir.join("_archive_single_mod.json");
+
+    let mut handle_entry = |clean: String, reader: &mut dyn Read| -> Result<(), String> {
+        processed_entries += 1;
+        let root_prefix = match &layout {
+            ArchiveModLayout::ProjectDir { root_prefix } => root_prefix.as_str(),
+            ArchiveModLayout::SingleJson { root_prefix, .. } => root_prefix.as_str(),
+        };
+        if !root_prefix.is_empty() && !clean.starts_with(root_prefix) {
+            return Ok(());
+        }
+        let rel = &clean[root_prefix.len()..];
+        if rel.is_empty() {
+            return Ok(());
+        }
+
+        match &layout {
+            ArchiveModLayout::SingleJson { json_entry, .. } => {
+                if clean == *json_entry {
+                    let mut out = BufWriter::with_capacity(
+                        WRITER_CAPACITY,
+                        File::create(&tmp_single_json)
+                            .map_err(|e| format!("创建临时 JSON 失败: {e}"))?,
+                    );
+                    std::io::copy(reader, &mut out)
+                        .map_err(|e| format!("解压 MOD JSON 失败: {e}"))?;
+                    out.flush().map_err(|e| format!("写入临时 JSON 失败: {e}"))?;
+                    return Ok(());
+                }
+                if rel.to_ascii_lowercase().starts_with("assets/") {
+                    let Some(norm) = sanitize_archive_entry_path(rel).filter(|p| is_safe_asset_rel_path(p)) else {
+                        rejected.push(rel.to_string());
+                        return Ok(());
+                    };
+                    let dest = staging_dir.join(&norm);
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("创建暂存资源目录失败: {e}"))?;
+                    }
+                    let mut out = BufWriter::with_capacity(
+                        WRITER_CAPACITY,
+                        File::create(&dest).map_err(|e| format!("创建暂存资源失败: {e}"))?,
+                    );
+                    let written = std::io::copy(reader, &mut out)
+                        .map_err(|e| format!("解压资源 {norm} 失败: {e}"))?;
+                    out.flush().map_err(|e| format!("写入资源 {norm} 失败: {e}"))?;
+                    asset_count += 1;
+                    total_asset_bytes += written;
+                    asset_paths.push(norm);
+                }
+            }
+            ArchiveModLayout::ProjectDir { .. } => {
+                if rel.to_ascii_lowercase().starts_with("assets/") {
+                    let Some(norm) = sanitize_archive_entry_path(rel).filter(|p| is_safe_asset_rel_path(p)) else {
+                        rejected.push(rel.to_string());
+                        return Ok(());
+                    };
+                    let dest = staging_dir.join(&norm);
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("创建暂存资源目录失败: {e}"))?;
+                    }
+                    let mut out = BufWriter::with_capacity(
+                        WRITER_CAPACITY,
+                        File::create(&dest).map_err(|e| format!("创建暂存资源失败: {e}"))?,
+                    );
+                    let written = std::io::copy(reader, &mut out)
+                        .map_err(|e| format!("解压资源 {norm} 失败: {e}"))?;
+                    out.flush().map_err(|e| format!("写入资源 {norm} 失败: {e}"))?;
+                    asset_count += 1;
+                    total_asset_bytes += written;
+                    asset_paths.push(norm);
+                } else {
+                    let mut buf = Vec::new();
+                    let mut limited = reader.take((MAX_ARCHIVE_PROJECT_TEXT_BYTES + 1) as u64);
+                    limited
+                        .read_to_end(&mut buf)
+                        .map_err(|e| format!("读取工程文件 {rel} 失败: {e}"))?;
+                    if buf.len() > MAX_ARCHIVE_PROJECT_TEXT_BYTES {
+                        rejected.push(rel.to_string());
+                    } else {
+                        project_files.insert(rel.to_string(), decode_archive_text(&buf));
+                    }
+                }
+            }
+        }
+
+        if processed_entries % 12 == 0 || asset_count % 16 == 0 {
+            let est_bytes = (total_file_bytes * processed_entries) / total_entries;
+            on_progress(est_bytes.min(total_file_bytes), total_file_bytes, asset_count);
+        }
+        Ok(())
+    };
+
+    if kind == "zip" {
+        let file = File::open(input_path).map_err(|e| format!("无法打开 ZIP 文件: {e}"))?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|e| format!("ZIP 文件解析失败: {e}"))?;
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
+            if entry.is_dir() {
+                continue;
+            }
+            let Some(clean) = sanitize_archive_entry_path(entry.name()) else {
+                continue;
+            };
+            handle_entry(clean, &mut entry)?;
+        }
+    } else {
+        let mut sz = sevenz_rust::SevenZReader::open(input_path, sevenz_rust::Password::empty())
+            .map_err(|e| format!("打开 7z 压缩包失败（不支持加密 7z）: {e}"))?;
+        let mut inner_err: Option<String> = None;
+        let res = sz.for_each_entries(|entry, reader| {
+            if entry.is_directory() {
+                return Ok(true);
+            }
+            let Some(clean) = sanitize_archive_entry_path(entry.name()) else {
+                let _ = std::io::copy(reader, &mut std::io::sink());
+                return Ok(true);
+            };
+            if let Err(err) = handle_entry(clean, reader) {
+                inner_err = Some(err);
+                return Ok(false);
+            }
+            Ok(true)
+        });
+        if let Some(err) = inner_err {
+            return Err(err);
+        }
+        res.map_err(|e| format!("解压 7z 压缩包失败: {e}"))?;
+    }
+
+    match layout {
+        ArchiveModLayout::SingleJson { .. } => {
+            if !tmp_single_json.is_file() {
+                return Err("压缩包内的 MOD JSON 文件提取失败".to_string());
+            }
+            let inner = stream_import_portable_mod_impl(
+                &tmp_single_json,
+                staging_dir,
+                |b, t, c| on_progress(b, t, asset_count + c),
+            );
+            let _ = fs::remove_file(&tmp_single_json);
+            let (base_json, inner_count, inner_bytes, mut inner_rejected) = inner?;
+            rejected.append(&mut inner_rejected);
+            Ok((
+                base_json,
+                asset_count + inner_count,
+                total_asset_bytes + inner_bytes,
+                rejected,
+            ))
+        }
+        ArchiveModLayout::ProjectDir { .. } => {
+            let envelope = serde_json::json!({
+                "__jyx3ProjectFiles": true,
+                "files": project_files,
+                "assetPaths": asset_paths,
+            });
+            let base_json = serde_json::to_string(&envelope)
+                .map_err(|e| format!("序列化压缩包工程失败: {e}"))?;
+            on_progress(total_file_bytes, total_file_bytes, asset_count);
+            Ok((base_json, asset_count, total_asset_bytes, rejected))
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn pick_import_mod_file(
     app: AppHandle,
@@ -1908,10 +2264,14 @@ pub async fn pick_import_mod_file(
     let picked = run_on_sta_thread(move || {
         native_open_file_dialog(
             hwnd,
-            "选择要导入的 MOD / 清单 JSON 文件",
+            "选择要导入的 MOD / 压缩包文件",
             &[
-                ("JYX3 MOD (*.jyx3mod.json)", "*.jyx3mod.json"),
-                ("JSON (*.json)", "*.json"),
+                (
+                    "JYX3 MOD / Archive (*.jyx3mod.json;*.json;*.zip;*.7z)",
+                    "*.jyx3mod.json;*.json;*.zip;*.7z",
+                ),
+                ("MOD Archive (*.zip;*.7z)", "*.zip;*.7z"),
+                ("JYX3 MOD (*.jyx3mod.json;*.json)", "*.jyx3mod.json;*.json"),
                 ("All Files (*.*)", "*.*"),
             ],
         )
@@ -1948,7 +2308,7 @@ pub async fn import_portable_mod_file(
     let staging_for_task = staging_root.clone();
     let app_for_emit = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        stream_import_portable_mod_impl(&resolved, &staging_for_task, |bytes_read, total_bytes, asset_count| {
+        let emit_progress = |bytes_read: u64, total_bytes: u64, asset_count: usize| {
             let _ = app_for_emit.emit(
                 "mod-import-progress",
                 ImportProgressPayload {
@@ -1957,7 +2317,12 @@ pub async fn import_portable_mod_file(
                     asset_count,
                 },
             );
-        })
+        };
+        if let Some(kind) = detect_archive_kind(&resolved)? {
+            stream_import_archive_mod_impl(&resolved, kind, &staging_for_task, emit_progress)
+        } else {
+            stream_import_portable_mod_impl(&resolved, &staging_for_task, emit_progress)
+        }
     })
     .await
     .map_err(|e| format!("流式导入任务异常: {e}"))?;

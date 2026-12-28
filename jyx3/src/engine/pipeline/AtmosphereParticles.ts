@@ -44,7 +44,7 @@ const styles: Record<Mode, [number, number, string, number]> = {
 const vertexShader = /* glsl */ `
   uniform vec3 uFocus;
   uniform vec4 uShelter;
-  uniform float uTime, uWindTime, uScale, uSpan, uSize, uSizeScale, uHasMap, uHasGround;
+  uniform float uTime, uWindTime, uScale, uSpan, uSize, uSizeScale, uHasMap, uMapRatio, uHasGround;
   uniform int uMode, uGroundEffect;
   uniform sampler2D uGroundHeights;
   uniform vec4 uGroundRect;
@@ -160,8 +160,10 @@ const vertexShader = /* glsl */ `
     vPhase = phase;
     vSeed = fract(seed * 7.13);
     gl_Position = projectionMatrix * view;
-    float maxPx = uHasMap > .5 ? 40. : 24.;
-    gl_PointSize = vFade < 0.002 ? 0.0 : clamp(uSize * uSizeScale * uSpan * uScale * (.62 + .52 * fract(seed * 1.31))
+    bool useTex = uHasMap > .5 && vSeed < uMapRatio;
+    float maxPx = useTex ? 40. : 24.;
+    float effScale = useTex ? uSizeScale : min(uSizeScale, 1.15);
+    gl_PointSize = vFade < 0.002 ? 0.0 : clamp(uSize * effScale * uSpan * uScale * (.62 + .52 * fract(seed * 1.31))
                         / max(.5, -view.z), 1.5, maxPx);
   }
 `;
@@ -170,16 +172,17 @@ const fragmentShader = /* glsl */ `
   uniform int uMode;
   uniform vec3 uPigment;
   uniform sampler2D uMap;
-  uniform float uHasMap, uMapTiles;
+  uniform float uHasMap, uMapTiles, uMapRatio;
   varying float vPhase, vFade, vSeed;
   void main() {
-    if (uHasMap > .5) {
+    if (uHasMap > .5 && vSeed < uMapRatio) {
       vec2 p = gl_PointCoord - vec2(.5);
       float a = vPhase * (uMode == 2 ? .65 : 1.1);
       float ca = cos(a), sa = sin(a);
       p = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca) + vec2(.5);
       if (p.x < 0. || p.x > 1. || p.y < 0. || p.y > 1.) discard;
-      float tile = floor(vSeed * max(1., uMapTiles));
+      float subSeed = clamp(vSeed / max(0.001, uMapRatio), 0.0, 0.9999);
+      float tile = floor(subSeed * max(1., uMapTiles));
       vec2 uv = vec2((tile + p.x) / max(1., uMapTiles), p.y);
       vec4 tex = texture2D(uMap, uv);
       if (tex.a < .04) discard;
@@ -260,7 +263,7 @@ export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THRE
         uTime: { value: 0 }, uWindTime: { value: 0 },
         uScale: { value: 1 }, uSpan: { value: 1 }, uMode: { value: 0 },
         uSize: { value: 0 }, uSizeScale: { value: 1 }, uPigment: { value: new THREE.Color() },
-        uMap: { value: null }, uHasMap: { value: 0 }, uMapTiles: { value: 1 },
+        uMap: { value: null }, uHasMap: { value: 0 }, uMapTiles: { value: 1 }, uMapRatio: { value: 1 },
         uGroundEffect: { value: 0 },
         uHasGround: { value: 0 },
         uGroundHeights: { value: DUMMY_HEIGHT_TEX },
@@ -313,9 +316,10 @@ export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THRE
     }
   }
 
-  setTexture(spec?: string | string[] | null, scale = 1): void {
+  setTexture(spec?: string | string[] | null, scale = 1, ratio = 1): void {
     const u = this.material.uniforms;
     u.uSizeScale.value = Number.isFinite(scale) && scale > 0 ? Math.max(0.2, Math.min(5, scale)) : 1;
+    u.uMapRatio.value = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 1;
     const rawList = (Array.isArray(spec) ? spec : spec ? [spec] : [])
       .map((s) => String(s ?? '').trim())
       .filter(Boolean);

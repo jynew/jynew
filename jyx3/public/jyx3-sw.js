@@ -11,12 +11,14 @@
  * - Everything else (in full mode): cached copy first (Range requests answered from it), resilient network otherwise.
  */
 const CACHE_NAME = 'jyx3-mod-assets-v1';
+const RUNTIME_HASH_CACHE = 'jyx3-runtime-hashed-v1';
 const SCOPE = self.registration.scope;
 const CONFIG_URL = new URL('__jyx3__/asset-cache-config', SCOPE).href;
 const INDEX_URL = new URL('index.html', SCOPE).href;
 const CATALOG_URL = new URL('mods/catalog.json', SCOPE).href;
 const NAV_TIMEOUT_MS = 12000;
-const ASSET_TIMEOUT_MS = 25000;
+const ASSET_TIMEOUT_MS = 60000;
+const IMMUTABLE_HASHED_ASSET_RE = /\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|wasm|webp|png|jpg|jpeg|svg|woff2)$/i;
 
 let serving = null;
 
@@ -116,13 +118,39 @@ async function networkFirst(request, url, key) {
   }
 }
 
+async function handleImmutableHashed(request, url) {
+  const key = cacheKey(url);
+  try {
+    const cache = await caches.open(RUNTIME_HASH_CACHE);
+    const cached = await cache.match(key);
+    if (cached) return cached;
+    const res = await resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
+    if (res && res.ok) {
+      void cache.put(key, res.clone()).catch(() => {});
+    }
+    return res;
+  } catch {
+    return resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
+  }
+}
+
 async function handle(request, url) {
-  if (!(await isServing())) return resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
+  if (!(await isServing())) {
+    if (IMMUTABLE_HASHED_ASSET_RE.test(url.pathname)) {
+      return handleImmutableHashed(request, url);
+    }
+    return resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
+  }
   if (request.mode === 'navigate') return networkFirst(request, url, INDEX_URL);
   const key = cacheKey(url);
   if (key === CATALOG_URL) return networkFirst(request, url, key);
   const cached = await fromCache(key);
-  if (!cached) return resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
+  if (!cached) {
+    if (IMMUTABLE_HASHED_ASSET_RE.test(url.pathname)) {
+      return handleImmutableHashed(request, url);
+    }
+    return resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
+  }
   const range = request.headers.get('range');
   return range ? rangeResponse(cached, range) : cached;
 }

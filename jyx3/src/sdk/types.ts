@@ -169,6 +169,22 @@ export type {
  * to `gameStore` (or headless test harness). Identical 1:1 semantics to the legacy
  * `Jyx2LuaBridgeHost` so all migrated JYX2 / Sample / Roguelike scripts preserve exact logic.
  */
+export interface ShowEndSceneOptions {
+  title?: string;
+  summary?: string;
+  endingKind?: 'good' | 'neutral' | 'bad';
+  seal?: string;
+  lines?: string[];
+  footer?: string;
+  hideDefaultStats?: boolean;
+  hideDefaultFooter?: boolean;
+  scroll?: boolean;
+  scrollDurationMs?: number;
+  bgm?: string;
+  sfx?: string | false;
+  returnToTitleOnly?: boolean;
+}
+
 export interface StoryBridgeHost {
   currentSceneId: string;
   currentEventIndex: number;
@@ -187,7 +203,7 @@ export interface StoryBridgeHost {
   lightScene: () => Promise<void>;
   screenVignette: (on: boolean) => void;
   openScene: (sceneId: number) => Promise<void>;
-  showEndScene: () => Promise<void>;
+  showEndScene: (opts?: ShowEndSceneOptions) => Promise<void>;
   backToMainMenu: () => void;
   playMusic: (musicId: number) => void;
   changeMMapMusic?: (musicId: number) => void;

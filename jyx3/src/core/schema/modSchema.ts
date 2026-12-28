@@ -342,6 +342,10 @@ export const ScenePropSchema = z.object({
   rotation: Vec3Schema.default({ x: 0, y: 0, z: 0 }),
   scale: Vec3Schema.default({ x: 1, y: 1, z: 1 }),
   colorTint: z.string().optional(),
+  /** Optional custom emissive glow color (hex e.g. `#ffaa44`) applied on top of prop materials. */
+  emissive: z.string().optional(),
+  /** Optional custom emissive intensity multiplier (`0..20`, pairs with `emissive` or existing `emissiveMap`). */
+  emissiveIntensity: z.number().min(0).max(20).optional(),
   /**
    * Whether this prop blocks player movement (`true` = solid collider, `false` = walkthrough).
    * When omitted (`undefined`), grass/flowers/foliage/water/rugs/bridges default to non-collidable
@@ -442,6 +446,10 @@ export const SceneNodeOverrideSchema = z.object({
   animate: z.boolean().optional(),
   /** `false`: no body collider for this character node (see scene NPC `collidable`). */
   collidable: z.boolean().optional(),
+  /** Optional emissive color override (hex) for this embedded GLB node. */
+  emissive: z.string().optional(),
+  /** Optional emissive intensity override (`0..20`) for this embedded GLB node. */
+  emissiveIntensity: z.number().min(0).max(20).optional(),
 });
 export type SceneNodeOverride = z.infer<typeof SceneNodeOverrideSchema>;
 
@@ -549,6 +557,46 @@ export const SceneFoliageConfigSchema = z.object({
 });
 export type SceneFoliageConfig = z.infer<typeof SceneFoliageConfigSchema>;
 
+export const SceneWaterConfigSchema = z.object({
+  gridSize: z.number().int().min(16).max(128).default(64),
+  bounds: TerrainBoundsSchema.optional(),
+  /** Sparse painted water surface cells `"gx,gz" -> waterSurfaceWorldY`. */
+  cells: z.record(z.string(), z.number()).default({}),
+  deepColor: z.string().default('#143c5e'),
+  shallowColor: z.string().default('#3c8ca8'),
+  opacity: z.number().min(0.1).max(1).default(0.84),
+  waveScale: z.number().min(0.1).max(5).default(1.0),
+  blockWalkable: z.boolean().default(true),
+});
+export type SceneWaterConfig = z.infer<typeof SceneWaterConfigSchema>;
+
+export const SceneLightTypeSchema = z.enum(['point', 'spot', 'directional']);
+export type SceneLightType = z.infer<typeof SceneLightTypeSchema>;
+
+export const SceneLightSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().default('灯光'),
+  type: SceneLightTypeSchema.default('point'),
+  position: Vec3Schema.default({ x: 0, y: 3, z: 0 }),
+  /** Euler rotation in radians (local -Z is forward for spot/directional lights). */
+  rotation: Vec3Schema.default({ x: -Math.PI / 3, y: 0, z: 0 }),
+  color: z.string().default('#ffe3b3'),
+  intensity: z.number().min(0).max(50).default(2.5),
+  /** Effective range in meters (point & spot; 0 = unlimited). */
+  distance: z.number().min(0).max(200).default(12),
+  decay: z.number().min(0).max(4).default(1.5),
+  /** Spot outer cone half-angle in degrees (1..89). */
+  angleDeg: z.number().min(1).max(89).default(38),
+  /** Spot soft edge penumbra (0..1). */
+  penumbra: z.number().min(0).max(1).default(0.35),
+  castShadow: z.boolean().default(false),
+  enabled: z.boolean().default(true),
+  /** Source GLB URL when imported from embedded `KHR_lights_punctual` lights. */
+  sourceGltfUrl: z.string().optional(),
+  sourceNodePath: z.string().optional(),
+});
+export type SceneLight = z.infer<typeof SceneLightSchema>;
+
 export const BattleGridConfigSchema = z.object({
   cols: z.number().int().min(6).max(64).default(12),
   rows: z.number().int().min(6).max(64).default(10),
@@ -647,10 +695,12 @@ export const SceneDefSchema = z.object({
   chests: z.array(SceneChestSchema).default([]),
   portals: z.array(ScenePortalSchema).default([]),
   triggers: z.array(SceneTriggerSchema).default([]),
+  lights: z.array(SceneLightSchema).optional(),
   sceneNodeOverrides: z.record(z.string(), SceneNodeOverrideSchema).optional(),
   walkableArea: WalkableAreaConfigSchema.optional(),
   terrainEdits: TerrainEditConfigSchema.optional(),
   foliage: SceneFoliageConfigSchema.optional(),
+  water: SceneWaterConfigSchema.optional(),
   battleGrid: BattleGridConfigSchema.default({
     cols: 12,
     rows: 10,
@@ -1106,6 +1156,8 @@ export const SpringBoneConfigSchema = z.object({
   maxAngleDeg: z.number().min(5).max(165).default(60),
   /** Wind gust sensitivity multiplier (0..3, default 0.4). */
   windFactor: z.number().min(0).max(3).default(0.4),
+  /** Start/stop/turn acceleration inertia multiplier (0..1, default 0.55). */
+  inertia: z.number().min(0).max(1).optional(),
   /** Exclude the terminal leaf bone from simulation (default false). */
   excludeEndBone: z.boolean().optional(),
 });

@@ -55,8 +55,9 @@ interface SpringJoint {
   lastAppliedQuat: THREE.Quaternion;
   boneAxisLocal: THREE.Vector3;
   boneLengthLocal: number;
+  chainDepth: number;
   currentTip: THREE.Vector3;
-  prevTip: THREE.Vector3;
+  velocity: THREE.Vector3;
   stiffness: number;
   drag: number;
   gravity: number;
@@ -64,6 +65,7 @@ interface SpringJoint {
   hitRadius: number;
   maxAngleRad: number;
   windFactor: number;
+  inertia: number;
   windPhase: number;
   initialized: boolean;
 }
@@ -77,7 +79,7 @@ const _worldScale = new THREE.Vector3();
 const _restDir = new THREE.Vector3();
 const _restTip = new THREE.Vector3();
 const _nextTip = new THREE.Vector3();
-const _inertia = new THREE.Vector3();
+const _extAccel = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _deltaQuat = new THREE.Quaternion();
 const _targetWorldQuat = new THREE.Quaternion();
@@ -85,6 +87,10 @@ const _rotAxis = new THREE.Vector3();
 const _clampQuat = new THREE.Quaternion();
 const _windVec = new THREE.Vector3();
 const _rootWorldPos = new THREE.Vector3();
+const _rootDelta = new THREE.Vector3();
+const _instRootVel = new THREE.Vector3();
+const _moveDir = new THREE.Vector3();
+const _rawAccel = new THREE.Vector3();
 const _segAB = new THREE.Vector3();
 const _segAP = new THREE.Vector3();
 const _closestPt = new THREE.Vector3();
@@ -96,9 +102,11 @@ const _tmpScale = new THREE.Vector3();
 const TELEPORT_THRESHOLD_SQ = 2.5 * 2.5;
 const MAX_STEP_DT = 1 / 60;
 const MAX_SUBSTEPS = 3;
+const MAX_FRAME_DT = 0.05;
+const MAX_ROOT_ACCEL = 16.0;
 
 const SPRING_KEYWORD_RE =
-  /hair|bang|pony|pigtail|braid|ribbon|tassel|cloak|cape|skirt|robe|sleeve|cloth|scarf|sash|belt|tail|ear|feather|plume|wing|pend|ponytail|mantle|fringe|发|辫|飘带|衣摆|裙|披风|袖|流苏|尾/i;
+  /hair|bang|pony|pigtail|braid|ribbon|tassel|cloak|cape|skirt|robe|sleeve|cloth|scarf|sash|belt|tail|ear|feather|plume|wing|pend|ponytail|mantle|fringe|发|辫|飘带|衣摆|衣服|下摆|长袍|裙|披风|袖|流苏|尾/i;
 
 const HAIR_KEYWORD_RE = /hair|bang|pony|pigtail|braid|fringe|发|辫/i;
 const TAIL_KEYWORD_RE = /tail|ear|feather|plume|wing|尾/i;
@@ -353,7 +361,8 @@ export function createSpringBoneSolver(
     axisLocal: THREE.Vector3,
     lenLocal: number,
     cfg: SpringBoneConfig,
-    phaseSeed: number
+    phaseSeed: number,
+    depth: number
   ) => {
     if (!bone.parent || visitedBones.has(bone)) return;
     visitedBones.add(bone);
@@ -373,8 +382,9 @@ export function createSpringBoneSolver(
       lastAppliedQuat: bone.quaternion.clone(),
       boneAxisLocal: axisLocal.clone().normalize(),
       boneLengthLocal: Math.max(0.03, lenLocal),
+      chainDepth: depth,
       currentTip: new THREE.Vector3(),
-      prevTip: new THREE.Vector3(),
+      velocity: new THREE.Vector3(),
       stiffness: Math.max(0, Math.min(4, cfg.stiffness ?? 0.85)),
       drag: Math.max(0.01, Math.min(1, cfg.drag ?? 0.45)),
       gravity: Math.max(0, Math.min(4, cfg.gravity ?? 0.35)),
@@ -382,6 +392,7 @@ export function createSpringBoneSolver(
       hitRadius: Math.max(0, Math.min(0.5, cfg.hitRadius ?? 0.03)),
       maxAngleRad: THREE.MathUtils.degToRad(Math.max(5, Math.min(165, cfg.maxAngleDeg ?? 60))),
       windFactor: Math.max(0, Math.min(3, cfg.windFactor ?? 0.4)),
+      inertia: Math.max(0, Math.min(1, cfg.inertia ?? 0.55)),
       windPhase: phaseSeed,
       initialized: false,
     });
@@ -403,7 +414,7 @@ export function createSpringBoneSolver(
             ? node.position.clone().normalize()
             : new THREE.Vector3(0, -1, 0);
         const vLen = Math.max(0.06, prevLen * 0.7);
-        pushJoint(node, axis, vLen, cfg, cIdx * 1.73 + depth * 0.91);
+        pushJoint(node, axis, vLen, cfg, cIdx * 1.73 + depth * 0.91, depth);
         return;
       }
 
@@ -416,7 +427,7 @@ export function createSpringBoneSolver(
           ? primaryChild.position.clone().normalize()
           : new THREE.Vector3(0, -1, 0);
 
-      pushJoint(node, axis, len, cfg, cIdx * 1.73 + depth * 0.91);
+      pushJoint(node, axis, len, cfg, cIdx * 1.73 + depth * 0.91, depth);
 
       for (const k of kids) {
         traverseChain(k, len, depth + 1);
@@ -430,12 +441,18 @@ export function createSpringBoneSolver(
   if (joints.length === 0) return null;
 
   const prevRootWorldPos = new THREE.Vector3();
+  const smoothedRootVel = new THREE.Vector3();
+  const prevSmoothedRootVel = new THREE.Vector3();
+  const rootAccel = new THREE.Vector3();
   let rootInitialized = false;
   let elapsed = 0;
 
   const resetTips = () => {
     modelRoot.updateMatrixWorld(true);
     modelRoot.getWorldPosition(prevRootWorldPos);
+    smoothedRootVel.set(0, 0, 0);
+    prevSmoothedRootVel.set(0, 0, 0);
+    rootAccel.set(0, 0, 0);
     rootInitialized = true;
 
     for (let i = 0; i < joints.length; i++) {
@@ -445,7 +462,7 @@ export function createSpringBoneSolver(
       const worldLen = j.boneLengthLocal * uniformScale;
       _restDir.copy(j.boneAxisLocal).applyQuaternion(_restWorldQuat).normalize();
       j.currentTip.copy(_headPos).addScaledVector(_restDir, worldLen);
-      j.prevTip.copy(j.currentTip);
+      j.velocity.set(0, 0, 0);
       j.lastAppliedQuat.copy(j.bone.quaternion);
       j.initialized = true;
     }
@@ -500,10 +517,18 @@ export function createSpringBoneSolver(
     return pushed;
   };
 
-  const stepSub = (stepDt: number, windStrength: number) => {
-    const dt60 = stepDt * 60;
+  const stepSub = (
+    stepDt: number,
+    moveSpeed: number,
+    windStrength: number
+  ) => {
     const stepDtSq = stepDt * stepDt;
     elapsed += stepDt;
+
+    const airFactor = moveSpeed > 0.05 ? Math.tanh(moveSpeed / 8.0) : 0;
+    if (moveSpeed > 0.05) {
+      _moveDir.copy(smoothedRootVel).multiplyScalar(1 / moveSpeed);
+    }
 
     for (let i = 0; i < joints.length; i++) {
       const j = joints[i];
@@ -523,39 +548,70 @@ export function createSpringBoneSolver(
 
       if (!j.initialized) {
         j.currentTip.copy(_restTip);
-        j.prevTip.copy(_restTip);
+        j.velocity.set(0, 0, 0);
         j.initialized = true;
       }
 
-      // 1. Verlet inertia with frame-rate-independent drag
-      const dragKeep = Math.pow(Math.max(0.01, 1 - j.drag), dt60);
-      _inertia.subVectors(j.currentTip, j.prevTip).multiplyScalar(dragKeep);
+      // 1. Accumulate external accelerations in character-relative frame
+      //    (currentTip was already transported by full _rootDelta before substeps to stay co-moving with _headPos)
+      _extAccel.set(0, 0, 0);
 
-      // 2. Hooke spring pull toward current animated rest tip (unconditionally stable cap)
-      const omega = j.stiffness * 14;
-      const springAlpha = Math.min(0.85, omega * omega * stepDtSq);
-
-      _nextTip.copy(j.currentTip).add(_inertia);
-      _nextTip.x += (_restTip.x - j.currentTip.x) * springAlpha;
-      _nextTip.y += (_restTip.y - j.currentTip.y) * springAlpha;
-      _nextTip.z += (_restTip.z - j.currentTip.z) * springAlpha;
-
-      // 3. Gravity pull
+      // 2a. Gravity
       if (j.gravity > 0.0001) {
-        const gDisp = j.gravity * 9.81 * uniformScale * stepDtSq;
-        _nextTip.addScaledVector(j.gravityDir, gDisp);
+        _extAccel.addScaledVector(j.gravityDir, j.gravity * 9.81 * uniformScale);
       }
 
-      // 4. Wind gust sway
+      // 2b. Start / stop / turn inertial kick (proportional to root acceleration, zero at constant speed)
+      if (j.inertia > 0.0001 && rootAccel.lengthSq() > 1e-6) {
+        const lenScale = Math.min(1.25, worldLen / 0.14);
+        _extAccel.addScaledVector(rootAccel, -j.inertia * lenScale);
+      }
+
+      // 2c. Soft-saturated aerodynamic running breeze (natural flowing arc at walk/sprint/world-map speed)
+      if (airFactor > 0.0001) {
+        const depthAtten = 1 / (1 + j.chainDepth * 0.28);
+        const flutter = 1.0 + 0.14 * Math.sin(elapsed * 8.5 + j.windPhase);
+        const airMag =
+          0.24 * airFactor * (1 + 0.25 * j.windFactor) * depthAtten * flutter * 256 * worldLen;
+        _extAccel.addScaledVector(_moveDir, -airMag);
+      }
+
+      // 2d. Ambient scene wind gusts
       if (j.windFactor > 0.0001 && windStrength > 0.001) {
         const gust = 0.65 + 0.35 * Math.sin(elapsed * 2.7 + j.windPhase);
         const crossGust = Math.cos(elapsed * 1.9 + j.windPhase * 1.3) * 0.35;
-        const wDisp = j.windFactor * windStrength * 2.8 * uniformScale * stepDtSq;
+        const wAccel = j.windFactor * windStrength * 28 * worldLen;
         _windVec.set(gust, 0.08 * Math.sin(elapsed * 3.4 + j.windPhase), crossGust);
-        _nextTip.addScaledVector(_windVec, wDisp);
+        _extAccel.addScaledVector(_windVec, wAccel);
       }
 
-      // 5. Bone length constraint
+      // 3. Unconditionally stable implicit-damped harmonic spring integration:
+      //    v_next = (v + dt * (a_ext - omega^2 * (tip - restTip))) / (1 + 2*zeta*effOmega*dt + omega^2*dt^2)
+      //    Steady-state deflection depends purely on stiffness & airflow, independent of drag & framerate!
+      const omega = j.stiffness * 22;
+      const omegaSq = omega * omega;
+      const effOmega = Math.max(8, omega);
+      const zeta = 0.28 + j.drag * 1.1;
+      const denom = 1 + 2 * zeta * effOmega * stepDt + omegaSq * stepDtSq;
+
+      const dx = j.currentTip.x - _restTip.x;
+      const dy = j.currentTip.y - _restTip.y;
+      const dz = j.currentTip.z - _restTip.z;
+
+      j.velocity.x = (j.velocity.x + stepDt * (_extAccel.x - omegaSq * dx)) / denom;
+      j.velocity.y = (j.velocity.y + stepDt * (_extAccel.y - omegaSq * dy)) / denom;
+      j.velocity.z = (j.velocity.z + stepDt * (_extAccel.z - omegaSq * dz)) / denom;
+
+      // Safety relative speed cap prevents sudden animation spikes from whipping the chain
+      const maxTipSpeed = Math.max(1.5, worldLen * 28);
+      const vLenSq = j.velocity.lengthSq();
+      if (vLenSq > maxTipSpeed * maxTipSpeed) {
+        j.velocity.multiplyScalar(maxTipSpeed / Math.sqrt(vLenSq));
+      }
+
+      _nextTip.copy(j.currentTip).addScaledVector(j.velocity, stepDt);
+
+      // 4. Bone length constraint
       _dir.subVectors(_nextTip, _headPos);
       if (_dir.lengthSq() < 1e-10) {
         _dir.copy(_restDir);
@@ -564,18 +620,21 @@ export function createSpringBoneSolver(
       }
       _nextTip.copy(_headPos).addScaledVector(_dir, worldLen);
 
-      // 6. Body collider pushout + re-project onto bone length
+      // 5. Body collider pushout + re-project onto bone length
+      let hitConstraint = false;
       if (colliders.length > 0 && resolveCollisions(_nextTip, j.hitRadius * uniformScale)) {
+        hitConstraint = true;
         _dir.subVectors(_nextTip, _headPos);
         if (_dir.lengthSq() < 1e-10) _dir.copy(_restDir);
         else _dir.normalize();
         _nextTip.copy(_headPos).addScaledVector(_dir, worldLen);
       }
 
-      // 7. Max deflection cone clamp around rest direction
+      // 6. Max deflection cone clamp around rest direction
       const cosAng = Math.max(-1, Math.min(1, _restDir.dot(_dir)));
       const ang = Math.acos(cosAng);
       if (ang > j.maxAngleRad) {
+        hitConstraint = true;
         _rotAxis.crossVectors(_restDir, _dir);
         if (_rotAxis.lengthSq() > 1e-10) {
           _rotAxis.normalize();
@@ -585,11 +644,16 @@ export function createSpringBoneSolver(
         }
       }
 
-      // 8. Advance Verlet history
-      j.prevTip.copy(j.currentTip);
+      // 7. Project velocity tangentially onto bone sphere & damp contact bounce (zero boundary jitter)
+      const radialSpeed = j.velocity.dot(_dir);
+      j.velocity.addScaledVector(_dir, -radialSpeed);
+      if (hitConstraint) {
+        j.velocity.multiplyScalar(0.35);
+      }
+
       j.currentTip.copy(_nextTip);
 
-      // 9. Apply delta world rotation back to bone local quaternion
+      // 8. Apply delta world rotation back to bone local quaternion
       _deltaQuat.setFromUnitVectors(_restDir, _dir);
       _targetWorldQuat.multiplyQuaternions(_deltaQuat, _restWorldQuat);
       _parentWorldQuatInv.copy(_parentWorldQuat).invert();
@@ -632,17 +696,44 @@ export function createSpringBoneSolver(
         resetTips();
         return;
       }
+
+      const clampedDt = Math.min(rawDt, MAX_FRAME_DT);
+      _rootDelta.subVectors(_rootWorldPos, prevRootWorldPos);
       prevRootWorldPos.copy(_rootWorldPos);
+
+      // Smooth root velocity & soft-clamp root linear acceleration for crisp start/stop inertia
+      _instRootVel.copy(_rootDelta).multiplyScalar(1 / clampedDt);
+      const velAlpha = 1 - Math.exp(-clampedDt * 26);
+      smoothedRootVel.lerp(_instRootVel, velAlpha);
+      _rawAccel.subVectors(smoothedRootVel, prevSmoothedRootVel).multiplyScalar(1 / clampedDt);
+      const rawAccelMag = _rawAccel.length();
+      if (rawAccelMag > 1e-5) {
+        const cappedMag = MAX_ROOT_ACCEL * Math.tanh(rawAccelMag / MAX_ROOT_ACCEL);
+        rootAccel.copy(_rawAccel).multiplyScalar(cappedMag / rawAccelMag);
+      } else {
+        rootAccel.set(0, 0, 0);
+      }
+      prevSmoothedRootVel.copy(smoothedRootVel);
+      const moveSpeed = smoothedRootVel.length();
+
+      // Transport all tips by full frame root displacement ONCE before substeps so every substep
+      // operates in the exact same co-moving reference frame as the updated skeleton (varFPS-invariant).
+      if (_rootDelta.lengthSq() > 0) {
+        for (let i = 0; i < joints.length; i++) {
+          if (joints[i].initialized) {
+            joints[i].currentTip.add(_rootDelta);
+          }
+        }
+      }
 
       if (colliders.length > 0) {
         updateColliders();
       }
 
-      const clampedDt = Math.min(rawDt, 0.05);
       const substeps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(clampedDt / MAX_STEP_DT)));
       const subDt = clampedDt / substeps;
       for (let s = 0; s < substeps; s++) {
-        stepSub(subDt, windStrength);
+        stepSub(subDt, moveSpeed, windStrength);
       }
     },
     dispose() {

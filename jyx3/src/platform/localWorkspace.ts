@@ -18,8 +18,12 @@ import {
   type ProjectMarker,
 } from '../core/mod/modProjectFormat';
 import {
+  getRuntimeAssetContextVersion,
+  hasRuntimeAssetResolvers,
+  invalidateRegisteredAssetCaches,
   isLocalModAssetPath,
   notifyRuntimeAssetContextChanged,
+  setRegisteredModAssetUrlResolver,
   setRuntimeAssetResolvers,
 } from '../assets/assetResolver';
 import { resolveImageAssetUrl } from '../assets/jyx2Assets';
@@ -41,10 +45,6 @@ import {
   type ResolvedStoreModItem,
 } from '../core/store/modSourceSchema';
 import { createBlankMod } from '../data/blankMod';
-import {
-  invalidateModelAssetCache,
-  setModAssetUrlResolver,
-} from '../engine/core/AssetCache';
 import {
   addHiddenLocalProjectPath,
   addRecentLocalProjectPath,
@@ -1395,6 +1395,10 @@ export async function reloadLocalModProject(binding: LocalProjectBinding): Promi
       );
       const modWithAssets =
         mergedAssets.length > 0 ? { ...res.mod, assets: mergedAssets } : res.mod;
+      clearAssetBlobUrlCache();
+      invalidateRegisteredAssetCaches();
+      // (thumbnail cache invalidated via invalidateRegisteredAssetCaches);
+      notifyRuntimeAssetContextChanged();
       return { ok: true, mod: modWithAssets, marker: res.marker };
     }
 
@@ -1431,6 +1435,10 @@ export async function reloadLocalModProject(binding: LocalProjectBinding): Promi
     );
     const modWithAssets =
       mergedAssets.length > 0 ? { ...res.mod, assets: mergedAssets } : res.mod;
+    clearAssetBlobUrlCache();
+    invalidateRegisteredAssetCaches();
+    // (thumbnail cache invalidated via invalidateRegisteredAssetCaches);
+    notifyRuntimeAssetContextChanged();
     const report = validateMod(modWithAssets);
     if (!report.valid) {
       return {
@@ -2210,13 +2218,24 @@ export function getTauriModAssetOrigin(): string {
   return 'jyx3mod://localhost';
 }
 
-export function buildTauriModAssetUrl(projectPath: string, normRel: string): string {
+function appendLocalAssetRev(url: string): string {
+  const rev = getRuntimeAssetContextVersion();
+  if (!url || rev <= 0 || url.startsWith('blob:') || url.startsWith('data:')) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}rev=${rev}`;
+}
+
+export function buildTauriModAssetUrl(
+  projectPath: string,
+  normRel: string,
+  opts?: { cacheBust?: boolean }
+): string {
   const token = encodeProjectPathToken(projectPath);
   const encodedRel = normRel
     .split('/')
     .map((s) => encodeURIComponent(s))
     .join('/');
-  return `${getTauriModAssetOrigin()}/${token}/${encodedRel}`;
+  const base = `${getTauriModAssetOrigin()}/${token}/${encodedRel}`;
+  return opts?.cacheBust ? appendLocalAssetRev(base) : base;
 }
 
 function sanitizeTauriStagedModId(modId: string): string {
@@ -2229,7 +2248,7 @@ export function buildTauriStagedModAssetUrl(modId: string, normRel: string): str
     .split('/')
     .map((s) => encodeURIComponent(s))
     .join('/');
-  return `${getTauriModAssetOrigin()}/staged~${safeId}/${encodedRel}`;
+  return appendLocalAssetRev(`${getTauriModAssetOrigin()}/staged~${safeId}/${encodedRel}`);
 }
 
 const tauriStagedAssetModCache = new Map<string, boolean>();
@@ -2286,7 +2305,7 @@ export function resolveStoreEntryAssetUrl(
   if (isLocalModAssetPath(trimmed) && entry.projectPath && entry.projectFormat !== 'single-file') {
     const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
     if (isTauriRuntime()) {
-      return buildTauriModAssetUrl(entry.projectPath, normRel);
+      return buildTauriModAssetUrl(entry.projectPath, normRel, { cacheBust: true });
     }
     const token = encodeProjectPathToken(entry.projectPath);
     const encodedRel = normRel
@@ -2366,14 +2385,14 @@ export function resolveLocalProjectAssetUrlSync(
   const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
   if (binding?.backend === 'disk-path' && binding.format === 'directory') {
     if (isTauriRuntime()) {
-      return buildTauriModAssetUrl(binding.projectPath, normRel);
+      return buildTauriModAssetUrl(binding.projectPath, normRel, { cacheBust: true });
     }
     const token = encodeProjectPathToken(binding.projectPath);
     const encodedRel = normRel
       .split('/')
       .map((s) => encodeURIComponent(s))
       .join('/');
-    return `/__jyx3_fs__/asset/${token}/${encodedRel}`;
+    return appendLocalAssetRev(`/__jyx3_fs__/asset/${token}/${encodedRel}`);
   }
   const cacheKey = `${modId || binding?.modId || 'default'}::${
     binding?.backend === 'disk-path'
@@ -2405,14 +2424,17 @@ export function setActiveModAssetContext(
   }`;
   if (prevKey !== nextKey) {
     clearAssetBlobUrlCache();
-    invalidateModelAssetCache();
+    invalidateRegisteredAssetCaches();
+  } else if (hasRuntimeAssetResolvers()) {
+    activeAssetContext = { binding, modId };
+    return;
   }
   activeAssetContext = { binding, modId };
   const asyncFn = (rawUrl: string) =>
     resolveLocalProjectAssetUrl(activeAssetContext.binding, activeAssetContext.modId, rawUrl);
   const syncFn = (rawUrl: string) =>
     resolveLocalProjectAssetUrlSync(activeAssetContext.binding, activeAssetContext.modId, rawUrl);
-  setModAssetUrlResolver(asyncFn);
+  setRegisteredModAssetUrlResolver(asyncFn);
   setRuntimeAssetResolvers(syncFn, asyncFn);
 }
 
@@ -2687,7 +2709,7 @@ export async function stageBundledModAssets(
   }
   if (saved > 0) {
     clearAssetBlobUrlCache();
-    invalidateModelAssetCache();
+    invalidateRegisteredAssetCaches();
   }
   return saved;
 }
@@ -2751,7 +2773,7 @@ export async function resolveLocalProjectAssetUrl(
 
   if (binding?.backend === 'disk-path' && binding.format === 'directory') {
     if (isTauriRuntime()) {
-      return buildTauriModAssetUrl(binding.projectPath, normRel);
+      return buildTauriModAssetUrl(binding.projectPath, normRel, { cacheBust: true });
     }
     const cap = await detectLocalWorkspaceCapabilities();
     if (cap.hasDiskBridge && cap.runtimeKind === 'vite-dev') {
@@ -2760,7 +2782,7 @@ export async function resolveLocalProjectAssetUrl(
         .split('/')
         .map((s) => encodeURIComponent(s))
         .join('/');
-      const directDiskUrl = `/__jyx3_fs__/asset/${token}/${encodedRel}`;
+      const directDiskUrl = appendLocalAssetRev(`/__jyx3_fs__/asset/${token}/${encodedRel}`);
       // Verify whether file exists in disk project; if it was staged in IDB earlier, fall back cleanly
       const effectiveModId = modId || binding.modId || 'default';
       const staged = await getModAssetBlob(effectiveModId, normRel);
@@ -2769,7 +2791,7 @@ export async function resolveLocalProjectAssetUrl(
       }
       // If both exist or staged exists, prefer disk when reachable
       try {
-        const probe = await fetch(directDiskUrl, { method: 'GET' });
+        const probe = await fetch(directDiskUrl, { method: 'GET', cache: 'no-store' });
         if (probe.ok) return directDiskUrl;
       } catch {
         // fall through to IDB blob
@@ -2778,7 +2800,9 @@ export async function resolveLocalProjectAssetUrl(
   }
 
   const effectiveModIdForStaged = modId || binding?.modId || 'default';
-  if (isTauriRuntime() && (await hasTauriStagedAssets(effectiveModIdForStaged))) {
+  // Prefer freshly imported/updated IDB blob over older Tauri staged disk copy (#1553)
+  const idbOverride = await getModAssetBlob(effectiveModIdForStaged, normRel).catch(() => null);
+  if (!idbOverride && isTauriRuntime() && (await hasTauriStagedAssets(effectiveModIdForStaged))) {
     return buildTauriStagedModAssetUrl(effectiveModIdForStaged, normRel);
   }
 
@@ -2881,7 +2905,8 @@ export async function importExternalModelFiles(
       const buffer = await file.arrayBuffer();
       const mimeType = file.type || guessAssetMimeType(relPath);
       await writeBinaryAssetToTarget(binding, modId, relPath, buffer, mimeType);
-      invalidateModelAssetCache(relPath);
+      invalidateRegisteredAssetCaches(relPath);
+      // (thumbnail cache invalidated via invalidateRegisteredAssetCaches);
       clearAssetBlobUrlCache();
 
       const fmt = inferModelFormatFromPath(relPath);
@@ -2979,7 +3004,8 @@ export async function importModAssetFiles(
       const buffer = await file.arrayBuffer();
       const mimeType = file.type || guessAssetMimeType(relPath);
       await writeBinaryAssetToTarget(binding, modId, relPath, buffer, mimeType);
-      invalidateModelAssetCache(relPath);
+      invalidateRegisteredAssetCaches(relPath);
+      // (thumbnail cache invalidated via invalidateRegisteredAssetCaches);
       clearAssetBlobUrlCache();
       // Pre-warm blob URL for non-disk backends so <img>/<audio> render synchronously right away
       await resolveLocalProjectAssetUrl(binding, modId, relPath);
@@ -3023,7 +3049,7 @@ export async function replaceLocalProjectAssetFile(
     const buffer = await file.arrayBuffer();
     const mimeType = file.type || guessAssetMimeType(norm);
     await writeBinaryAssetToTarget(binding, modId, norm, buffer, mimeType);
-    invalidateModelAssetCache(norm);
+    invalidateRegisteredAssetCaches(norm);
     clearAssetBlobUrlCache();
     await resolveLocalProjectAssetUrl(binding, modId, norm);
     setActiveModAssetContext(binding, modId);
@@ -3112,8 +3138,10 @@ export async function deleteLocalProjectAsset(
 ): Promise<{ ok: boolean; deletedDiskFiles: boolean; error?: string }> {
   const deleteDiskFiles = Boolean(opts?.deleteDiskFiles);
   const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
-  invalidateModelAssetCache(norm);
+  invalidateRegisteredAssetCaches(norm);
+  // (thumbnail cache invalidated via invalidateRegisteredAssetCaches);
   clearAssetBlobUrlCache();
+  notifyRuntimeAssetContextChanged();
 
   try {
     if (binding?.backend === 'disk-path' && binding.format === 'directory') {
@@ -3194,7 +3222,7 @@ export async function migrateStagedAssetsToBinding(
     await deleteModAssetBlob(modId, item.relPath);
   }
   clearAssetBlobUrlCache();
-  invalidateModelAssetCache();
+  invalidateRegisteredAssetCaches();
 }
 
 export function canOpenLocalProjectDirectory(binding: LocalProjectBinding | null): boolean {

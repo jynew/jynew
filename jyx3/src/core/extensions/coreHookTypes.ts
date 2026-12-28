@@ -1157,6 +1157,7 @@ export interface ModExtensionHostAdapter {
   getWorldBoat?: () => ModWorldBoatState | null;
   setWorldBoat?: (patch: Partial<ModWorldBoatState> | null) => void;
   setPartyOrder?: (ids: string[]) => boolean;
+  setSceneObjectVisible?: (objPath: string, visible: boolean, sceneId?: string) => void;
 
   // Battle runtime helpers (live battle state when in combat)
   isInBattle?: () => boolean;

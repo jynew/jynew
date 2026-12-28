@@ -13,7 +13,38 @@ import {
 } from './glbNodeIndex';
 import { withBasePath } from '../../platform/basePath';
 import { fetchWithRetry } from '../../platform/resilientFetch';
-import { isLocalModAssetPath, resolveModAssetUrlAsync, resolveModAssetUrlSync } from '../../assets/assetResolver';
+import {
+  isLocalModAssetPath,
+  registerAssetCacheInvalidator,
+  registerModAssetUrlResolverTarget,
+  resolveModAssetUrlAsync,
+  resolveModAssetUrlSync,
+} from '../../assets/assetResolver';
+
+function isMobileAssetEnv(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+    navigator.userAgent || ''
+  );
+}
+
+const MAX_CONCURRENT_MODEL_FETCHES = isMobileAssetEnv() ? 6 : 12;
+let activeModelFetches = 0;
+const modelFetchWaiters: Array<() => void> = [];
+
+async function withModelFetchSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeModelFetches >= MAX_CONCURRENT_MODEL_FETCHES) {
+    await new Promise<void>((resolve) => modelFetchWaiters.push(resolve));
+  }
+  activeModelFetches++;
+  try {
+    return await task();
+  } finally {
+    activeModelFetches = Math.max(0, activeModelFetches - 1);
+    const next = modelFetchWaiters.shift();
+    if (next) next();
+  }
+}
 
 const loadingManager = new THREE.LoadingManager();
 loadingManager.addHandler(/\.tga$/i, new TGALoader(loadingManager));
@@ -33,8 +64,10 @@ export function setModAssetUrlResolver(resolver: ModAssetUrlResolver | null): vo
 }
 
 export async function resolveAssetUrl(rawUrl: string): Promise<string> {
-  if (!rawUrl || !activeAssetUrlResolver) return rawUrl;
-  return activeAssetUrlResolver(rawUrl);
+  if (!rawUrl) return rawUrl;
+  if (activeAssetUrlResolver) return activeAssetUrlResolver(rawUrl);
+  if (isLocalModAssetPath(rawUrl)) return resolveModAssetUrlAsync(rawUrl);
+  return rawUrl;
 }
 
 export function detectModelFormat(
@@ -52,32 +85,115 @@ export function detectModelFormat(
   return 'glb';
 }
 
+function normalizeCacheTargetPath(raw: string): string {
+  return raw
+    .trim()
+    .split(/[?#]/)[0]
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '');
+}
+
+function encodePathBySegments(normPath: string): string {
+  return normPath
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+function keyMatchesAssetUrl(
+  key: string,
+  rawUrl: string,
+  normPath: string,
+  encodedSegs: string,
+  encodedFull: string
+): boolean {
+  if (!key) return false;
+  if (key === rawUrl || key === normPath || key.startsWith(`${rawUrl}::`) || key.startsWith(`${normPath}::`)) {
+    return true;
+  }
+  const keyBase = key.split('::')[0].split(/[?#]/)[0];
+  const keyNorm = keyBase.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (
+    keyNorm === normPath ||
+    keyNorm.endsWith(`/${normPath}`) ||
+    keyNorm.includes(encodedSegs) ||
+    key.includes(rawUrl) ||
+    key.includes(encodedSegs) ||
+    key.includes(encodedFull)
+  ) {
+    return true;
+  }
+  try {
+    const decoded = decodeURIComponent(keyNorm);
+    if (decoded === normPath || decoded.endsWith(`/${normPath}`) || decoded.includes(normPath)) {
+      return true;
+    }
+  } catch {
+    // ignore malformed URI sequences
+  }
+  return false;
+}
+
 export function invalidateModelAssetCache(url?: string): void {
   if (!url) {
     modelCache.clear();
     sceneBufferCache.clear();
     prefabSourceSceneCache.clear();
+    liveSceneSourceCache.clear();
+    metaCache.clear();
+    for (const tex of texCache.values()) {
+      try {
+        tex.dispose();
+      } catch {
+        // ignore
+      }
+    }
+    texCache.clear();
     return;
   }
-  const encoded = encodeURIComponent(url);
+  const norm = normalizeCacheTargetPath(url);
+  const encodedSegs = encodePathBySegments(norm);
+  const encodedFull = encodeURIComponent(norm);
+
   for (const key of Array.from(modelCache.keys())) {
-    if (key === url || key.startsWith(`${url}::`)) {
+    if (keyMatchesAssetUrl(key, url, norm, encodedSegs, encodedFull)) {
       modelCache.delete(key);
     }
   }
   for (const key of Array.from(sceneBufferCache.keys())) {
     if (
-      key === url ||
-      key.includes(url) ||
-      key.includes(encoded) ||
-      key.startsWith('blob:')
+      key.startsWith('blob:') ||
+      keyMatchesAssetUrl(key, url, norm, encodedSegs, encodedFull)
     ) {
       sceneBufferCache.delete(key);
     }
   }
   for (const key of Array.from(prefabSourceSceneCache.keys())) {
-    if (key === url || key.includes(url) || key.includes(encoded)) {
+    if (
+      key.startsWith('blob:') ||
+      keyMatchesAssetUrl(key, url, norm, encodedSegs, encodedFull)
+    ) {
       prefabSourceSceneCache.delete(key);
+    }
+  }
+  for (const key of Array.from(liveSceneSourceCache.keys())) {
+    if (keyMatchesAssetUrl(key, url, norm, encodedSegs, encodedFull)) {
+      liveSceneSourceCache.delete(key);
+    }
+  }
+  for (const key of Array.from(metaCache.keys())) {
+    if (keyMatchesAssetUrl(key, url, norm, encodedSegs, encodedFull)) {
+      metaCache.delete(key);
+    }
+  }
+  for (const [key, tex] of Array.from(texCache.entries())) {
+    if (key.startsWith('blob:') || keyMatchesAssetUrl(key, url, norm, encodedSegs, encodedFull)) {
+      try {
+        tex.dispose();
+      } catch {
+        // ignore
+      }
+      texCache.delete(key);
     }
   }
 }
@@ -282,19 +398,29 @@ export async function fetchChestClips(): Promise<ChestClipCatalog> {
 async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {
   let cached = sceneBufferCache.get(gltfUrl);
   if (!cached) {
-    if (sceneBufferCache.size > 4) {
+    const maxBuffers = isMobileAssetEnv() ? 2 : 4;
+    if (sceneBufferCache.size >= maxBuffers) {
       const oldestKey = sceneBufferCache.keys().next().value;
       if (oldestKey) sceneBufferCache.delete(oldestKey);
     }
-    cached = fetchWithRetry(gltfUrl, undefined, { retries: 3, timeoutMs: 45_000 })
-      .then((r) => {
+    const isLocalDynamic =
+      gltfUrl.startsWith('blob:') ||
+      gltfUrl.includes('jyx3mod') ||
+      gltfUrl.includes('/__jyx3_fs__/') ||
+      /[?&]rev=/.test(gltfUrl);
+    cached = withModelFetchSlot(() =>
+      fetchWithRetry(
+        gltfUrl,
+        isLocalDynamic ? { cache: 'no-store' } : undefined,
+        { retries: 3, timeoutMs: 45_000 }
+      ).then((r) => {
         if (!r.ok) throw new Error(`Failed to fetch scene GLB ${gltfUrl}: ${r.status}`);
         return r.arrayBuffer();
       })
-      .catch((err) => {
-        sceneBufferCache.delete(gltfUrl);
-        throw err;
-      });
+    ).catch((err) => {
+      sceneBufferCache.delete(gltfUrl);
+      throw err;
+    });
     sceneBufferCache.set(gltfUrl, cached);
   }
   return cached;
@@ -437,7 +563,8 @@ async function getIndexedPrefabSourceScene(
   }
   let cached = prefabSourceSceneCache.get(baseUrl);
   if (!cached) {
-    if (prefabSourceSceneCache.size >= 6) {
+    const maxPrefabScenes = isMobileAssetEnv() ? 2 : 6;
+    if (prefabSourceSceneCache.size >= maxPrefabScenes) {
       const oldestKey = prefabSourceSceneCache.keys().next().value;
       if (oldestKey) prefabSourceSceneCache.delete(oldestKey);
     }
@@ -551,27 +678,38 @@ export async function loadNativeModelAsset(
   if (!cached) {
     const fmt = detectModelFormat(url, resolved);
     if (fmt === 'fbx') {
-      cached = fbxLoader
-        .loadAsync(resolved)
-        .then((group) => ({
-          root: group,
-          animations: group.animations ?? [],
-        }))
-        .catch((err) => {
-          modelCache.delete(cacheKey);
-          throw err;
-        });
+      cached = withModelFetchSlot(() =>
+        fetchWithRetry(resolved, undefined, { retries: 3, timeoutMs: 45_000 })
+          .then((r) => {
+            if (!r.ok) throw new Error(`Failed to fetch FBX ${resolved}: ${r.status}`);
+            return r.arrayBuffer();
+          })
+          .then((buf) => {
+            const group = fbxLoader.parse(buf, THREE.LoaderUtils.extractUrlBase(resolved));
+            return {
+              root: group,
+              animations: group.animations ?? [],
+            };
+          })
+      ).catch((err) => {
+        modelCache.delete(cacheKey);
+        throw err;
+      });
     } else if (fmt === 'obj') {
-      cached = objLoader
-        .loadAsync(resolved)
-        .then((group) => ({
-          root: group,
-          animations: [],
-        }))
-        .catch((err) => {
-          modelCache.delete(cacheKey);
-          throw err;
-        });
+      cached = withModelFetchSlot(() =>
+        fetchWithRetry(resolved, undefined, { retries: 3, timeoutMs: 45_000 })
+          .then((r) => {
+            if (!r.ok) throw new Error(`Failed to fetch OBJ ${resolved}: ${r.status}`);
+            return r.text();
+          })
+          .then((text) => ({
+            root: objLoader.parse(text),
+            animations: [] as THREE.AnimationClip[],
+          }))
+      ).catch((err) => {
+        modelCache.delete(cacheKey);
+        throw err;
+      });
     } else {
       const gltfPromise =
         fmt === 'glb'
@@ -716,7 +854,7 @@ export function loadCachedTexture(
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
     tex.wrapT = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-    tex.anisotropy = 16;
+    tex.anisotropy = isMobileAssetEnv() ? 4 : 16;
   }
   texCache.set(key, tex);
   textureKeys.set(tex, key);
@@ -739,3 +877,6 @@ export function disposeObjectSubtree(root: THREE.Object3D): void {
   });
   for (const resource of resources) resource.dispose();
 }
+
+registerAssetCacheInvalidator(invalidateModelAssetCache);
+registerModAssetUrlResolverTarget(setModAssetUrlResolver);

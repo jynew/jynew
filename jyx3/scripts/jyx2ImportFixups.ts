@@ -100,16 +100,22 @@ export function assignRoamingShopEvents(
  */
 export function deferShadowingSlotEvents(
   scenes: SceneDef[],
-  luaScripts: Record<string, string>
+  luaScripts: Record<string, string>,
+  tsScripts?: Record<string, string>
 ): number {
   let deferred = 0;
   const parseId = (v?: string): number => {
     if (!v) return -1;
-    const raw = v.startsWith('lua:') ? v.slice(4) : v;
+    const raw = v.startsWith('lua:') ? v.slice(4) : v.startsWith('events/') ? v.slice(7) : v;
     const n = Number(raw);
     return Number.isInteger(n) && n >= 0 ? n : -1;
   };
-  const modRe = /\bModifyEvent\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*-?\d+\s*,\s*-?\d+\s*,\s*(-?\d+)\b/g;
+  const getScriptSource = (evId: number): string | undefined => {
+    const key = String(evId);
+    return luaScripts[key] ?? tsScripts?.[`events/${key}`] ?? tsScripts?.[key];
+  };
+  const modRe =
+    /(?:\bModifyEvent|\bmodifyEvent)\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*-?\d+\s*,\s*-?\d+\s*,\s*(-?\d+)\b/g;
 
   for (const scene of scenes) {
     type SlotEntry = {
@@ -153,7 +159,7 @@ export function deferShadowingSlotEvents(
     for (const trig of scene.triggers) {
       if (trig.eventIndex === undefined) continue;
       const trigEv = parseId(trig.eventId);
-      const code = trigEv >= 0 ? luaScripts[String(trigEv)] : undefined;
+      const code = trigEv >= 0 ? getScriptSource(trigEv) : undefined;
       if (!code) continue;
       for (const m of code.matchAll(modRe)) {
         const sc = Number(m[1]);
@@ -179,7 +185,7 @@ export function deferShadowingSlotEvents(
         const scriptsB = reachableBySlot.get(slotB.eventIndex);
         if (!scriptsB) continue;
         for (const evB of scriptsB) {
-          const code = luaScripts[String(evB)];
+          const code = getScriptSource(evB);
           if (!code) continue;
           for (const m of code.matchAll(modRe)) {
             const sc = Number(m[1]);

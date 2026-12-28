@@ -15,8 +15,7 @@ import type { BattleEnemySlot, ModRules } from '../core/schema/modSchema';
 import type { DynamicBattleEnemySpec } from '../sdk/story';
 import { resolveDynamicBattleArena } from '../core/mod/dynamicBattleArena';
 import { setModelProfileSource } from '../assets/modelProfiles';
-import { setModWeaponCatalogSource } from '../engine/character/WeaponMountManager';
-import { fetchSceneMeta } from '../engine/core/AssetCache';
+import { setRegisteredWeaponOverlaySource } from '../assets/assetResolver';
 import { withBasePath } from '../platform/basePath';
 import { fetchWithRetry } from '../platform/resilientFetch';
 import { getSteamLobbyTransport } from '../platform/steamNetworking';
@@ -231,6 +230,13 @@ export interface EndingState {
   title: string;
   summary: string;
   endingKind: 'good' | 'neutral' | 'bad';
+  seal?: string;
+  lines?: string[];
+  footer?: string;
+  hideDefaultStats?: boolean;
+  hideDefaultFooter?: boolean;
+  scroll?: boolean;
+  scrollDurationMs?: number;
   returnToTitleOnly?: boolean;
   resolve: () => void;
 }
@@ -1097,6 +1103,20 @@ function createModExtensionHostAdapter(
       if (!rt) return false;
       set({ runtime: { ...rt, party: reorderParty(rt.party, ids) } });
       return true;
+    },
+    setSceneObjectVisible: (objPath, visible, sceneId) => {
+      const targetSc = sceneId ?? get().runtime?.sceneId;
+      if (!targetSc) return;
+      set((s) =>
+        s.runtime
+          ? {
+              runtime: {
+                ...s.runtime,
+                ...setSceneObjectVisible(s.activeMod, s.runtime, targetSc, objPath, visible),
+              },
+            }
+          : s
+      );
     },
 
     // Live battle runtime helpers (fallback when called outside synchronous battle hooks)
@@ -3923,23 +3943,43 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           );
           if (sc) get().pushToast(tr('大地图开启新地点：【{name}】', { name: tMod(sc.name) }), 'success');
         },
-        showEndScene: async () => {
+        showEndScene: async (opts) => {
           ensureInputBlocked();
-          audioEngine.playSfx('victory');
+          if (opts?.bgm) {
+            audioEngine.playBgm(String(opts.bgm));
+          }
+          if (opts?.sfx === false) {
+            // MOD disabled default victory fanfare (e.g. using custom ending BGM)
+          } else if (typeof opts?.sfx === 'string' && opts.sfx.trim()) {
+            audioEngine.playClip(opts.sfx);
+          } else {
+            audioEngine.playSfx('victory');
+          }
+          const returnToTitleOnly = opts?.returnToTitleOnly ?? true;
           await new Promise<void>((resolve) => {
             set({
               ending: {
-                title: tr('十四天书归位 · 功德圆满'),
+                title: opts?.title ?? tr('十四天书归位 · 功德圆满'),
                 summary:
+                  opts?.summary ??
                   tr('你集齐十四部天书，击败江湖群雄登上武林至高殿堂，一段传奇终于落幕！'),
-                endingKind: 'good',
-                returnToTitleOnly: true,
+                endingKind: opts?.endingKind ?? 'good',
+                seal: opts?.seal,
+                lines: opts?.lines,
+                footer: opts?.footer,
+                hideDefaultStats: opts?.hideDefaultStats,
+                hideDefaultFooter: opts?.hideDefaultFooter,
+                scroll: opts?.scroll,
+                scrollDurationMs: opts?.scrollDurationMs,
+                returnToTitleOnly,
                 resolve,
               },
             });
           });
           set({ ending: null });
-          get().exitToTitle();
+          if (returnToTitleOnly) {
+            get().exitToTitle();
+          }
         },
         backToMainMenu: () => {
           get().exitToTitle();
@@ -6754,7 +6794,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
 // The engine reads per-model overrides (borrowed motion rigs, re-skins) of whichever MOD is active.
 setModelProfileSource(() => useGameStore.getState().activeMod?.modelProfiles);
-setModWeaponCatalogSource(() => useGameStore.getState().activeMod?.weaponCatalog);
+setRegisteredWeaponOverlaySource(() => useGameStore.getState().activeMod?.weaponCatalog);
 // Battle buff definitions (`data/buffs.json`) follow the active MOD.
 setBuffDefSource(() => useGameStore.getState().activeMod?.buffs);
 // Engine limits (skill level, team size, attribute caps) follow the active MOD's `rules`.
@@ -7061,10 +7101,15 @@ async function initBattleSession(
         toLuaArray<{ characterId?: unknown }>(config?.locked).map((l) => String(l?.characterId))
       );
       const pickedSet = new Set([...requiredIds, ...pickedIds.filter((id) => !lockedIds.has(id))]);
-      selectedParty = runtime.party.filter((r) => pickedSet.has(r.characterId)).slice(0, maxSize);
-      if (selectedParty.length === 0) selectedParty = leader ? [leader] : runtime.party.slice(0, 1);
       const pickOrder = [...pickedIds.map(String), ...requiredIds].filter((id) => pickedSet.has(id));
-      if (config?.keepSelectionOrder) selectedParty = reorderParty(selectedParty, pickOrder);
+      selectedParty = runtime.party.filter((r) => pickedSet.has(r.characterId));
+      // Default to preserving player selection order (matches V1 SelectRolePanel → spawn slots 1..6),
+      // unless a MOD explicitly opts out with `keepSelectionOrder: false`.
+      if (config?.keepSelectionOrder !== false) {
+        selectedParty = reorderParty(selectedParty, pickOrder);
+      }
+      selectedParty = selectedParty.slice(0, maxSize);
+      if (selectedParty.length === 0) selectedParty = leader ? [leader] : runtime.party.slice(0, 1);
       if (config?.reorderParty) {
         const rtNow = get().runtime;
         if (rtNow) set({ runtime: { ...rtNow, party: reorderParty(rtNow.party, pickOrder) } });
@@ -7077,7 +7122,9 @@ async function initBattleSession(
     battleDef.battleSceneMetaUrl ??
     (battleLinkedScene?.isBattleScene ? battleLinkedScene.sceneMetaUrl : undefined);
   const battleMeta = effectiveBattleMetaUrl
-    ? await fetchSceneMeta(effectiveBattleMetaUrl).catch(() => null)
+    ? await import('../engine/core/AssetCache')
+        .then((m) => m.fetchSceneMeta(effectiveBattleMetaUrl))
+        .catch(() => null)
     : null;
   if (epoch !== storySessionEpoch) return 'retreated';
   const hooks = get().modExtensionRuntime;

@@ -267,6 +267,47 @@
 .ending-prose p {
   margin: 0.7em 0;
 }
+.ending-spacer {
+  height: 1.2em;
+}
+.ending-credit-line {
+  font-size: clamp(16px, 1.25cqw, 26px);
+  line-height: 1.9;
+  margin: 0.35em 0;
+}
+.ink-end-scroll {
+  justify-content: space-between;
+  gap: 3cqh;
+}
+.ending-scroll-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: min(86cqw, 920px);
+  max-height: 76cqh;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(transparent 0%, #000 12%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(transparent 0%, #000 12%, #000 88%, transparent 100%);
+}
+.ending-scroll-track {
+  overflow: visible;
+  max-height: none;
+  padding-bottom: 10cqh;
+  animation: ending-credits-roll var(--ending-scroll-dur, 24s) linear 0.2s 1 both;
+}
+.ending-scroll-track.is-done {
+  animation: none;
+  overflow: auto;
+  max-height: 76cqh;
+  transform: none;
+}
+@keyframes ending-credits-roll {
+  from {
+    transform: translateY(68cqh);
+  }
+  to {
+    transform: translateY(calc(-100% + 44cqh));
+  }
+}
 @keyframes ink-beat {
   50% {
     translate: 0 4px;

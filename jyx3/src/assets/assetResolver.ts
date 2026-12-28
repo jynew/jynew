@@ -13,6 +13,73 @@ let syncResolver: SyncModAssetResolver | null = null;
 let asyncResolver: AsyncModAssetResolver | null = null;
 let contextVersion = 0;
 const listeners = new Set<() => void>();
+const assetCacheInvalidators = new Set<(url?: string) => void>();
+const modAssetUrlResolverTargets = new Set<(resolver: AsyncModAssetResolver | null) => void>();
+let currentRegisteredUrlResolver: AsyncModAssetResolver | null = null;
+const weaponOverlayTargets = new Set<(source: () => unknown) => void>();
+let currentWeaponOverlaySource: (() => unknown) | null = null;
+
+/** Registers a 3D/thumbnail cache invalidator without requiring non-3D modules to import Three.js. */
+export function registerAssetCacheInvalidator(fn: (url?: string) => void): () => void {
+  assetCacheInvalidators.add(fn);
+  return () => {
+    assetCacheInvalidators.delete(fn);
+  };
+}
+
+export function invalidateRegisteredAssetCaches(url?: string): void {
+  for (const fn of assetCacheInvalidators) {
+    try {
+      fn(url);
+    } catch {
+      // ignore invalidator errors
+    }
+  }
+}
+
+export function registerModAssetUrlResolverTarget(
+  fn: (resolver: AsyncModAssetResolver | null) => void
+): () => void {
+  modAssetUrlResolverTargets.add(fn);
+  if (currentRegisteredUrlResolver !== null) {
+    fn(currentRegisteredUrlResolver);
+  }
+  return () => {
+    modAssetUrlResolverTargets.delete(fn);
+  };
+}
+
+export function setRegisteredModAssetUrlResolver(resolver: AsyncModAssetResolver | null): void {
+  currentRegisteredUrlResolver = resolver;
+  for (const fn of modAssetUrlResolverTargets) {
+    try {
+      fn(resolver);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function registerWeaponOverlayTarget(fn: (source: () => unknown) => void): () => void {
+  weaponOverlayTargets.add(fn);
+  if (currentWeaponOverlaySource) {
+    fn(currentWeaponOverlaySource);
+  }
+  return () => {
+    weaponOverlayTargets.delete(fn);
+  };
+}
+
+export function setRegisteredWeaponOverlaySource(source: () => unknown): void {
+  currentWeaponOverlaySource = source;
+  for (const fn of weaponOverlayTargets) {
+    try {
+      fn(source);
+    } catch {
+      // ignore
+    }
+  }
+}
 
 export function setRuntimeAssetResolvers(
   nextSync: SyncModAssetResolver | null,
@@ -21,6 +88,10 @@ export function setRuntimeAssetResolvers(
   syncResolver = nextSync;
   asyncResolver = nextAsync;
   notifyRuntimeAssetContextChanged();
+}
+
+export function hasRuntimeAssetResolvers(): boolean {
+  return Boolean(syncResolver || asyncResolver);
 }
 
 export function notifyRuntimeAssetContextChanged(): void {
@@ -34,9 +105,25 @@ export function notifyRuntimeAssetContextChanged(): void {
   }
 }
 
-/** Bumped whenever the active MOD's asset resolvers change. */
+/** Bumped whenever the active MOD's asset resolvers or imported files change. */
 export function getRuntimeAssetContextVersion(): number {
   return contextVersion;
+}
+
+export function subscribeRuntimeAssetContext(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+export function useRuntimeAssetVersion(): number {
+  const [version, setVersion] = useState(contextVersion);
+  useEffect(() => {
+    setVersion(contextVersion);
+    return subscribeRuntimeAssetContext(() => setVersion(contextVersion));
+  }, []);
+  return version;
 }
 
 export function isLocalModAssetPath(raw: string | undefined | null): boolean {

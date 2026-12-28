@@ -67,6 +67,8 @@ interface AiAssistantState {
   history: AiChatMessage[];
   entries: AiChatEntry[];
   running: boolean;
+  stepProgress: { current: number; max: number } | null;
+  canContinue: boolean;
   usage: { inputTokens: number; outputTokens: number };
   setOpen: (open: boolean) => void;
   toggleOpen: () => void;
@@ -83,6 +85,7 @@ interface AiAssistantState {
   renameTask: (taskId: string, title: string) => Promise<void>;
   clearAllTasks: () => Promise<void>;
   send: (text: string, attachments?: AiAttachment[]) => Promise<void>;
+  continueTask: () => Promise<void>;
   stop: () => void;
   clearConversation: () => void;
 }
@@ -434,6 +437,8 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => {
     history: [],
     entries: [],
     running: false,
+    stepProgress: null,
+    canContinue: false,
     usage: { inputTokens: 0, outputTokens: 0 },
 
     setOpen: (open) => {
@@ -494,6 +499,8 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => {
         history: [],
         entries: [],
         running: false,
+        stepProgress: null,
+        canContinue: false,
         usage: { inputTokens: 0, outputTokens: 0 },
       });
     },
@@ -510,6 +517,8 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => {
         entries: Array.isArray(record.entries) ? record.entries : [],
         usage: record.usage ?? { inputTokens: 0, outputTokens: 0 },
         running: false,
+        stepProgress: null,
+        canContinue: false,
         historyOpen: false,
         settingsOpen: false,
       });
@@ -571,6 +580,8 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => {
         history: [],
         entries: [],
         running: false,
+        stepProgress: null,
+        canContinue: false,
         usage: { inputTokens: 0, outputTokens: 0 },
       });
     },
@@ -607,10 +618,13 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => {
         historyOpen: false,
         history,
         running: true,
+        stepProgress: { current: 1, max: 32 },
+        canContinue: false,
         entries: [...s.entries, userEntry],
       }));
       void persistCurrentTask(taskId);
 
+      let producedCount = 0;
       try {
         const result = await runAiEditorTurn({
           settings,
@@ -619,6 +633,16 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => {
           activeSkillId: activeSkillId ?? undefined,
           fetchImpl: createAiFetch(),
           signal: abortController.signal,
+          onStep: (current, max) => {
+            if (get().activeTaskId !== taskId) return;
+            set({ stepProgress: { current, max } });
+          },
+          onMessage: (msg) => {
+            if (get().activeTaskId !== taskId) return;
+            producedCount++;
+            set((s) => ({ history: [...s.history, msg] }));
+            void persistCurrentTask(taskId);
+          },
           onEvent: (ev) => {
             if (get().activeTaskId !== taskId) return;
             if (ev.type === 'assistant') {
@@ -643,21 +667,23 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => {
         });
         if (get().activeTaskId !== taskId) return;
         set((s) => ({
-          history: [...s.history, ...result.messages],
           usage: {
             inputTokens: s.usage.inputTokens + result.usage.inputTokens,
             outputTokens: s.usage.outputTokens + result.usage.outputTokens,
           },
+          canContinue: result.stoppedAtStepLimit,
           entries: result.stoppedAtStepLimit
-            ? [...s.entries, { id: nextAiId(), kind: 'notice', text: tr('已达到单轮最多步骤数，回复「继续」可让 AI 接着做。') }]
+            ? [...s.entries, { id: nextAiId(), kind: 'notice', text: tr('已达到单轮最多步骤数，点击「继续执行」或回复「继续」即可从断点接着做。') }]
             : s.entries,
         }));
       } catch (err) {
         if (get().activeTaskId !== taskId) return;
         const aborted = (err as Error)?.name === 'AbortError';
         set((s) => ({
-          // Drop the unanswered user message so the next request stays well-formed.
-          history: s.history.slice(0, -1),
+          // Only drop the unanswered user message if ZERO steps completed; otherwise preserve all
+          // completed assistant/tool messages so continuing resumes from the exact breakpoint.
+          history: producedCount === 0 ? s.history.slice(0, -1) : s.history,
+          canContinue: producedCount > 0,
           entries: [
             ...s.entries,
             aborted
@@ -672,10 +698,14 @@ export const useAiAssistantStore = create<AiAssistantState>((set, get) => {
       } finally {
         abortController = null;
         if (get().activeTaskId === taskId) {
-          set({ running: false });
+          set({ running: false, stepProgress: null });
           void persistCurrentTask(taskId);
         }
       }
+    },
+
+    continueTask: async () => {
+      await get().send(tr('请从上一步断点继续执行剩余步骤，不要重复已完成的操作。'));
     },
 
     stop: () => {

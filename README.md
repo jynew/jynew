@@ -355,6 +355,8 @@ Wuxia GO! (`jynew`) is built upon the following outstanding open-source projects
 | **[Lucide Icons](https://lucide.dev/)** | `lucide-react` | ISC | Vector icon library for toolbars, menus & interface controls |
 | **[Tauri v2 & Serde](https://v2.tauri.app/)** | `@tauri-apps/api` / `tauri` / `tauri-plugin-opener` / `serde` / `serde_json` | Apache-2.0 OR MIT | Cross-platform desktop/mobile native shell & local workspace IPC |
 | **[reqwest](https://github.com/seanmonstar/reqwest)** | `reqwest` | Apache-2.0 OR MIT | Desktop Steam Workshop metadata queries & catalog sync over HTTPS |
+| **[zip (zip-rs)](https://github.com/zip-rs/zip2)** | `zip` | MIT | Desktop streaming `.zip` MOD archive extraction |
+| **[sevenz-rust](https://github.com/dyz1990/sevenz-rust)** | `sevenz-rust` | Apache-2.0 | Desktop streaming `.7z` MOD archive extraction |
 
 ### Build, Testing & Offline Asset Toolchain
 

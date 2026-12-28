@@ -275,6 +275,7 @@ export class CharacterController {
           handle.group.scale.setScalar(this.scale);
           handle.group.visible = opts.visible;
           this.worldGroup.add(handle.group);
+          handle.resetSpringBones?.();
           if (this.currentCutsceneStep) {
             this.playCutsceneStepNow(this.currentCutsceneStep);
           } else if (this.cutsceneAnim) {

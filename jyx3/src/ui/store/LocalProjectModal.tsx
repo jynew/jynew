@@ -593,14 +593,14 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
                     onClick={() => void handleTauriImportJsonToLocal()}
                     className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 py-2.5 font-medium text-stone-200 hover:border-amber-500 disabled:opacity-50"
                   >
-                    <FileUp className="h-4 w-4" /> {t('导入 .jyx3mod.json 为本地工程')}
+                    <FileUp className="h-4 w-4" /> {t('导入 .jyx3mod.json / .zip / .7z 为本地工程')}
                   </button>
                 ) : (
                   <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 py-2.5 font-medium text-stone-200 hover:border-amber-500">
-                    <FileUp className="h-4 w-4" /> {t('导入 .jyx3mod.json 为本地工程')}
+                    <FileUp className="h-4 w-4" /> {t('导入 .jyx3mod.json / .zip 为本地工程')}
                     <input
                       type="file"
-                      accept=".json"
+                      accept=".json,.zip,.7z"
                       disabled={busy}
                       onChange={handleImportJsonToLocal}
                       className="hidden"

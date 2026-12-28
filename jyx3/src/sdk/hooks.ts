@@ -560,7 +560,10 @@ export interface CoreHookMap {
     { roleId: number; showHint: boolean; cancel?: boolean }
   >;
   'bridge.dead': HookEntry<{ cancel?: boolean }, { cancel?: boolean }>;
-  'bridge.showEndScene': HookEntry<{ cancel?: boolean }, { cancel?: boolean }>;
+  'bridge.showEndScene': HookEntry<
+    { options?: import('./types').ShowEndSceneOptions; cancel?: boolean },
+    { options?: import('./types').ShowEndSceneOptions; cancel?: boolean }
+  >;
   'bridge.tryBattle': HookEntry<
     { battleId: number; overrideResult?: boolean },
     { battleId: number; overrideResult?: boolean }

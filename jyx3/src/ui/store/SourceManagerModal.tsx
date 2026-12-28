@@ -1234,7 +1234,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                         <Upload className="h-6 w-6 text-amber-400" />
                       )}
                       <span className="text-xs font-medium text-stone-200">
-                        {fileImporting ? t('正在流式导入…') : t('选择本地 JSON 文件')}
+                        {fileImporting ? t('正在流式导入…') : t('选择本地 MOD 文件或压缩包')}
                       </span>
                       <span className="text-[11px] text-stone-500">
                         {fileImporting && fileImportProgress && fileImportProgress.totalBytes > 0
@@ -1247,7 +1247,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                               ),
                               count: fileImportProgress.assetCount,
                             })
-                          : t('支持 .jyx3mod.json 单包或 catalog.json 清单')}
+                          : t('支持 .jyx3mod.json、catalog.json、.zip 与 .7z 模组压缩包')}
                       </span>
                     </button>
                   ) : (
@@ -1262,7 +1262,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                         <Upload className="h-6 w-6 text-amber-400" />
                       )}
                       <span className="text-xs font-medium text-stone-200">
-                        {fileImporting ? t('正在流式导入…') : t('选择本地 JSON 文件')}
+                        {fileImporting ? t('正在流式导入…') : t('选择本地 MOD 文件或 .zip 压缩包')}
                       </span>
                       <span className="text-[11px] text-stone-500">
                         {fileImporting && fileImportProgress && fileImportProgress.totalBytes > 0
@@ -1275,9 +1275,9 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
                               ),
                               count: fileImportProgress.assetCount,
                             })
-                          : t('支持 .jyx3mod.json 单包或 catalog.json 清单')}
+                          : t('支持 .jyx3mod.json 单包、catalog.json 清单与 .zip 模组压缩包')}
                       </span>
-                      <input type="file" accept=".json" disabled={fileImporting} onChange={handleFileUpload} className="hidden" />
+                      <input type="file" accept=".json,.zip,.7z" disabled={fileImporting} onChange={handleFileUpload} className="hidden" />
                     </label>
                   )
                 )}

@@ -15,6 +15,7 @@ import { WeaponCatalogOverlaySchema, type SkillCategory } from '../../core/schem
 import {
   getRuntimeAssetContextVersion,
   isLocalModAssetPath,
+  registerWeaponOverlayTarget,
   resolveModAssetUrlAsync,
 } from '../../assets/assetResolver';
 import { loadCachedTexture, loadNativeModelAsset, markSharedModelSubtree } from '../core/AssetCache';
@@ -54,6 +55,10 @@ export function setModWeaponCatalogSource(next: WeaponOverlaySource): void {
   overlaySource = next;
   mergedMemo = null;
 }
+
+registerWeaponOverlayTarget((src) =>
+  setModWeaponCatalogSource(src as WeaponOverlaySource)
+);
 
 /** Loads the active MOD's `assets/weapons/weapon-catalog.json` once per asset context (missing is fine). */
 function loadModWeaponCatalogFile(): Promise<void> {
@@ -110,20 +115,25 @@ function loadBuiltinWeaponCatalog(): Promise<Jyx2WeaponCatalog | null> {
   if (cachedCatalog || baseLoaded) return Promise.resolve(cachedCatalog);
   if (!catalogPromise) {
     if (typeof fetch === 'undefined') return Promise.resolve(null);
-    catalogPromise = fetch(withBasePath(WEAPON_CATALOG_URL))
-      .then((res) => {
-        if (!res.ok) return null;
-        return res.json() as Promise<Jyx2WeaponCatalog>;
-      })
-      .then((cat) => {
-        cachedCatalog = cat;
-        baseLoaded = true;
-        return cat;
-      })
-      .catch(() => {
-        catalogPromise = null;
-        return null;
-      });
+    const attempt = async (): Promise<Jyx2WeaponCatalog | null> => {
+      for (let retry = 0; retry < 2; retry++) {
+        try {
+          const res = await fetch(withBasePath(WEAPON_CATALOG_URL));
+          if (res.ok) {
+            const cat = (await res.json()) as Jyx2WeaponCatalog;
+            cachedCatalog = cat;
+            baseLoaded = true;
+            return cat;
+          }
+        } catch {
+          // Retry once on transient network drop
+        }
+        if (retry === 0) await new Promise((r) => setTimeout(r, 350));
+      }
+      catalogPromise = null;
+      return null;
+    };
+    catalogPromise = attempt();
   }
   return catalogPromise;
 }

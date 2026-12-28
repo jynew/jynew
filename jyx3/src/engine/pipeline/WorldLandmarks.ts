@@ -163,11 +163,23 @@ export function worldCaveTarget(hit: THREE.Intersection) {
 }
 
 export function worldPlaces(glb: THREE.Object3D, meta: Jyx2SceneMeta) {
-  if (meta.sceneName !== '1000_daditu') return null;
-  const sample = glb.getObjectByName('Buildings');
-  const places = sample ?? glb.getObjectByName('Static');
-  const marker = sample ? '00_莫穿林居' : '64_南贤居';
-  return places?.children.some(c => c.name === marker) ? places : null;
+  if (!meta.isWorldMap && !/^1000_daditu/i.test(meta.sceneName ?? '')) return null;
+  const candidates: THREE.Object3D[] = [];
+  const tryPush = (obj: THREE.Object3D | null | undefined) => {
+    if (obj && !candidates.includes(obj)) candidates.push(obj);
+  };
+  const level = glb.getObjectByName('Level');
+  const bake = level?.getObjectByName('Bake');
+  tryPush(bake?.getObjectByName('Buildings'));
+  tryPush(bake?.getObjectByName('Static'));
+  tryPush(glb.getObjectByName('Buildings'));
+  tryPush(glb.getObjectByName('Static'));
+  for (const c of candidates) {
+    if (c.children.some((ch) => ch.name === '00_莫穿林居' || ch.name === '64_南贤居')) {
+      return c;
+    }
+  }
+  return null;
 }
 
 export function addWorldLandmarks(
@@ -175,7 +187,7 @@ export function addWorldLandmarks(
   terrain: THREE.Mesh, protectedSet: Set<THREE.Object3D>, detailed: THREE.BufferGeometry | null = null,
 ) {
   const labelHeights = new Map<string, number>();
-  const sample = places.name === 'Buildings';
+  const sample = places.children.some((c) => c.name === '00_莫穿林居');
   const { x, y, z } = meta.camera.offset;
   const forward = new THREE.Vector2(x, z).normalize();
   const pitch = y / Math.hypot(x, z);
@@ -192,7 +204,7 @@ export function addWorldLandmarks(
     let edited = false;
     place?.traverse(node => { if (protectedSet.has(node)) edited = true; });
     if (edited) continue;
-    const rear = !sample && detailed && meta.sceneName === '1000_daditu' && isCave(name)
+    const rear = !sample && detailed && isCave(name)
       ? prepareRearCave(detailed, name, new THREE.Vector3(p.x, p.y, p.z), right) : undefined;
     landmarks.push({ portal, name, place, rear });
   }

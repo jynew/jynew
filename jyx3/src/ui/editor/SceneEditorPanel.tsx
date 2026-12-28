@@ -11,6 +11,10 @@ import {
   Mountain,
   Terminal,
 } from 'lucide-react';
+import {
+  isLocalModAssetPath,
+  useRuntimeAssetVersion,
+} from '../../assets/assetResolver';
 import { loadBuiltinAssetCatalog } from '../../assets/builtinCatalog';
 import { registerEditorViewportCapturer } from '../../store/aiAssistantStore';
 import { countConsoleLevels } from '../../core/editor/editorConsole';
@@ -33,9 +37,11 @@ import type {
   ModAssetCategory,
   PropKind,
   SceneAtmosphere,
+  SceneLightType,
   SceneTheme,
   TerrainBounds,
 } from '../../core/schema/modSchema';
+import { inspectGlbLightsFromUrl } from '../../engine/core/glbLights';
 import { deviceQuality } from '../../engine/core/graphicsQuality';
 import {
   SceneRenderer,
@@ -178,6 +184,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
 
   const [atmosphereDefaults, setAtmosphereDefaults] = useState<Required<SceneAtmosphere>>();
   const [previewQuality, setPreviewQuality] = useState<GraphicsQuality>(() => deviceQuality());
+  const assetVersion = useRuntimeAssetVersion();
   const lastNodeOverridesRef = useRef<unknown>(undefined);
 
   const {
@@ -196,12 +203,22 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     terrainBrushRadius,
     terrainBrushStrength,
     terrainBrushLayer,
+    terrainBrushProfile,
     foliageBrushMode,
     foliageBrushRadius,
     foliageBrushDensity,
     foliageScaleMin,
     foliageScaleMax,
     foliageSelectedSpecies,
+    foliageCustomGltfUrls,
+    waterBrushMode,
+    waterBrushRadius,
+    waterElevationMode,
+    waterFixedY,
+    waterAutoCarve,
+    waterCarveDepth,
+    waterPaintBankSand,
+    waterRestoreTerrainOnErase,
     placementTool,
     continuousPlace,
     setSelectedSceneId,
@@ -220,13 +237,23 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     setTerrainBrushRadius,
     setTerrainBrushStrength,
     setTerrainBrushLayer,
+    setTerrainBrushProfile,
+    applyTerrainBrushPreset,
     setFoliageBrushMode,
     setFoliageBrushRadius,
     setFoliageBrushDensity,
     setFoliageScaleRange,
     toggleFoliageSpecies,
+    addCustomFoliageModel,
+    removeCustomFoliageModel,
     commitFoliageConfig,
     clearFoliage,
+    setWaterBrushMode,
+    setWaterBrushRadius,
+    setWaterBrushOptions,
+    commitWaterEdits,
+    updateSceneWaterProps,
+    clearSceneWater,
     setPlacementTool,
     setContinuousPlace,
     setActiveTab,
@@ -261,6 +288,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     addChestToScene,
     addPortalToScene,
     addTriggerToScene,
+    addLightToScene,
     createQuickLuaScriptForNpc,
     updateSceneNodeOverride,
     resetSceneNodeOverride,
@@ -328,6 +356,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     paintTerrainAt,
     commitTerrainEdits,
     commitFoliageConfig,
+    commitWaterEdits,
     pushToast,
   });
   callbacksRef.current = {
@@ -346,6 +375,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     paintTerrainAt,
     commitTerrainEdits,
     commitFoliageConfig,
+    commitWaterEdits,
     pushToast,
   };
 
@@ -437,6 +467,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       },
       onEditorCommitTerrain: (edits) => callbacksRef.current.commitTerrainEdits(edits),
       onEditorCommitFoliage: (foliage) => callbacksRef.current.commitFoliageConfig(foliage),
+      onEditorCommitWater: (water, edits) => callbacksRef.current.commitWaterEdits(water, edits),
       onEditorModelError: (entityKey, url, msg) => {
         callbacksRef.current.pushToast(tr('3D 模型加载失败 ({url}): {msg}', { url, msg }), 'warn');
         editorLog(tr('3D 模型加载失败: {url}', { url }), {
@@ -492,6 +523,19 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
   }, []);
 
   // Load / Sync active scene into 3D renderer
+  const effectiveFoliageCustomGltfUrls = useMemo(() => {
+    const merged: Record<string, string> = {};
+    for (const layer of scene.foliage?.layers ?? []) {
+      if (layer.gltfUrl) merged[layer.speciesId] = layer.gltfUrl;
+    }
+    Object.assign(merged, foliageCustomGltfUrls);
+    return merged;
+  }, [scene.foliage, foliageCustomGltfUrls]);
+
+  useEffect(() => {
+    setActiveModAssetContext(activeProject, mod.meta.id);
+  }, [activeProject, mod.meta.id]);
+
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer) return;
@@ -499,7 +543,6 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       notifyInitialReady();
       return;
     }
-    setActiveModAssetContext(activeProject, mod.meta.id);
     renderer.setCharacterCatalog(
       mod.characters.map((c) => ({
         id: c.id,
@@ -509,7 +552,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       }))
     );
     const protDef = mod.characters.find((c) => c.id === mod.protagonistId);
-    const loadKey = `${scene.id}|${scene.sceneGltfUrl ?? ''}|${scene.sceneMetaUrl ?? ''}|${scene.groundSize}|${scene.isWorldMap}`;
+    const sceneGlbRev = isLocalModAssetPath(scene.sceneGltfUrl) ? assetVersion : 0;
+    const loadKey = `${scene.id}|${scene.sceneGltfUrl ?? ''}|rev=${sceneGlbRev}|${scene.sceneMetaUrl ?? ''}|${scene.groundSize}|${scene.isWorldMap}`;
     if (lastLoadedSceneKeyRef.current !== loadKey) {
       lastLoadedSceneKeyRef.current = loadKey;
       loadStartMsRef.current = performance.now();
@@ -548,17 +592,27 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       terrainBrushMode,
       terrainBrushRadius,
       terrainBrushStrength,
-      terrainBrushLayer
+      terrainBrushLayer,
+      terrainBrushProfile
     );
     renderer.setEditorFoliageBrush(foliageBrushMode, foliageBrushRadius, {
       density: foliageBrushDensity,
       scaleMin: foliageScaleMin,
       scaleMax: foliageScaleMax,
       speciesIds: foliageSelectedSpecies,
+      customGltfUrls: effectiveFoliageCustomGltfUrls,
+    });
+    renderer.setEditorWaterBrush(waterBrushMode, waterBrushRadius, {
+      elevationMode: waterElevationMode,
+      fixedY: waterFixedY,
+      autoCarve: waterAutoCarve,
+      carveDepth: waterCarveDepth,
+      paintBankSand: waterPaintBankSand,
+      restoreTerrainOnErase: waterRestoreTerrainOnErase,
     });
     renderer.setEditorPlaceActive(Boolean(placementTool));
     renderer.setEditorPlacePreviewColor(getToolPreviewColor(placementTool));
-  }, [scene, mod.characters, mod.protagonistId, mod.meta.id, activeProject]);
+  }, [scene, mod.characters, mod.protagonistId, mod.meta.id, activeProject, assetVersion]);
 
   useEffect(() => {
     rendererRef.current?.setGizmoMode(gizmoMode);
@@ -582,9 +636,16 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       terrainBrushMode,
       terrainBrushRadius,
       terrainBrushStrength,
-      terrainBrushLayer
+      terrainBrushLayer,
+      terrainBrushProfile
     );
-  }, [terrainBrushMode, terrainBrushRadius, terrainBrushStrength, terrainBrushLayer]);
+  }, [
+    terrainBrushMode,
+    terrainBrushRadius,
+    terrainBrushStrength,
+    terrainBrushLayer,
+    terrainBrushProfile,
+  ]);
 
   useEffect(() => {
     rendererRef.current?.setEditorFoliageBrush(foliageBrushMode, foliageBrushRadius, {
@@ -592,6 +653,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       scaleMin: foliageScaleMin,
       scaleMax: foliageScaleMax,
       speciesIds: foliageSelectedSpecies,
+      customGltfUrls: effectiveFoliageCustomGltfUrls,
     });
   }, [
     foliageBrushMode,
@@ -600,6 +662,27 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     foliageScaleMin,
     foliageScaleMax,
     foliageSelectedSpecies,
+    effectiveFoliageCustomGltfUrls,
+  ]);
+
+  useEffect(() => {
+    rendererRef.current?.setEditorWaterBrush(waterBrushMode, waterBrushRadius, {
+      elevationMode: waterElevationMode,
+      fixedY: waterFixedY,
+      autoCarve: waterAutoCarve,
+      carveDepth: waterCarveDepth,
+      paintBankSand: waterPaintBankSand,
+      restoreTerrainOnErase: waterRestoreTerrainOnErase,
+    });
+  }, [
+    waterBrushMode,
+    waterBrushRadius,
+    waterElevationMode,
+    waterFixedY,
+    waterAutoCarve,
+    waterCarveDepth,
+    waterPaintBankSand,
+    waterRestoreTerrainOnErase,
   ]);
 
   useEffect(() => {
@@ -738,11 +821,21 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
         return;
       }
       if (terrainBrushMode !== 'off' && (k === '[' || k === ']')) {
-        setTerrainBrushRadius(terrainBrushRadius + (k === '[' ? -1 : 1));
+        if (e.shiftKey) {
+          const cur = terrainBrushProfile.angleDeg ?? 0;
+          const next = (((cur + (k === '[' ? -15 : 15)) % 360) + 360) % 360;
+          setTerrainBrushProfile({ angleDeg: next });
+        } else {
+          setTerrainBrushRadius(terrainBrushRadius + (k === '[' ? -1 : 1));
+        }
         return;
       }
       if (foliageBrushMode !== 'off' && (k === '[' || k === ']')) {
         setFoliageBrushRadius(foliageBrushRadius + (k === '[' ? -1 : 1));
+        return;
+      }
+      if (waterBrushMode !== 'off' && (k === '[' || k === ']')) {
+        setWaterBrushRadius(waterBrushRadius + (k === '[' ? -1 : 1));
         return;
       }
       if (k === 'q') setGizmoMode('hand');
@@ -758,6 +851,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
         else if (walkablePaintTool !== 'off') setWalkablePaintTool('off');
         else if (terrainBrushMode !== 'off') setTerrainBrushMode('off');
         else if (foliageBrushMode !== 'off') setFoliageBrushMode('off');
+        else if (waterBrushMode !== 'off') setWaterBrushMode('off');
         else clearSelection();
       }
     };
@@ -775,12 +869,18 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     setWalkablePaintTool,
     terrainBrushMode,
     terrainBrushRadius,
+    terrainBrushProfile.angleDeg,
     setTerrainBrushMode,
     setTerrainBrushRadius,
+    setTerrainBrushProfile,
     foliageBrushMode,
     foliageBrushRadius,
     setFoliageBrushMode,
     setFoliageBrushRadius,
+    waterBrushMode,
+    waterBrushRadius,
+    setWaterBrushMode,
+    setWaterBrushRadius,
     clearSelection,
     focusSceneDockPanel,
   ]);
@@ -898,9 +998,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
   };
 
   const handleCreateAtPoint = (
-    kind: 'npc' | 'chest' | 'portal' | 'trigger' | 'prop',
+    kind: 'npc' | 'chest' | 'portal' | 'trigger' | 'prop' | 'light',
     pos: { x: number; y: number; z: number },
-    propKind: PropKind = 'pavilion'
+    propKind: PropKind = 'pavilion',
+    lightType: SceneLightType = 'point'
   ) => {
     const yaw = degToRad(placementYawDeg);
     if (kind === 'npc') {
@@ -911,6 +1012,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       addPortalToScene(resolvedBrushPortalTarget, pos);
     } else if (kind === 'trigger') {
       addTriggerToScene(resolvedBrushTriggerEvent, pos);
+    } else if (kind === 'light') {
+      addLightToScene(lightType, pos);
     } else {
       addPropAt(propKind, pos, undefined, undefined, yaw);
     }
@@ -918,6 +1021,42 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       level: 'info',
       source: 'Scene',
     });
+  };
+
+  const handleExtractGlbLights = async () => {
+    if (!scene.sceneGltfUrl) return;
+    let extracted = rendererRef.current?.getEmbeddedGlbLights() ?? [];
+    if (extracted.length === 0) {
+      try {
+        extracted = await inspectGlbLightsFromUrl(scene.sceneGltfUrl);
+      } catch {
+        extracted = [];
+      }
+    }
+    if (extracted.length === 0) {
+      pushToast(tr('当前底图 GLB 中未检测到内置灯光节点 (KHR_lights_punctual)'), 'info');
+      return;
+    }
+    mutateMod((d) => {
+      const s = d.scenes.find((x) => x.id === scene.id);
+      if (!s) return;
+      s.lights ??= [];
+      const existingPaths = new Set(s.lights.map((l) => l.sourceNodePath).filter(Boolean));
+      const existingIds = new Set(s.lights.map((l) => l.id));
+      for (const l of extracted) {
+        if (l.sourceNodePath && existingPaths.has(l.sourceNodePath)) continue;
+        let id = l.id;
+        let suffix = 2;
+        while (existingIds.has(id)) id = `${l.id}_${suffix++}`;
+        existingIds.add(id);
+        s.lights.push({ ...l, id });
+      }
+    });
+    const msg = tr('已从底图 GLB 提取 {count} 盏内置灯光，可在 Hierarchy 与 Inspector 中逐项编辑', {
+      count: extracted.length,
+    });
+    pushToast(msg, 'success');
+    editorLog(msg, { level: 'info', source: 'Scene' });
   };
 
   const handleDropAssetOnViewport = (
@@ -1032,6 +1171,11 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       mutateMod((d) => {
         const p = d.scenes.find((s) => s.id === scene.id)?.portals.find((x) => x.id === t.id);
         if (p) p.hiddenByDefault = !p.hiddenByDefault;
+      });
+    } else if (t.kind === 'light') {
+      mutateMod((d) => {
+        const l = d.scenes.find((s) => s.id === scene.id)?.lights?.find((x) => x.id === t.id);
+        if (l) l.enabled = l.enabled === false;
       });
     }
   };
@@ -1225,7 +1369,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                       target: { kind: 'sceneNode', id: np },
                     });
                   }}
-                  onQuickCreate={(kind, pk) => handleCreateAtPoint(kind, getViewportPoint(), pk)}
+                  onQuickCreate={(kind, pk, lt) => handleCreateAtPoint(kind, getViewportPoint(), pk, lt)}
                   onSystemAction={(act) => {
                     if (act === 'scene' || act === 'lighting') {
                       setInspectorLocked(false);
@@ -1496,6 +1640,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                     setBattlefieldTargetMode('scene');
                     setActiveTab('battlefield');
                   }}
+                  onAddSceneLight={(lt) => handleCreateAtPoint('light', getViewportPoint(), undefined, lt)}
+                  onExtractGlbLights={() => void handleExtractGlbLights()}
                 />
               ),
             },
@@ -1504,7 +1650,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
               title: tr('地编 Terrain'),
               icon: <Mountain className="h-3.5 w-3.5 text-amber-400" />,
               badge:
-                terrainBrushMode !== 'off' || walkablePaintTool !== 'off' || foliageBrushMode !== 'off' ? (
+                terrainBrushMode !== 'off' ||
+                walkablePaintTool !== 'off' ||
+                foliageBrushMode !== 'off' ||
+                waterBrushMode !== 'off' ? (
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 ) : undefined,
               content: (
@@ -1516,6 +1665,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   terrainBrushRadius={terrainBrushRadius}
                   terrainBrushStrength={terrainBrushStrength}
                   terrainBrushLayer={terrainBrushLayer}
+                  terrainBrushProfile={terrainBrushProfile}
                   walkablePaintTool={walkablePaintTool}
                   walkableBrushRadius={walkableBrushRadius}
                   showWalkableOverlay={showWalkableOverlay}
@@ -1526,6 +1676,15 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   foliageScaleMin={foliageScaleMin}
                   foliageScaleMax={foliageScaleMax}
                   foliageSelectedSpecies={foliageSelectedSpecies}
+                  foliageCustomGltfUrls={effectiveFoliageCustomGltfUrls}
+                  waterBrushMode={waterBrushMode}
+                  waterBrushRadius={waterBrushRadius}
+                  waterElevationMode={waterElevationMode}
+                  waterFixedY={waterFixedY}
+                  waterAutoCarve={waterAutoCarve}
+                  waterCarveDepth={waterCarveDepth}
+                  waterPaintBankSand={waterPaintBankSand}
+                  waterRestoreTerrainOnErase={waterRestoreTerrainOnErase}
                   placementTool={placementTool}
                   continuousPlace={continuousPlace}
                   placementYawDeg={placementYawDeg}
@@ -1541,6 +1700,19 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onSetTerrainBrushRadius={setTerrainBrushRadius}
                   onSetTerrainBrushStrength={setTerrainBrushStrength}
                   onSetTerrainBrushLayer={setTerrainBrushLayer}
+                  onSetTerrainBrushProfile={setTerrainBrushProfile}
+                  onApplyTerrainBrushPreset={(preset) => {
+                    if (!sceneLoading && !terrainInfo.hasTerrain) {
+                      const msg = tr('当前导入场景未检测到独立地形网格（室外地图与自定义场景支持地形雕琢与地表刷）');
+                      pushToast(msg, 'warn');
+                      return;
+                    }
+                    applyTerrainBrushPreset(preset);
+                    editorLog(tr('已套用山地笔刷预设：{name}', { name: preset.name }), {
+                      level: 'info',
+                      source: 'Terrain',
+                    });
+                  }}
                   onSetTerrainTileRepeat={setTerrainTileRepeat}
                   onClearTerrainHeightEdits={() => {
                     clearTerrainHeightEdits();
@@ -1569,9 +1741,29 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   onSetFoliageBrushDensity={setFoliageBrushDensity}
                   onSetFoliageScaleRange={setFoliageScaleRange}
                   onToggleFoliageSpecies={toggleFoliageSpecies}
+                  onAddCustomFoliageModel={(gltfUrl) => {
+                    const id = addCustomFoliageModel(gltfUrl);
+                    if (id) {
+                      if (foliageBrushMode === 'off') setFoliageBrushMode('scatter');
+                      pushToast(tr('已添加自定义植被模型，可在视口直接散布'), 'success');
+                      editorLog(tr('已添加自定义植被笔刷：{gltfUrl}', { gltfUrl }), {
+                        level: 'info',
+                        source: 'Terrain',
+                      });
+                    }
+                  }}
+                  onRemoveCustomFoliageModel={removeCustomFoliageModel}
                   onClearFoliage={() => {
                     clearFoliage();
                     editorLog(tr('已清空场景散布植被'), { level: 'info', source: 'Terrain' });
+                  }}
+                  onSetWaterBrushMode={setWaterBrushMode}
+                  onSetWaterBrushRadius={setWaterBrushRadius}
+                  onSetWaterBrushOptions={setWaterBrushOptions}
+                  onUpdateSceneWaterProps={updateSceneWaterProps}
+                  onClearSceneWater={() => {
+                    clearSceneWater();
+                    editorLog(tr('已清空场景绘制水体'), { level: 'info', source: 'Terrain' });
                   }}
                   onSetPlacementTool={setPlacementTool}
                   onSetContinuousPlace={setContinuousPlace}

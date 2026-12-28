@@ -119,6 +119,33 @@ export const FOLIAGE_SPECIES_MAP = new Map<string, FoliageSpeciesPreset>(
 
 export const MAX_SCENE_FOLIAGE_INSTANCES = 15000;
 
+/** Generates a deterministic speciesId for a custom 3D model URL (`#1549`). */
+export function makeCustomFoliageSpeciesId(gltfUrl: string): string {
+  const clean = gltfUrl.trim().replace(/\\/g, '/');
+  const filePart = (clean.split(/[?#]/)[0].split('/').pop() || 'model')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_')
+    .slice(0, 24);
+  let hash = 2166136261;
+  for (let i = 0; i < clean.length; i++) {
+    hash ^= clean.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return `custom_${filePart || 'mesh'}_${hash.toString(36).slice(0, 6)}`;
+}
+
+/** Extracts a human-readable display name for a built-in or custom foliage species. */
+export function getFoliageSpeciesDisplayName(speciesId: string, gltfUrl?: string): string {
+  const builtin = FOLIAGE_SPECIES_MAP.get(speciesId);
+  if (builtin) return builtin.label;
+  if (gltfUrl) {
+    const clean = gltfUrl.split(/[?#]/)[0].replace(/\\/g, '/');
+    const base = clean.split('/').pop() || speciesId;
+    return base.replace(/\.[^.]+$/, '') || speciesId;
+  }
+  return speciesId;
+}
+
 export interface FoliageBrushStrokeInput {
   mode: Exclude<FoliageBrushMode, 'off'>;
   worldX: number;
@@ -254,10 +281,12 @@ export function applyFoliageBrushStroke(
 
   // Build spatial hash of existing instances near the brush disk for O(1) Poisson spacing checks
   const avgBaseSpacing =
-    speciesList.reduce(
-      (sum, id) => sum + (FOLIAGE_SPECIES_MAP.get(id)?.baseSpacing ?? 0.65),
-      0
-    ) / speciesList.length;
+    speciesList.reduce((sum, id) => {
+      const preset = FOLIAGE_SPECIES_MAP.get(id);
+      if (preset) return sum + preset.baseSpacing;
+      // Custom 3D foliage models (trees/shrubs/rocks) default to slightly wider spacing
+      return sum + (input.customGltfUrls?.[id] ? 1.15 : 0.72);
+    }, 0) / speciesList.length;
   const densityFactor = 1.65 - ((density - 1) / 9) * 1.1; // 1.65 at d=1 .. 0.55 at d=10
   const minSpacing = Math.max(0.24, avgBaseSpacing * densityFactor);
   const minSpacingSq = minSpacing * minSpacing;
@@ -330,8 +359,8 @@ export function applyFoliageBrushStroke(
 
     const speciesId = speciesList[Math.floor(rand() * speciesList.length)];
     let layer = layerMap.get(speciesId);
+    const customUrl = input.customGltfUrls?.[speciesId];
     if (!layer) {
-      const customUrl = input.customGltfUrls?.[speciesId];
       layer = {
         speciesId,
         ...(customUrl ? { gltfUrl: customUrl } : {}),
@@ -339,6 +368,8 @@ export function applyFoliageBrushStroke(
       };
       config.layers.push(layer);
       layerMap.set(speciesId, layer);
+    } else if (customUrl && !layer.gltfUrl) {
+      layer.gltfUrl = customUrl;
     }
 
     const rotY = rnd3(rand() * Math.PI * 2);

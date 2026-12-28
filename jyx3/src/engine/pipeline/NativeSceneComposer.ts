@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hasAnyTerrainEdits } from '../../core/editor/terrainBrush';
-import type { SceneDef } from '../../core/schema/modSchema';
+import type { SceneDef, SceneLight } from '../../core/schema/modSchema';
 import {
   disposeObjectSubtree,
   fetchSceneMeta,
@@ -9,6 +9,7 @@ import {
   loadSceneGlb,
   registerLivePrefabSourceScene,
 } from '../core/AssetCache';
+import { extractPunctualLightsFromObject } from '../core/glbLights';
 import { createGlbPathMatcher, indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
 import type { GraphicsQuality, Jyx2SceneMeta } from '../core/types';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
@@ -17,6 +18,7 @@ import { locateFixtures, type SceneFixtures } from './Lanterns';
 import { THEME_PRESETS } from './EnvironmentRig';
 import {
   applyNativeWuxiaMaterials,
+  applyPropMaterialOverrides,
   collectGroundFoliageMaterials,
   createMaterialAnimationContext,
   patchStylizedWuxiaLambert,
@@ -47,17 +49,21 @@ import {
   type TerrainHeightField,
 } from './TerrainGrid';
 import { FoliageScatterSystem } from './FoliageScatterSystem';
+import { PaintedWaterSystem } from './PaintedWaterSystem';
 
 export interface ComposedSceneHandle {
   root: THREE.Group;
   glbRoot: THREE.Object3D | null;
   fixtures?: SceneFixtures;
+  /** Embedded KHR_lights_punctual lights extracted & stripped from the loaded scene GLB. */
+  embeddedLights?: SceneLight[];
   worldLabelHeights?: Map<string, number>;
   terrainMesh: THREE.Mesh | null;
   terrainMeshes?: THREE.Mesh[];
   terrainHeightField?: TerrainHeightField | null;
   groundFoliageMaterials?: THREE.Material[];
   foliageSystem?: FoliageScatterSystem;
+  paintedWaterSystem?: PaintedWaterSystem;
   sceneMixer: THREE.AnimationMixer | null;
   nodeByPath: Map<string, THREE.Object3D>;
   nodesByPath: Map<string, THREE.Object3D[]>;
@@ -1359,6 +1365,7 @@ export async function composeNativeScene(
   const matAnims = createMaterialAnimationContext();
   let glbRoot: THREE.Object3D | null = null;
   let fixtures: SceneFixtures | undefined;
+  let embeddedLights: SceneLight[] = [];
   let worldLabelHeights: Map<string, number> | undefined;
   let terrainMesh: THREE.Mesh | null = null;
   const terrainMeshes: THREE.Mesh[] = [];
@@ -1384,6 +1391,10 @@ export async function composeNativeScene(
 
     meta = loadedMeta;
     glbRoot = gltf.scene;
+    embeddedLights = extractPunctualLightsFromObject(glbRoot, {
+      strip: true,
+      sourceGltfUrl: sceneDef.sceneGltfUrl,
+    });
     repairUnskinnedSkinNodes(glbRoot);
 
     const indexed = indexGlbNodePaths(glbRoot);
@@ -1678,18 +1689,26 @@ export async function composeNativeScene(
   }
   root.add(foliageSystem.group);
 
+  const paintedWaterSystem = new PaintedWaterSystem(waterSystem, sceneDef.isWorldMap);
+  if (sceneDef.water) {
+    paintedWaterSystem.sync(sceneDef.water);
+  }
+  root.add(paintedWaterSystem.group);
+
   const groundFoliageMaterials = collectGroundFoliageMaterials(root);
 
   return {
     root,
     glbRoot,
     fixtures,
+    embeddedLights,
     worldLabelHeights,
     terrainMesh,
     terrainMeshes,
     terrainHeightField,
     groundFoliageMaterials,
     foliageSystem,
+    paintedWaterSystem,
     sceneMixer,
     nodeByPath,
     nodesByPath,
@@ -1704,6 +1723,7 @@ export async function composeNativeScene(
       matAnims.clear();
       waterSystem.clear();
       foliageSystem.dispose();
+      paintedWaterSystem.dispose();
       terrainHeightField?.dispose();
       disposeEditableTerrainOverlay(terrainMesh);
       disposeObjectSubtree(root);
@@ -1723,6 +1743,8 @@ export async function buildScenePropObject(
     viewTarget?: THREE.Vector3;
     cutoutWeight?: { value: number };
     actorScale?: { value: number };
+    emissive?: string;
+    emissiveIntensity?: number;
   }
 ): Promise<THREE.Object3D> {
   if (gltfUrl) {
@@ -1735,16 +1757,11 @@ export async function buildScenePropObject(
         defaultShader: 'static',
         enableOutlines: false,
       });
-      if (colorTint) {
-        const tint = new THREE.Color(colorTint);
-        asset.root.traverse((obj) => {
-          const m = obj as THREE.Mesh;
-          if (!m.isMesh || !m.material) return;
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          for (const mat of mats) {
-            const cMat = mat as THREE.MeshLambertMaterial;
-            if (cMat.color) cMat.color.multiply(tint);
-          }
+      if (colorTint || opts?.emissive || opts?.emissiveIntensity !== undefined) {
+        applyPropMaterialOverrides(asset.root, {
+          colorTint,
+          emissive: opts?.emissive,
+          emissiveIntensity: opts?.emissiveIntensity,
         });
       }
       const box = new THREE.Box3().setFromObject(asset.root);
@@ -1757,5 +1774,12 @@ export async function buildScenePropObject(
       // Fallback to WuxiaPrefab below
     }
   }
-  return createPropMesh(kind, colorTint, opts?.viewTarget, opts?.cutoutWeight, opts?.actorScale);
+  const mesh = createPropMesh(kind, colorTint, opts?.viewTarget, opts?.cutoutWeight, opts?.actorScale);
+  if (opts?.emissive || opts?.emissiveIntensity !== undefined) {
+    applyPropMaterialOverrides(mesh, {
+      emissive: opts?.emissive,
+      emissiveIntensity: opts?.emissiveIntensity,
+    });
+  }
+  return mesh;
 }

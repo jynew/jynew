@@ -5,6 +5,11 @@ import {
   type GridCoord,
 } from '../../core/battle/battleEngine';
 import { isStructuralFolderName } from '../../core/editor/sceneAssetCatalog';
+import {
+  evaluateTerrainBrushProfile,
+  type TerrainBrushProfileOptions,
+} from '../../core/editor/terrainBrush';
+import type { WaterElevationMode } from '../../core/editor/waterBrush';
 import type {
   BattleGridConfig,
   GridCellType,
@@ -15,6 +20,10 @@ import type {
 } from '../../core/schema/modSchema';
 import type { CameraRig } from '../camera/CameraRig';
 import type { NavMeshPathfinder } from '../character/NavMeshPathfinder';
+import {
+  getRuntimeAssetContextVersion,
+  isLocalModAssetPath,
+} from '../../assets/assetResolver';
 import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
 import { terrainGrid } from '../pipeline/TerrainGrid';
 import type {
@@ -26,6 +35,7 @@ import type {
   EditorPlacementGhostSpec,
   EditorTerrainBrushMode,
   EditorWalkablePaintMode,
+  EditorWaterBrushMode,
   SelectedEditorTarget,
   WuxiaEngineCallbacks,
 } from '../core/types';
@@ -183,10 +193,26 @@ export class SceneEditorController {
   private terrainBrushGroup: THREE.Group;
   private terrainBrushOuterMat: THREE.MeshBasicMaterial;
   private terrainBrushFillMat: THREE.MeshBasicMaterial;
+  private terrainBrushMaskMesh: THREE.Mesh;
+  private terrainBrushMaskMat: THREE.MeshBasicMaterial;
+  private terrainBrushMaskTex: THREE.CanvasTexture | null = null;
+  private terrainBrushDirArrow: THREE.Mesh;
   private terrainBrushMode: EditorTerrainBrushMode = 'off';
   private terrainBrushRadius = 4;
   private terrainBrushStrength = 0.55;
   private terrainBrushLayer: TerrainPaintLayerId = 'dirt';
+  private terrainBrushProfile: TerrainBrushProfileOptions = {
+    shape: 'dome',
+    falloffCurve: 'smooth',
+    angleDeg: 0,
+    aspect: 1,
+    noiseIntensity: 0,
+    noiseScale: 2.2,
+    plateauTopRatio: 0.55,
+    stampMode: false,
+    customMask: null,
+  };
+  private terrainBrushPreviewSig = '';
   private cachedHoverTerrainMesh: THREE.Mesh | null = null;
   private cachedHoverTerrainGrid: ReturnType<typeof terrainGrid> = null;
   private cachedHoverTerrainBox = new THREE.Box3();
@@ -200,6 +226,19 @@ export class SceneEditorController {
   private foliageScaleMin = 0.75;
   private foliageScaleMax = 1.35;
   private foliageSpeciesIds: string[] = ['grass_short', 'flower_yellow'];
+  private foliageCustomGltfUrls: Record<string, string> = {};
+
+  private waterBrushGroup: THREE.Group;
+  private waterBrushOuterMat: THREE.MeshBasicMaterial;
+  private waterBrushFillMat: THREE.MeshBasicMaterial;
+  private waterBrushMode: EditorWaterBrushMode = 'off';
+  private waterBrushRadius = 4.5;
+  private waterElevationMode: WaterElevationMode = 'auto_surface';
+  private waterFixedY = 0;
+  private waterAutoCarve = true;
+  private waterCarveDepth = 1.2;
+  private waterPaintBankSand = true;
+  private waterRestoreTerrainOnErase = true;
 
   private selected: SelectedEditorTarget | null = null;
   private selectedTargets: SelectedEditorTarget[] = [];
@@ -294,6 +333,32 @@ export class SceneEditorController {
     tFill.rotation.x = -Math.PI / 2;
     tFill.renderOrder = 18;
     tFill.raycast = () => {};
+    this.terrainBrushMaskMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.terrainBrushMaskMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      this.terrainBrushMaskMat
+    );
+    this.terrainBrushMaskMesh.rotation.x = -Math.PI / 2;
+    this.terrainBrushMaskMesh.position.y = 0.02;
+    this.terrainBrushMaskMesh.renderOrder = 18;
+    this.terrainBrushMaskMesh.visible = false;
+    this.terrainBrushMaskMesh.raycast = () => {};
+
+    const dirConeGeo = new THREE.ConeGeometry(0.11, 0.28, 8);
+    dirConeGeo.rotateZ(-Math.PI / 2);
+    this.terrainBrushDirArrow = new THREE.Mesh(dirConeGeo, this.terrainBrushOuterMat);
+    this.terrainBrushDirArrow.position.set(1.16, 0.04, 0);
+    this.terrainBrushDirArrow.renderOrder = 20;
+    this.terrainBrushDirArrow.visible = false;
+    this.terrainBrushDirArrow.raycast = () => {};
+
     const tCenter = new THREE.Mesh(
       new THREE.CircleGeometry(0.06, 16),
       this.terrainBrushOuterMat
@@ -301,7 +366,13 @@ export class SceneEditorController {
     tCenter.rotation.x = -Math.PI / 2;
     tCenter.renderOrder = 19;
     tCenter.raycast = () => {};
-    this.terrainBrushGroup.add(tFill, tOuter, tCenter);
+    this.terrainBrushGroup.add(
+      tFill,
+      this.terrainBrushMaskMesh,
+      tOuter,
+      tCenter,
+      this.terrainBrushDirArrow
+    );
     this.scene.add(this.terrainBrushGroup);
 
     this.foliageBrushGroup = new THREE.Group();
@@ -346,6 +417,49 @@ export class SceneEditorController {
     fCenter.raycast = () => {};
     this.foliageBrushGroup.add(fFill, fOuter, fCenter);
     this.scene.add(this.foliageBrushGroup);
+
+    this.waterBrushGroup = new THREE.Group();
+    this.waterBrushGroup.name = 'EditorWaterBrushCursor';
+    this.waterBrushGroup.visible = false;
+    this.waterBrushOuterMat = new THREE.MeshBasicMaterial({
+      color: 0x06b6d4,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.waterBrushFillMat = new THREE.MeshBasicMaterial({
+      color: 0x06b6d4,
+      transparent: true,
+      opacity: 0.18,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const wOuter = new THREE.Mesh(
+      new THREE.RingGeometry(0.92, 1.0, 48),
+      this.waterBrushOuterMat
+    );
+    wOuter.rotation.x = -Math.PI / 2;
+    wOuter.renderOrder = 19;
+    wOuter.raycast = () => {};
+    const wFill = new THREE.Mesh(
+      new THREE.CircleGeometry(0.92, 48),
+      this.waterBrushFillMat
+    );
+    wFill.rotation.x = -Math.PI / 2;
+    wFill.renderOrder = 18;
+    wFill.raycast = () => {};
+    const wCenter = new THREE.Mesh(
+      new THREE.CircleGeometry(0.06, 16),
+      this.waterBrushOuterMat
+    );
+    wCenter.rotation.x = -Math.PI / 2;
+    wCenter.renderOrder = 19;
+    wCenter.raycast = () => {};
+    this.waterBrushGroup.add(wFill, wOuter, wCenter);
+    this.scene.add(this.waterBrushGroup);
 
     this.placementCursorGroup = new THREE.Group();
     this.placementCursorGroup.name = 'EditorPlacementCursor';
@@ -544,6 +658,10 @@ export class SceneEditorController {
     return this.foliageBrushMode !== 'off';
   }
 
+  public isWaterBrushActive(): boolean {
+    return this.waterBrushMode !== 'off';
+  }
+
   public isPlaceActive(): boolean {
     return this.placeActive;
   }
@@ -560,7 +678,8 @@ export class SceneEditorController {
       !this.paintActive &&
       this.walkablePaintMode === 'off' &&
       this.terrainBrushMode === 'off' &&
-      this.foliageBrushMode === 'off';
+      this.foliageBrushMode === 'off' &&
+      this.waterBrushMode === 'off';
     this.transformControls.enabled = allow;
     this.transformHelper.visible = allow && Boolean(this.transformControls.object);
   }
@@ -584,6 +703,9 @@ export class SceneEditorController {
     }
     if (!isEditor || this.foliageBrushMode === 'off') {
       this.foliageBrushGroup.visible = false;
+    }
+    if (!isEditor || this.waterBrushMode === 'off') {
+      this.waterBrushGroup.visible = false;
     }
     if (this.alignmentGrid) {
       this.alignmentGrid.visible = isEditor && this.showAlignmentGrid && !this.showBattleGrid;
@@ -681,6 +803,10 @@ export class SceneEditorController {
     return this.terrainBrushLayer;
   }
 
+  public getTerrainBrushProfile(): TerrainBrushProfileOptions {
+    return this.terrainBrushProfile;
+  }
+
   public getFoliageBrushMode(): EditorFoliageBrushMode {
     return this.foliageBrushMode;
   }
@@ -701,6 +827,101 @@ export class SceneEditorController {
     return this.foliageSpeciesIds;
   }
 
+  public getFoliageCustomGltfUrls(): Record<string, string> {
+    return this.foliageCustomGltfUrls;
+  }
+
+  public getWaterBrushMode(): EditorWaterBrushMode {
+    return this.waterBrushMode;
+  }
+
+  public getWaterBrushRadius(): number {
+    return this.waterBrushRadius;
+  }
+
+  public getWaterBrushOptions(): {
+    elevationMode: WaterElevationMode;
+    fixedY: number;
+    autoCarve: boolean;
+    carveDepth: number;
+    paintBankSand: boolean;
+    restoreTerrainOnErase: boolean;
+  } {
+    return {
+      elevationMode: this.waterElevationMode,
+      fixedY: this.waterFixedY,
+      autoCarve: this.waterAutoCarve,
+      carveDepth: this.waterCarveDepth,
+      paintBankSand: this.waterPaintBankSand,
+      restoreTerrainOnErase: this.waterRestoreTerrainOnErase,
+    };
+  }
+
+  public setWaterBrushMode(
+    mode: EditorWaterBrushMode,
+    radius: number,
+    isEditor: boolean,
+    opts?: {
+      elevationMode?: WaterElevationMode;
+      fixedY?: number;
+      autoCarve?: boolean;
+      carveDepth?: number;
+      paintBankSand?: boolean;
+      restoreTerrainOnErase?: boolean;
+    }
+  ): void {
+    this.isEditorActive = isEditor;
+    this.waterBrushMode = mode;
+    this.waterBrushRadius = Math.max(0.8, Math.min(24, radius));
+    if (opts?.elevationMode) this.waterElevationMode = opts.elevationMode;
+    if (typeof opts?.fixedY === 'number' && Number.isFinite(opts.fixedY)) {
+      this.waterFixedY = opts.fixedY;
+    }
+    if (typeof opts?.autoCarve === 'boolean') this.waterAutoCarve = opts.autoCarve;
+    if (typeof opts?.carveDepth === 'number' && Number.isFinite(opts.carveDepth)) {
+      this.waterCarveDepth = Math.max(0.2, Math.min(6.0, opts.carveDepth));
+    }
+    if (typeof opts?.paintBankSand === 'boolean') this.waterPaintBankSand = opts.paintBankSand;
+    if (typeof opts?.restoreTerrainOnErase === 'boolean') {
+      this.waterRestoreTerrainOnErase = opts.restoreTerrainOnErase;
+    }
+
+    this.waterBrushGroup.scale.setScalar(this.waterBrushRadius);
+    const hex =
+      mode === 'erase' ? 0xf43f5e : mode === 'level' ? 0x38bdf8 : 0x06b6d4;
+    this.waterBrushOuterMat.color.setHex(hex);
+    this.waterBrushFillMat.color.setHex(hex);
+    if (mode === 'off' || !isEditor) {
+      this.waterBrushGroup.visible = false;
+    }
+    this.syncGizmoAvailability();
+  }
+
+  public updateWaterBrushHover(
+    raycaster: THREE.Raycaster,
+    terrainMesh: THREE.Mesh | null,
+    groundPlane: THREE.Plane
+  ): { x: number; y: number; z: number } | null {
+    if (this.waterBrushMode === 'off') {
+      this.waterBrushGroup.visible = false;
+      return null;
+    }
+    const prevMode = this.terrainBrushMode;
+    const prevVisible = this.terrainBrushGroup.visible;
+    this.terrainBrushMode = 'raise';
+    const pt = this.updateTerrainBrushHover(raycaster, terrainMesh, groundPlane);
+    this.terrainBrushMode = prevMode;
+    this.terrainBrushGroup.visible = prevVisible && prevMode !== 'off';
+    if (pt) {
+      this.waterBrushGroup.position.set(pt.x, pt.y + 0.14, pt.z);
+      this.waterBrushGroup.scale.setScalar(this.waterBrushRadius);
+      this.waterBrushGroup.visible = true;
+      return pt;
+    }
+    this.waterBrushGroup.visible = false;
+    return null;
+  }
+
   public setFoliageBrushMode(
     mode: EditorFoliageBrushMode,
     radius: number,
@@ -710,6 +931,7 @@ export class SceneEditorController {
       scaleMin?: number;
       scaleMax?: number;
       speciesIds?: string[];
+      customGltfUrls?: Record<string, string>;
     }
   ): void {
     this.isEditorActive = isEditor;
@@ -726,6 +948,9 @@ export class SceneEditorController {
     }
     if (Array.isArray(opts?.speciesIds) && opts.speciesIds.length > 0) {
       this.foliageSpeciesIds = opts.speciesIds.slice();
+    }
+    if (opts?.customGltfUrls) {
+      this.foliageCustomGltfUrls = { ...opts.customGltfUrls };
     }
     this.foliageBrushGroup.scale.setScalar(this.foliageBrushRadius);
     const hex = mode === 'erase' ? 0xf43f5e : 0x22c55e;
@@ -836,12 +1061,93 @@ export class SceneEditorController {
     this.manualCellYCacheSceneId = '';
   }
 
+  private refreshTerrainBrushMaskTexture(accentHex: number): void {
+    const p = this.terrainBrushProfile;
+    const isComplex =
+      (p.shape && p.shape !== 'dome') ||
+      Math.abs((p.aspect ?? 1) - 1) > 0.05 ||
+      (p.noiseIntensity ?? 0) > 0.02 ||
+      (p.falloffCurve && p.falloffCurve !== 'smooth');
+
+    const aspect = Math.max(0.25, Math.min(3.0, p.aspect ?? 1));
+    const span = Math.max(1, aspect);
+    const angleRad = -((p.angleDeg ?? 0) * Math.PI) / 180;
+    this.terrainBrushDirArrow.visible = Boolean(
+      isComplex && (p.shape === 'ridge' || p.shape === 'cliff' || p.shape === 'ravine' || Math.abs(aspect - 1) > 0.05 || p.shape === 'custom')
+    );
+    this.terrainBrushDirArrow.position.set(
+      Math.cos(-angleRad) * (span + 0.16),
+      0.04,
+      Math.sin(-angleRad) * (span + 0.16)
+    );
+    this.terrainBrushDirArrow.rotation.set(0, angleRad, 0);
+
+    if (!isComplex || typeof document === 'undefined') {
+      this.terrainBrushMaskMesh.visible = false;
+      return;
+    }
+
+    const sig = `${accentHex}|${p.shape}|${p.falloffCurve}|${Math.round(p.angleDeg ?? 0)}|${aspect.toFixed(2)}|${(p.noiseIntensity ?? 0).toFixed(2)}|${(p.noiseScale ?? 2.2).toFixed(1)}|${(p.plateauTopRatio ?? 0.55).toFixed(2)}|${p.customMask?.id ?? ''}`;
+    if (sig === this.terrainBrushPreviewSig && this.terrainBrushMaskTex) {
+      this.terrainBrushMaskMesh.scale.set(span, span, 1);
+      this.terrainBrushMaskMesh.visible = true;
+      return;
+    }
+    this.terrainBrushPreviewSig = sig;
+
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const ar = (accentHex >> 16) & 0xff;
+    const ag = (accentHex >> 8) & 0xff;
+    const ab = accentHex & 0xff;
+
+    for (let py = 0; py < size; py++) {
+      const nz = ((py / (size - 1)) * 2 - 1) * span;
+      for (let px = 0; px < size; px++) {
+        const nx = ((px / (size - 1)) * 2 - 1) * span;
+        const v = evaluateTerrainBrushProfile(nx, nz, p);
+        const idx = (py * size + px) * 4;
+        if (v <= 0.01) {
+          data[idx + 3] = 0;
+          continue;
+        }
+        const band = Math.abs(((v * 5) % 1) - 0.5);
+        const contour = band < 0.06 ? 0.35 : 0;
+        data[idx] = Math.min(255, Math.round(ar * (0.45 + 0.55 * v) + contour * 180));
+        data[idx + 1] = Math.min(255, Math.round(ag * (0.45 + 0.55 * v) + contour * 180));
+        data[idx + 2] = Math.min(255, Math.round(ab * (0.45 + 0.55 * v) + contour * 180));
+        data[idx + 3] = Math.min(220, Math.round((0.15 + 0.65 * v + contour * 0.4) * 255));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    if (this.terrainBrushMaskTex) {
+      this.terrainBrushMaskTex.dispose();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.terrainBrushMaskTex = tex;
+    this.terrainBrushMaskMat.map = tex;
+    this.terrainBrushMaskMat.needsUpdate = true;
+    this.terrainBrushMaskMesh.scale.set(span, span, 1);
+    this.terrainBrushMaskMesh.visible = true;
+  }
+
   public setTerrainBrushMode(
     mode: EditorTerrainBrushMode,
     radius: number,
     isEditor: boolean,
     strength?: number,
-    layer?: TerrainPaintLayerId
+    layer?: TerrainPaintLayerId,
+    profile?: TerrainBrushProfileOptions
   ): void {
     this.isEditorActive = isEditor;
     this.terrainBrushMode = mode;
@@ -851,6 +1157,12 @@ export class SceneEditorController {
     }
     if (layer) {
       this.terrainBrushLayer = layer;
+    }
+    if (profile) {
+      this.terrainBrushProfile = {
+        ...this.terrainBrushProfile,
+        ...profile,
+      };
     }
     this.terrainBrushGroup.scale.setScalar(this.terrainBrushRadius);
 
@@ -867,6 +1179,7 @@ export class SceneEditorController {
     const hex = colorMap[mode] ?? 0xf59e0b;
     this.terrainBrushOuterMat.color.setHex(hex);
     this.terrainBrushFillMat.color.setHex(hex);
+    this.refreshTerrainBrushMaskTexture(hex);
     if (mode === 'off' || !isEditor) {
       this.terrainBrushGroup.visible = false;
     }
@@ -1332,8 +1645,10 @@ export class SceneEditorController {
   }
 
   public setPlacementGhost(spec: EditorPlacementGhostSpec | null): void {
+    const localRev =
+      spec?.gltfUrl && isLocalModAssetPath(spec.gltfUrl) ? getRuntimeAssetContextVersion() : 0;
     const sig = spec
-      ? `${spec.kind}|${spec.gltfUrl ?? ''}|${spec.modelStyle ?? ''}|${spec.entityKind ?? ''}|${spec.colorHex ?? ''}|${spec.radius ?? ''}`
+      ? `${spec.kind}|${spec.gltfUrl ?? ''}|rev=${localRev}|${spec.modelStyle ?? ''}|${spec.entityKind ?? ''}|${spec.colorHex ?? ''}|${spec.radius ?? ''}`
       : '';
     if (sig === this.activeGhostSig) return;
     this.activeGhostSig = sig;
@@ -1968,9 +2283,15 @@ export class SceneEditorController {
     this.walkableBrushRing.geometry.dispose();
     this.walkableBrushMat.dispose();
     this.scene.remove(this.terrainBrushGroup);
+    if (this.terrainBrushMaskTex) {
+      this.terrainBrushMaskTex.dispose();
+      this.terrainBrushMaskTex = null;
+    }
     disposeObjectSubtree(this.terrainBrushGroup);
     this.scene.remove(this.foliageBrushGroup);
     disposeObjectSubtree(this.foliageBrushGroup);
+    this.scene.remove(this.waterBrushGroup);
+    disposeObjectSubtree(this.waterBrushGroup);
     this.scene.remove(this.walkableOverlayGroup);
     disposeObjectSubtree(this.walkableOverlayGroup);
     this.scene.remove(this.colliderWireframeGroup);

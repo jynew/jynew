@@ -6,11 +6,19 @@ import {
   hasAnyTerrainEdits,
   sampleTerrainHeightDelta,
   type TerrainBrushMode,
+  type TerrainBrushPreset,
+  type TerrainBrushProfileOptions,
 } from '../core/editor/terrainBrush';
 import {
   hasAnyFoliage,
+  makeCustomFoliageSpeciesId,
   type FoliageBrushMode,
 } from '../core/editor/foliageBrush';
+import {
+  hasAnyPaintedWater,
+  type WaterBrushMode,
+  type WaterElevationMode,
+} from '../core/editor/waterBrush';
 import { sortScriptKeys } from '../core/editor/scriptWorkspace';
 import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
 import { validateMod, type ModValidationResult } from '../core/mod/validateMod';
@@ -27,7 +35,10 @@ import {
   type PropKind,
   type SceneDef,
   type SceneFoliageConfig,
+  type SceneLight,
+  type SceneLightType,
   type SceneNodeOverride,
+  type SceneWaterConfig,
   type ShopDef,
   type SkillDef,
   type TerrainBounds,
@@ -138,6 +149,7 @@ interface EditorStoreState {
   terrainBrushRadius: number;
   terrainBrushStrength: number;
   terrainBrushLayer: TerrainPaintLayerId;
+  terrainBrushProfile: TerrainBrushProfileOptions;
   terrainFlattenTarget: number | null;
   foliageBrushMode: FoliageBrushMode;
   foliageBrushRadius: number;
@@ -145,6 +157,15 @@ interface EditorStoreState {
   foliageScaleMin: number;
   foliageScaleMax: number;
   foliageSelectedSpecies: string[];
+  foliageCustomGltfUrls: Record<string, string>;
+  waterBrushMode: WaterBrushMode;
+  waterBrushRadius: number;
+  waterElevationMode: WaterElevationMode;
+  waterFixedY: number;
+  waterAutoCarve: boolean;
+  waterCarveDepth: number;
+  waterPaintBankSand: boolean;
+  waterRestoreTerrainOnErase: boolean;
   placementTool: EditorPlacementTool | null;
   continuousPlace: boolean;
 
@@ -199,13 +220,37 @@ interface EditorStoreState {
   setTerrainBrushRadius: (radius: number) => void;
   setTerrainBrushStrength: (strength: number) => void;
   setTerrainBrushLayer: (layer: TerrainPaintLayerId) => void;
+  setTerrainBrushProfile: (patch: Partial<TerrainBrushProfileOptions>) => void;
+  applyTerrainBrushPreset: (preset: TerrainBrushPreset) => void;
   setFoliageBrushMode: (mode: FoliageBrushMode) => void;
   setFoliageBrushRadius: (radius: number) => void;
   setFoliageBrushDensity: (density: number) => void;
   setFoliageScaleRange: (min: number, max: number) => void;
   toggleFoliageSpecies: (speciesId: string) => void;
+  addCustomFoliageModel: (gltfUrl: string) => string | null;
+  removeCustomFoliageModel: (speciesId: string) => void;
   commitFoliageConfig: (foliage: SceneFoliageConfig | undefined) => void;
   clearFoliage: () => void;
+  setWaterBrushMode: (mode: WaterBrushMode) => void;
+  setWaterBrushRadius: (radius: number) => void;
+  setWaterBrushOptions: (patch: {
+    elevationMode?: WaterElevationMode;
+    fixedY?: number;
+    autoCarve?: boolean;
+    carveDepth?: number;
+    paintBankSand?: boolean;
+    restoreTerrainOnErase?: boolean;
+  }) => void;
+  commitWaterEdits: (
+    water: SceneWaterConfig | undefined,
+    terrainEdits?: TerrainEditConfig | undefined
+  ) => void;
+  updateSceneWaterProps: (
+    patch: Partial<
+      Pick<SceneWaterConfig, 'deepColor' | 'shallowColor' | 'opacity' | 'waveScale' | 'blockWalkable'>
+    >
+  ) => void;
+  clearSceneWater: () => void;
   setPlacementTool: (tool: EditorPlacementTool | null) => void;
   setPlacePropKind: (kind: PropKind | null) => void;
   setContinuousPlace: (enabled: boolean) => void;
@@ -303,6 +348,11 @@ interface EditorStoreState {
   ) => void;
   addPortalToScene: (targetSceneId: string, pos: { x: number; y: number; z: number }) => void;
   addTriggerToScene: (eventId: string, pos: { x: number; y: number; z: number }) => void;
+  addLightToScene: (
+    type: SceneLightType,
+    pos: { x: number; y: number; z: number },
+    partial?: Partial<SceneLight>
+  ) => void;
   createQuickDialogueEventForNpc: (npcId: string) => string | null;
   createQuickLuaScriptForNpc: (npcId: string) => string | null;
   paintBattleCell: (col: number, row: number) => void;
@@ -448,6 +498,17 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     terrainBrushRadius: 4.0,
     terrainBrushStrength: 0.55,
     terrainBrushLayer: 'dirt',
+    terrainBrushProfile: {
+      shape: 'dome',
+      falloffCurve: 'smooth',
+      angleDeg: 0,
+      aspect: 1.0,
+      noiseIntensity: 0,
+      noiseScale: 2.2,
+      plateauTopRatio: 0.55,
+      stampMode: false,
+      customMask: null,
+    },
     terrainFlattenTarget: null,
     foliageBrushMode: 'off',
     foliageBrushRadius: 3.5,
@@ -455,6 +516,15 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     foliageScaleMin: 0.75,
     foliageScaleMax: 1.35,
     foliageSelectedSpecies: ['grass_short', 'flower_yellow'],
+    foliageCustomGltfUrls: {},
+    waterBrushMode: 'off',
+    waterBrushRadius: 4.5,
+    waterElevationMode: 'auto_surface',
+    waterFixedY: 0,
+    waterAutoCarve: true,
+    waterCarveDepth: 1.2,
+    waterPaintBankSand: true,
+    waterRestoreTerrainOnErase: true,
     placementTool: null,
     continuousPlace: false,
 
@@ -490,6 +560,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         terrainBrushMode: 'off',
         terrainFlattenTarget: null,
         foliageBrushMode: 'off',
+        waterBrushMode: 'off',
         ...initialIds(cloned),
       });
     },
@@ -678,6 +749,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         walkablePaintTool: paintTool !== 'off' ? 'off' : get().walkablePaintTool,
         terrainBrushMode: paintTool !== 'off' ? 'off' : get().terrainBrushMode,
         foliageBrushMode: paintTool !== 'off' ? 'off' : get().foliageBrushMode,
+        waterBrushMode: paintTool !== 'off' ? 'off' : get().waterBrushMode,
         placementTool: paintTool !== 'off' ? null : get().placementTool,
       }),
     setWalkablePaintTool: (walkablePaintTool) =>
@@ -686,6 +758,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         paintTool: walkablePaintTool !== 'off' ? 'off' : s.paintTool,
         terrainBrushMode: walkablePaintTool !== 'off' ? 'off' : s.terrainBrushMode,
         foliageBrushMode: walkablePaintTool !== 'off' ? 'off' : s.foliageBrushMode,
+        waterBrushMode: walkablePaintTool !== 'off' ? 'off' : s.waterBrushMode,
         placementTool: walkablePaintTool !== 'off' ? null : s.placementTool,
         showWalkableOverlay: walkablePaintTool !== 'off' ? true : s.showWalkableOverlay,
         showColliders: walkablePaintTool !== 'off' ? true : s.showColliders,
@@ -701,19 +774,57 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         paintTool: terrainBrushMode !== 'off' ? 'off' : s.paintTool,
         walkablePaintTool: terrainBrushMode !== 'off' ? 'off' : s.walkablePaintTool,
         foliageBrushMode: terrainBrushMode !== 'off' ? 'off' : s.foliageBrushMode,
+        waterBrushMode: terrainBrushMode !== 'off' ? 'off' : s.waterBrushMode,
         placementTool: terrainBrushMode !== 'off' ? null : s.placementTool,
       })),
     setTerrainBrushRadius: (terrainBrushRadius) =>
-      set({ terrainBrushRadius: Math.max(0.8, Math.min(18, terrainBrushRadius)) }),
+      set({ terrainBrushRadius: Math.max(0.8, Math.min(24, terrainBrushRadius)) }),
     setTerrainBrushStrength: (terrainBrushStrength) =>
       set({ terrainBrushStrength: Math.max(0.1, Math.min(1.0, terrainBrushStrength)) }),
     setTerrainBrushLayer: (terrainBrushLayer) => set({ terrainBrushLayer }),
+    setTerrainBrushProfile: (patch) =>
+      set((s) => ({
+        terrainBrushProfile: {
+          ...s.terrainBrushProfile,
+          ...patch,
+        },
+      })),
+    applyTerrainBrushPreset: (preset) =>
+      set((s) => ({
+        terrainBrushMode:
+          preset.mode ?? (s.terrainBrushMode === 'off' ? 'raise' : s.terrainBrushMode),
+        terrainBrushRadius:
+          typeof preset.radius === 'number'
+            ? Math.max(0.8, Math.min(24, preset.radius))
+            : s.terrainBrushRadius,
+        terrainBrushStrength:
+          typeof preset.strength === 'number'
+            ? Math.max(0.1, Math.min(1.0, preset.strength))
+            : s.terrainBrushStrength,
+        terrainBrushProfile: {
+          shape: preset.shape,
+          falloffCurve: preset.falloffCurve,
+          angleDeg: preset.angleDeg,
+          aspect: preset.aspect,
+          noiseIntensity: preset.noiseIntensity,
+          noiseScale: preset.noiseScale,
+          plateauTopRatio: preset.plateauTopRatio,
+          stampMode: preset.stampMode,
+          customMask: preset.customMask ?? s.terrainBrushProfile.customMask ?? null,
+        },
+        paintTool: 'off',
+        walkablePaintTool: 'off',
+        foliageBrushMode: 'off',
+        waterBrushMode: 'off',
+        placementTool: null,
+      })),
     setFoliageBrushMode: (foliageBrushMode) =>
       set((s) => ({
         foliageBrushMode,
         paintTool: foliageBrushMode !== 'off' ? 'off' : s.paintTool,
         walkablePaintTool: foliageBrushMode !== 'off' ? 'off' : s.walkablePaintTool,
         terrainBrushMode: foliageBrushMode !== 'off' ? 'off' : s.terrainBrushMode,
+        waterBrushMode: foliageBrushMode !== 'off' ? 'off' : s.waterBrushMode,
         placementTool: foliageBrushMode !== 'off' ? null : s.placementTool,
       })),
     setFoliageBrushRadius: (foliageBrushRadius) =>
@@ -735,6 +846,55 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             : [...s.foliageSelectedSpecies, speciesId],
         };
       }),
+    addCustomFoliageModel: (gltfUrl) => {
+      const clean = gltfUrl.trim();
+      if (!clean) return null;
+      const speciesId = makeCustomFoliageSpeciesId(clean);
+      set((s) => ({
+        foliageCustomGltfUrls: {
+          ...s.foliageCustomGltfUrls,
+          [speciesId]: clean,
+        },
+        foliageSelectedSpecies: s.foliageSelectedSpecies.includes(speciesId)
+          ? s.foliageSelectedSpecies
+          : [speciesId],
+      }));
+      return speciesId;
+    },
+    removeCustomFoliageModel: (speciesId) =>
+      set((s) => {
+        const nextUrls = { ...s.foliageCustomGltfUrls };
+        delete nextUrls[speciesId];
+        const remaining = s.foliageSelectedSpecies.filter((id) => id !== speciesId);
+        return {
+          foliageCustomGltfUrls: nextUrls,
+          foliageSelectedSpecies: remaining.length > 0 ? remaining : ['grass_short'],
+        };
+      }),
+    setWaterBrushMode: (waterBrushMode) =>
+      set((s) => ({
+        waterBrushMode,
+        paintTool: waterBrushMode !== 'off' ? 'off' : s.paintTool,
+        walkablePaintTool: waterBrushMode !== 'off' ? 'off' : s.walkablePaintTool,
+        terrainBrushMode: waterBrushMode !== 'off' ? 'off' : s.terrainBrushMode,
+        foliageBrushMode: waterBrushMode !== 'off' ? 'off' : s.foliageBrushMode,
+        placementTool: waterBrushMode !== 'off' ? null : s.placementTool,
+      })),
+    setWaterBrushRadius: (waterBrushRadius) =>
+      set({ waterBrushRadius: Math.max(1.0, Math.min(20, waterBrushRadius)) }),
+    setWaterBrushOptions: (patch) =>
+      set((s) => ({
+        waterElevationMode: patch.elevationMode ?? s.waterElevationMode,
+        waterFixedY: patch.fixedY ?? s.waterFixedY,
+        waterAutoCarve: patch.autoCarve ?? s.waterAutoCarve,
+        waterCarveDepth:
+          patch.carveDepth !== undefined
+            ? Math.max(0.2, Math.min(6.0, patch.carveDepth))
+            : s.waterCarveDepth,
+        waterPaintBankSand: patch.paintBankSand ?? s.waterPaintBankSand,
+        waterRestoreTerrainOnErase:
+          patch.restoreTerrainOnErase ?? s.waterRestoreTerrainOnErase,
+      })),
     setPlacementTool: (placementTool) =>
       set({
         placementTool,
@@ -742,6 +902,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         walkablePaintTool: placementTool ? 'off' : get().walkablePaintTool,
         terrainBrushMode: placementTool ? 'off' : get().terrainBrushMode,
         foliageBrushMode: placementTool ? 'off' : get().foliageBrushMode,
+        waterBrushMode: placementTool ? 'off' : get().waterBrushMode,
       }),
     setPlacePropKind: (kind) =>
       get().setPlacementTool(kind ? { kind: 'prop', propKind: kind } : null),
@@ -842,6 +1003,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
           } else if (target.kind === 'trigger') {
             const item = scene.triggers.find((t) => t.id === target.id);
             if (item) item.position = position;
+          } else if (target.kind === 'light') {
+            const item = (scene.lights ?? []).find((l) => l.id === target.id);
+            if (item) {
+              item.position = position;
+              item.rotation = rotation;
+            }
           } else if (target.kind === 'spawn') {
             scene.spawnPoint = {
               x: position.x,
@@ -901,6 +1068,11 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             }
           } else if (t.kind === 'trigger') {
             const x = scene.triggers.find((tr) => tr.id === t.id);
+            if (x) {
+              x.position = { x: r2(x.position.x + delta.x), y: r2(x.position.y + delta.y), z: r2(x.position.z + delta.z) };
+            }
+          } else if (t.kind === 'light') {
+            const x = (scene.lights ?? []).find((l) => l.id === t.id);
             if (x) {
               x.position = { x: r2(x.position.x + delta.x), y: r2(x.position.y + delta.y), z: r2(x.position.z + delta.z) };
             }
@@ -1040,6 +1212,20 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
               position: offset(src.position),
             });
             created.push({ kind: 'trigger', id: newId });
+          } else if (t.kind === 'light') {
+            const src = (scene.lights ?? []).find((l) => l.id === t.id);
+            if (!src) continue;
+            scene.lights ??= [];
+            const newId = makeEntityId('light');
+            scene.lights.push({
+              ...deepClone(src),
+              id: newId,
+              name: tr('{name} 副本', { name: src.name }),
+              position: offset(src.position),
+              sourceGltfUrl: undefined,
+              sourceNodePath: undefined,
+            });
+            created.push({ kind: 'light', id: newId });
           }
         }
       });
@@ -1099,6 +1285,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             scene.portals = scene.portals.filter((p) => p.id !== t.id);
           } else if (t.kind === 'trigger') {
             scene.triggers = scene.triggers.filter((tr) => tr.id !== t.id);
+          } else if (t.kind === 'light') {
+            scene.lights = (scene.lights ?? []).filter((l) => l.id !== t.id);
           }
         }
       });
@@ -1126,6 +1314,9 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
           if (item) item.label = clean;
         } else if (target.kind === 'trigger') {
           const item = scene.triggers.find((tr) => tr.id === target.id);
+          if (item) item.name = clean;
+        } else if (target.kind === 'light') {
+          const item = (scene.lights ?? []).find((l) => l.id === target.id);
           if (item) item.name = clean;
         }
       });
@@ -1282,6 +1473,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
           strength,
           layer,
           flattenTargetDelta,
+          ...state.terrainBrushProfile,
         });
         if (res.changed || !scene.terrainEdits) {
           if (hasAnyTerrainEdits(edits)) {
@@ -1406,6 +1598,53 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         const scene = draft.scenes.find((s) => s.id === sceneId);
         if (!scene?.foliage) return;
         delete scene.foliage;
+      });
+    },
+
+    commitWaterEdits: (water, terrainEdits) => {
+      const { mod, selectedSceneId, history } = get();
+      const idx = mod.scenes.findIndex((s) => s.id === selectedSceneId);
+      if (idx < 0) return;
+      const nextScenes = mod.scenes.slice();
+      const prevScene = nextScenes[idx];
+      const nextScene = { ...prevScene };
+      if (water && hasAnyPaintedWater(water)) nextScene.water = water;
+      else delete nextScene.water;
+      if (terrainEdits !== undefined) {
+        if (hasAnyTerrainEdits(terrainEdits)) nextScene.terrainEdits = terrainEdits;
+        else delete nextScene.terrainEdits;
+      }
+      nextScenes[idx] = nextScene;
+      const nextMod: ModPackage = { ...mod, scenes: nextScenes };
+      lastCoalesceKey = null;
+      lastCoalesceAt = 0;
+      set({
+        mod: nextMod,
+        dirty: true,
+        history: [...history.slice(-(MAX_UNDO_HISTORY - 1)), mod],
+        future: [],
+      });
+    },
+
+    updateSceneWaterProps: (patch) => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod(
+        (draft) => {
+          const scene = draft.scenes.find((s) => s.id === sceneId);
+          if (!scene?.water) return;
+          Object.assign(scene.water, patch);
+        },
+        true,
+        `water-props:${sceneId}`
+      );
+    },
+
+    clearSceneWater: () => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.water) return;
+        delete scene.water;
       });
     },
 
@@ -1805,6 +2044,44 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         });
       });
       set({ selectedTarget: { kind: 'trigger', id }, selectedTargets: [{ kind: 'trigger', id }] });
+    },
+
+    addLightToScene: (type, pos, partial) => {
+      const id = makeEntityId('light');
+      const sceneId = get().selectedSceneId;
+      const defaultName =
+        type === 'spot'
+          ? tr('聚光灯')
+          : type === 'directional'
+            ? tr('平行补光')
+            : tr('点光源');
+      const elevatedPos = {
+        x: Number(pos.x.toFixed(2)),
+        y: Number((pos.y + (type === 'directional' ? 6 : 2.8)).toFixed(2)),
+        z: Number(pos.z.toFixed(2)),
+      };
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        scene.lights ??= [];
+        scene.lights.push({
+          id,
+          name: defaultName,
+          type,
+          position: elevatedPos,
+          rotation: { x: -Math.PI / 3, y: 0, z: 0 },
+          color: type === 'directional' ? '#fff4dc' : '#ffd89c',
+          intensity: type === 'directional' ? 1.1 : type === 'spot' ? 3.5 : 2.8,
+          distance: type === 'directional' ? 0 : 12,
+          decay: type === 'directional' ? 0 : 1.5,
+          angleDeg: 38,
+          penumbra: 0.35,
+          castShadow: false,
+          enabled: true,
+          ...partial,
+        });
+      });
+      set({ selectedTarget: { kind: 'light', id }, selectedTargets: [{ kind: 'light', id }] });
     },
 
     createQuickDialogueEventForNpc: (npcId) => {

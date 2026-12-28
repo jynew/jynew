@@ -110,6 +110,11 @@ export interface Jyx3StateSdk {
    * world-map model and HUD leader still follow `protagonistId`. Returns false outside a game.
    */
   setPartyOrder: (ids: Array<string | number>) => boolean;
+  /**
+   * Shows or hides a named 3D node (and any NPCs bound to it) inside the given scene
+   * (defaults to the current scene), persisted in save state (`sceneObjectStates`).
+   */
+  setSceneObjectVisible: (objPath: string, visible: boolean, sceneId?: string | number) => void;
 }
 
 export interface Jyx3BattleSdk {
@@ -386,6 +391,8 @@ export interface SceneWeatherOptions {
   particleTexture?: string | string[];
   /** Optional size multiplier for the primary particle layer (default `1`). */
   particleScale?: number;
+  /** Fraction `0–1` of primary particles rendered with `particleTexture` (default `1`; remainder uses procedural shape, e.g. spherical snow). */
+  particleTextureRatio?: number;
   /** Ground-impact effect for the primary particle layer: `'bounce'` (hail), `'ripple'` (rain), `'settle'` (snow). */
   particleGroundEffect?: WeatherGroundEffect;
   /** Optional second layered particle mode (e.g. rain + snow for sleet). */
@@ -396,6 +403,8 @@ export interface SceneWeatherOptions {
   secondaryParticleTexture?: string | string[];
   /** Optional size multiplier for the secondary particle layer (default `1`). */
   secondaryParticleScale?: number;
+  /** Fraction `0–1` of secondary particles rendered with `secondaryParticleTexture` (default `1`). */
+  secondaryParticleTextureRatio?: number;
   /** Ground-impact effect for the secondary particle layer. */
   secondaryParticleGroundEffect?: WeatherGroundEffect;
   /** Optional ground surface overlay texture URL (site path or MOD `assets/...` path), e.g. snow ground texture. */

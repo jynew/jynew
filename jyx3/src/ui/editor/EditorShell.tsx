@@ -565,7 +565,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
       <input
         ref={importJsonInputRef}
         type="file"
-        accept=".json"
+        accept=".json,.zip,.7z"
         onChange={handleImport}
         className="hidden"
       />

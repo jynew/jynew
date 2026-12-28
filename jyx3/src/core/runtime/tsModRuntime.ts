@@ -230,6 +230,8 @@ const SCENE_WEATHER_RANGES: Record<string, [number, number]> = {
   secondaryParticleDensity: [0, 2],
   particleScale: [0.2, 5],
   secondaryParticleScale: [0.2, 5],
+  particleTextureRatio: [0, 1],
+  secondaryParticleTextureRatio: [0, 1],
   groundCover: [0, 1],
   groundTileScale: [0.02, 2],
   fogDensity: [0, 0.05],
@@ -858,6 +860,15 @@ export class TsModRuntime implements CoreHookInvoker {
           this.adapter.setWorldBoat?.(patch && typeof patch === 'object' ? patch : null),
         setPartyOrder: (ids) =>
           Array.isArray(ids) ? (this.adapter.setPartyOrder?.(ids.map((x) => String(x))) ?? false) : false,
+        setSceneObjectVisible: (objPath, visible, sceneId) => {
+          const p = String(objPath ?? '').trim();
+          if (!p) return;
+          this.adapter.setSceneObjectVisible?.(
+            p,
+            Boolean(visible),
+            sceneId !== undefined ? String(sceneId) : undefined
+          );
+        },
       },
       battle: {
         isActive: () => {

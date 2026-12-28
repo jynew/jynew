@@ -82,6 +82,25 @@ function parseQuat(body: string, key: string, fallback: Quat): Quat {
   return [Number(m[1]) || 0, Number(m[2]) || 0, Number(m[3]) || 0, Number(m[4]) || 1];
 }
 
+function decodeUnityYamlString(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed) as string;
+    } catch {
+      return trimmed
+        .slice(1, -1)
+        .replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+        .replace(/\\"/g, '"')
+        .replace(/\\\\/g, '\\');
+    }
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  return trimmed;
+}
+
 function parseUnityYaml(filePath: string): ParsedUnityYaml {
   const txt = fs.readFileSync(filePath, 'utf8');
   const docs = txt.split(/^--- !u!/m);
@@ -92,16 +111,16 @@ function parseUnityYaml(filePath: string): ParsedUnityYaml {
   const obstacles: ParsedObstacle[] = [];
 
   for (const d of docs) {
-    const hm = /^(\d+)\s+&(\d+)( stripped)?\r?\n(\w+):/.exec(d);
+    const hm = /^(\d+)\s+&(-?\d+)( stripped)?\r?\n(\w+):/.exec(d);
     if (!hm) continue;
     const [, , id, strippedTag, type] = hm;
     const stripped = Boolean(strippedTag);
 
-    const piId = /m_PrefabInstance:\s*\{fileID:\s*(\d+)\}/.exec(d)?.[1];
-    const corrM = /m_CorrespondingSourceObject:\s*\{fileID:\s*(\d+)(?:,\s*guid:\s*([a-f0-9]+))?/.exec(d);
+    const piId = /m_PrefabInstance:\s*\{fileID:\s*(-?\d+)\}/.exec(d)?.[1];
+    const corrM = /m_CorrespondingSourceObject:\s*\{fileID:\s*(-?\d+)(?:,\s*guid:\s*([a-f0-9]+))?/.exec(d);
 
     if (type === 'GameObject') {
-      const name = /m_Name:\s*(.*)/.exec(d)?.[1]?.trim() ?? '';
+      const name = decodeUnityYamlString(/m_Name:\s*(.*)/.exec(d)?.[1] ?? '');
       const active = (/m_IsActive:\s*(\d)/.exec(d)?.[1] ?? '1') === '1';
       gameObjects.set(id, {
         id,
@@ -113,8 +132,8 @@ function parseUnityYaml(filePath: string): ParsedUnityYaml {
         stripped,
       });
     } else if (type === 'Transform') {
-      const gid = /m_GameObject:\s*\{fileID:\s*(\d+)\}/.exec(d)?.[1];
-      const fatherId = /m_Father:\s*\{fileID:\s*(\d+)\}/.exec(d)?.[1];
+      const gid = /m_GameObject:\s*\{fileID:\s*(-?\d+)\}/.exec(d)?.[1];
+      const fatherId = /m_Father:\s*\{fileID:\s*(-?\d+)\}/.exec(d)?.[1];
       const tf: ParsedTransform = {
         id,
         gid,
@@ -130,11 +149,11 @@ function parseUnityYaml(filePath: string): ParsedUnityYaml {
       transforms.set(id, tf);
       if (gid) tfByGo.set(gid, tf);
     } else if (type === 'PrefabInstance') {
-      const parentTfId = /m_TransformParent:\s*\{fileID:\s*(\d+)\}/.exec(d)?.[1];
+      const parentTfId = /m_TransformParent:\s*\{fileID:\s*(-?\d+)\}/.exec(d)?.[1];
       const sourceGuid = /m_SourcePrefab:\s*\{[^}]*guid:\s*([a-f0-9]+)/.exec(d)?.[1];
       const modifications: ParsedPrefabInstance['modifications'] = [];
       const modRe =
-        /- target:\s*\{fileID:\s*(\d+)[^}]*\}\r?\n\s*propertyPath:\s*(.+)\r?\n\s*value:\s*(.*)/g;
+        /- target:\s*\{fileID:\s*(-?\d+)[^}]*\}\r?\n\s*propertyPath:\s*(.+)\r?\n\s*value:\s*(.*)/g;
       for (const m of d.matchAll(modRe)) {
         modifications.push({
           targetFileId: m[1],
@@ -144,7 +163,7 @@ function parseUnityYaml(filePath: string): ParsedUnityYaml {
       }
       const removedComponents: string[] = [];
       const remBlock = /m_RemovedComponents:\s*([\s\S]*?)(?:\r?\n\s*m_SourcePrefab:|$)/.exec(d)?.[1] ?? '';
-      for (const rm of remBlock.matchAll(/fileID:\s*(\d+)/g)) {
+      for (const rm of remBlock.matchAll(/fileID:\s*(-?\d+)/g)) {
         removedComponents.push(rm[1]);
       }
       prefabInstances.set(id, {
@@ -155,7 +174,7 @@ function parseUnityYaml(filePath: string): ParsedUnityYaml {
         modifications,
       });
     } else if (type === 'NavMeshObstacle') {
-      const gid = /m_GameObject:\s*\{fileID:\s*(\d+)\}/.exec(d)?.[1];
+      const gid = /m_GameObject:\s*\{fileID:\s*(-?\d+)\}/.exec(d)?.[1];
       if (!gid) continue;
       const enabled = (/m_Enabled:\s*(\d)/.exec(d)?.[1] ?? '1') === '1';
       const carve = (/m_Carve:\s*(\d)/.exec(d)?.[1] ?? '0') === '1';
@@ -330,7 +349,7 @@ function main(): void {
       ) => {
         for (const mod of mods) {
           if (mod.targetFileId === targetGoId) {
-            if (mod.propertyPath === 'm_Name') curGoName = mod.value;
+            if (mod.propertyPath === 'm_Name') curGoName = decodeUnityYamlString(mod.value);
             else if (mod.propertyPath === 'm_IsActive') curActive = mod.value !== '0';
           } else if (mod.targetFileId === targetTfId) {
             const v = Number(mod.value);
@@ -384,7 +403,7 @@ function main(): void {
           const pScl: Vec3 = [...pSrcTf.scl];
           for (const mod of pi.modifications) {
             if (mod.targetFileId === pSrcGo?.id) {
-              if (mod.propertyPath === 'm_Name') pName = mod.value;
+              if (mod.propertyPath === 'm_Name') pName = decodeUnityYamlString(mod.value);
               else if (mod.propertyPath === 'm_IsActive') pAct = mod.value !== '0';
             } else if (mod.targetFileId === pSrcTf.id) {
               const v = Number(mod.value);
@@ -437,7 +456,7 @@ function main(): void {
           if (spi) {
             for (const mod of spi.modifications) {
               if (origGo && mod.targetFileId === origGo.id) {
-                if (mod.propertyPath === 'm_Name') sName = mod.value;
+                if (mod.propertyPath === 'm_Name') sName = decodeUnityYamlString(mod.value);
                 else if (mod.propertyPath === 'm_IsActive') sAct = mod.value !== '0';
               } else if (origTf && mod.targetFileId === origTf.id) {
                 const v = Number(mod.value);
@@ -555,7 +574,7 @@ function main(): void {
           const pScl: Vec3 = [...pSrcTf.scl];
           for (const mod of pi.modifications) {
             if (mod.targetFileId === pSrcGo?.id) {
-              if (mod.propertyPath === 'm_Name') pName = mod.value;
+              if (mod.propertyPath === 'm_Name') pName = decodeUnityYamlString(mod.value);
               else if (mod.propertyPath === 'm_IsActive') pAct = mod.value !== '0';
             } else if (mod.targetFileId === pSrcTf.id) {
               const v = Number(mod.value);
@@ -595,6 +614,27 @@ function main(): void {
               sPos[0] = origTf.pos[0]; sPos[1] = origTf.pos[1]; sPos[2] = origTf.pos[2];
               sRot[0] = origTf.rot[0]; sRot[1] = origTf.rot[1]; sRot[2] = origTf.rot[2]; sRot[3] = origTf.rot[3];
               sScl[0] = origTf.scl[0]; sScl[1] = origTf.scl[1]; sScl[2] = origTf.scl[2];
+            }
+            if (spi) {
+              for (const mod of spi.modifications) {
+                if (origGo && mod.targetFileId === origGo.id) {
+                  if (mod.propertyPath === 'm_Name') sName = decodeUnityYamlString(mod.value);
+                  else if (mod.propertyPath === 'm_IsActive') sAct = mod.value !== '0';
+                } else if (origTf && mod.targetFileId === origTf.id) {
+                  const v = Number(mod.value);
+                  if (!Number.isFinite(v)) continue;
+                  if (mod.propertyPath === 'm_LocalPosition.x') sPos[0] = v;
+                  else if (mod.propertyPath === 'm_LocalPosition.y') sPos[1] = v;
+                  else if (mod.propertyPath === 'm_LocalPosition.z') sPos[2] = v;
+                  else if (mod.propertyPath === 'm_LocalRotation.x') sRot[0] = v;
+                  else if (mod.propertyPath === 'm_LocalRotation.y') sRot[1] = v;
+                  else if (mod.propertyPath === 'm_LocalRotation.z') sRot[2] = v;
+                  else if (mod.propertyPath === 'm_LocalRotation.w') sRot[3] = v;
+                  else if (mod.propertyPath === 'm_LocalScale.x') sScl[0] = v;
+                  else if (mod.propertyPath === 'm_LocalScale.y') sScl[1] = v;
+                  else if (mod.propertyPath === 'm_LocalScale.z') sScl[2] = v;
+                }
+              }
             }
             curSceneTf = spi?.parentTfId ? unityData.transforms.get(spi.parentTfId) : undefined;
           } else {
@@ -654,10 +694,25 @@ function main(): void {
       }
     }
 
-    extracted.sort((a, b) => a.nodePath.localeCompare(b.nodePath));
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    // Merge with any pre-existing obstacles not present in YAML (e.g. hand-patched static door leaves like 49_yaowangzhuang Door_02 (1)),
+    // while upgrading any legacy quoted "\uXXXX" paths to clean UTF-8.
+    const existingList: Jyx2NavObstacleMeta[] = Array.isArray(meta.navObstacles) ? meta.navObstacles : [];
+    const seenPaths = new Set(extracted.map((e) => e.nodePath));
+    for (const prev of existingList) {
+      if (!prev || typeof prev.nodePath !== 'string') continue;
+      const cleanPath = prev.nodePath
+        .split('/')
+        .map((seg) => decodeUnityYamlString(seg))
+        .join('/');
+      if (!seenPaths.has(cleanPath)) {
+        seenPaths.add(cleanPath);
+        extracted.push({ ...prev, nodePath: cleanPath });
+      }
+    }
+    extracted.sort((a, b) => a.nodePath.localeCompare(b.nodePath));
     meta.navObstacles = extracted;
-    fs.writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
+    fs.writeFileSync(metaPath, JSON.stringify(meta), 'utf8');
     if (extracted.length > 0) {
       updatedScenes++;
       totalObstacles += extracted.length;

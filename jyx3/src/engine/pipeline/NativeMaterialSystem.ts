@@ -1708,13 +1708,17 @@ export function applyNativeWuxiaMaterials(
           replacement = gm;
         }
       } else if (kind === 'billboard') {
+        const rawEmissiveIntensity =
+          typeof std.emissiveIntensity === 'number' && Number.isFinite(std.emissiveIntensity)
+            ? std.emissiveIntensity
+            : 1.0;
         const bm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: 1.0,
+          emissiveIntensity: rawEmissiveIntensity,
           side: THREE.DoubleSide,
           transparent: false,
           alphaTest: Math.max(0.42, alphaTest || 0.45),
@@ -1735,13 +1739,23 @@ export function applyNativeWuxiaMaterials(
         // alpha-cutout Lambert shader used for foliage AND rigid furniture/architecture (beds,
         // doors, cabinets, houses, bridges, stairs, railings, pots).
         const isFoliageLeaf = isFoliageLeafMaterial(std.name);
+        const rawEmissiveIntensity =
+          typeof std.emissiveIntensity === 'number' && Number.isFinite(std.emissiveIntensity)
+            ? std.emissiveIntensity
+            : 1.0;
+        const effectiveEmissiveIntensity =
+          Math.abs(rawEmissiveIntensity - 1.0) > 1e-3
+            ? rawEmissiveIntensity
+            : hasBrightEmission(emissive)
+              ? 1.15
+              : 1.0;
         const lm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 1.0,
+          emissiveIntensity: effectiveEmissiveIntensity,
           side: THREE.DoubleSide,
           transparent: false,
           alphaTest: isFoliageLeaf ? (std.name === 'Tree_09_2' ? 0.59 : 0.32) : Math.max(0.36, alphaTest || 0.44),
@@ -1763,13 +1777,23 @@ export function applyNativeWuxiaMaterials(
         replacement = lm;
       } else if (kind === 'mktoon') {
         const isCutout = alphaTest > 0.01;
+        const rawEmissiveIntensity =
+          typeof std.emissiveIntensity === 'number' && Number.isFinite(std.emissiveIntensity)
+            ? std.emissiveIntensity
+            : 1.0;
+        const effectiveEmissiveIntensity =
+          Math.abs(rawEmissiveIntensity - 1.0) > 1e-3
+            ? rawEmissiveIntensity
+            : hasBrightEmission(emissive)
+              ? 1.15
+              : 1.0;
         const mkm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 1.0,
+          emissiveIntensity: effectiveEmissiveIntensity,
           side: isCutout ? THREE.DoubleSide : side,
           transparent: !isCutout && transparent,
           depthWrite: !(!isCutout && transparent),
@@ -1794,6 +1818,16 @@ export function applyNativeWuxiaMaterials(
         replacement = mkm;
       } else if (kind === 'character' || kind === 'bigmap_items' || kind === 'scenesuf') {
         const isCutout = alphaTest > 0.01;
+        const rawEmissiveIntensity =
+          typeof std.emissiveIntensity === 'number' && Number.isFinite(std.emissiveIntensity)
+            ? std.emissiveIntensity
+            : 1.0;
+        const effectiveEmissiveIntensity =
+          Math.abs(rawEmissiveIntensity - 1.0) > 1e-3
+            ? rawEmissiveIntensity
+            : hasBrightEmission(emissive)
+              ? 1.15
+              : 1.0;
         const cm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
@@ -1803,7 +1837,7 @@ export function applyNativeWuxiaMaterials(
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 1.0,
+          emissiveIntensity: effectiveEmissiveIntensity,
           side: isCutout ? THREE.DoubleSide : side,
           transparent: !isCutout && transparent,
           depthWrite: !(!isCutout && transparent),
@@ -1827,13 +1861,23 @@ export function applyNativeWuxiaMaterials(
         replacement = cm;
       } else {
         const isCutout = alphaTest > 0.01;
+        const rawEmissiveIntensity =
+          typeof std.emissiveIntensity === 'number' && Number.isFinite(std.emissiveIntensity)
+            ? std.emissiveIntensity
+            : 1.0;
+        const effectiveEmissiveIntensity =
+          Math.abs(rawEmissiveIntensity - 1.0) > 1e-3
+            ? rawEmissiveIntensity
+            : hasBrightEmission(emissive)
+              ? 1.15
+              : 1.0;
         const pm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
           color,
           emissive,
           emissiveMap,
-          emissiveIntensity: hasBrightEmission(emissive) ? 1.15 : 1.0,
+          emissiveIntensity: effectiveEmissiveIntensity,
           side: isCutout ? THREE.DoubleSide : side,
           transparent: !isCutout && transparent,
           depthWrite: !(!isCutout && transparent),
@@ -2010,4 +2054,81 @@ export function collectGroundFoliageMaterials(root: THREE.Object3D): THREE.Mater
 
 function hasBrightEmission(em: THREE.Color): boolean {
   return em.r + em.g + em.b > 0.35;
+}
+
+/**
+ * Applies non-destructive colorTint / emissive / emissiveIntensity overrides to a prop or GLB node
+ * in-place, cloning shared cached materials before mutating and backing up original values so
+ * clearing overrides restores the model's exact original appearance with zero reload flash.
+ */
+export function applyPropMaterialOverrides(
+  root: THREE.Object3D,
+  opts: { colorTint?: string; emissive?: string; emissiveIntensity?: number }
+): void {
+  const hasTint = Boolean(opts.colorTint?.trim());
+  const hasEmissive = Boolean(opts.emissive?.trim());
+  const hasIntensity =
+    typeof opts.emissiveIntensity === 'number' && Number.isFinite(opts.emissiveIntensity);
+
+  const tintColor = hasTint ? new THREE.Color(opts.colorTint!) : null;
+  const emissiveColor = hasEmissive ? new THREE.Color(opts.emissive!) : null;
+
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material || mesh.userData?.isJyx2Outline) return;
+
+    const processMat = (rawMat: THREE.Material): THREE.Material => {
+      const m = rawMat as THREE.MeshLambertMaterial;
+      if (!m || (!m.color && !m.emissive)) return rawMat;
+
+      // Skip cloning untouched materials when no overrides are active
+      if (!hasTint && !hasEmissive && !hasIntensity && !m.userData?._jyx3OrigMat) {
+        return rawMat;
+      }
+
+      let target = m;
+      if (target.userData?._sharedCachedMaterial) {
+        target = target.clone();
+        target.userData = { ...m.userData, _sharedCachedMaterial: false };
+      }
+
+      if (!target.userData._jyx3OrigMat) {
+        target.userData._jyx3OrigMat = {
+          color: target.color ? target.color.clone() : null,
+          emissive: target.emissive ? target.emissive.clone() : null,
+          emissiveIntensity:
+            typeof target.emissiveIntensity === 'number' ? target.emissiveIntensity : 1.0,
+        };
+      }
+      const orig = target.userData._jyx3OrigMat as {
+        color: THREE.Color | null;
+        emissive: THREE.Color | null;
+        emissiveIntensity: number;
+      };
+
+      if (target.color && orig.color) {
+        target.color.copy(orig.color);
+        if (tintColor) target.color.multiply(tintColor);
+      }
+      if (target.emissive && orig.emissive) {
+        if (emissiveColor) {
+          target.emissive.copy(emissiveColor);
+        } else {
+          target.emissive.copy(orig.emissive);
+        }
+        if (hasIntensity) {
+          target.emissiveIntensity = Math.max(0, Math.min(20, opts.emissiveIntensity!));
+        } else if (emissiveColor) {
+          target.emissiveIntensity = Math.max(1.0, orig.emissiveIntensity);
+        } else {
+          target.emissiveIntensity = orig.emissiveIntensity;
+        }
+      }
+      return target;
+    };
+
+    mesh.material = Array.isArray(mesh.material)
+      ? mesh.material.map(processMat)
+      : processMat(mesh.material);
+  });
 }

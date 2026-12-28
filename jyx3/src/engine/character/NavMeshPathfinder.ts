@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import type { WalkableAreaConfig } from '../../core/schema/modSchema';
+import {
+  hasAnyPaintedWater,
+  isPointInPaintedWater,
+} from '../../core/editor/waterBrush';
+import type { SceneWaterConfig, WalkableAreaConfig } from '../../core/schema/modSchema';
 import type { Jyx2NavObstacleMeta } from '../core/types';
 
 export interface VacatedNavOpening {
@@ -119,11 +123,14 @@ export class NavMeshPathfinder {
   public readonly cellSize: number;
   public readonly tris: NavTriangle[] = [];
   private readonly grid = new Map<string, number[]>();
+  private readonly stitchedPortals = new Map<string, [[number, number, number], [number, number, number]]>();
   private readonly obstacles: RuntimeNavObstacle[] = [];
   private dynamicObstacles: RuntimeNavObstacle[] = [];
   private characterObstacles: RuntimeNavObstacle[] = [];
   private vacatedOpenings: VacatedNavOpening[] = [];
   private walkableOverrides: WalkableAreaConfig | null = null;
+  private paintedWater: SceneWaterConfig | null = null;
+  private hasBlockingWater = false;
   private baseGroundBounds: { halfSize: number; defaultY: number } | null = null;
   private floorHeightSampler: ((x: number, refY: number, z: number) => number | null) | null = null;
   private hasManualWalkableCells = false;
@@ -145,7 +152,15 @@ export class NavMeshPathfinder {
     const v = nav.vertices;
     const idx = nav.indices;
     const areas = nav.areas;
-    const edgeOwners = new Map<string, number>();
+    const edgeOwners = new Map<
+      string,
+      {
+        triIdx: number;
+        p0: [number, number, number];
+        p1: [number, number, number];
+        shared: boolean;
+      }
+    >();
 
     // Quantize vertices to 2cm grid so shared seams match robustly
     const vertKey = (vx: number, vz: number) =>
@@ -199,21 +214,139 @@ export class NavMeshPathfinder {
       const ka = vertKey(ax, az);
       const kb = vertKey(bx, bz);
       const kc = vertKey(cx, cz);
-      const edges: Array<[string, string]> = [
-        [ka, kb],
-        [kb, kc],
-        [kc, ka],
+      const edges: Array<[string, string, [number, number, number], [number, number, number]]> = [
+        [ka, kb, [ax, ay, az], [bx, by, bz]],
+        [kb, kc, [bx, by, bz], [cx, cy, cz]],
+        [kc, ka, [cx, cy, cz], [ax, ay, az]],
       ];
-      for (const [u, w] of edges) {
+      for (const [u, w, p0, p1] of edges) {
         if (u === w) continue;
         const ek = u < w ? `${u}|${w}` : `${w}|${u}`;
         const prev = edgeOwners.get(ek);
         if (prev === undefined) {
-          edgeOwners.set(ek, triIdx);
-        } else if (prev !== triIdx) {
-          if (!tri.neighbors.includes(prev)) tri.neighbors.push(prev);
-          const prevTri = this.tris[prev];
+          edgeOwners.set(ek, { triIdx, p0, p1, shared: false });
+        } else if (prev.triIdx !== triIdx) {
+          prev.shared = true;
+          if (!tri.neighbors.includes(prev.triIdx)) tri.neighbors.push(prev.triIdx);
+          const prevTri = this.tris[prev.triIdx];
           if (!prevTri.neighbors.includes(triIdx)) prevTri.neighbors.push(triIdx);
+        }
+      }
+    }
+
+    // Stitch collinear T-junction boundary edges (e.g. Unity Recast tile seams at x=0)
+    // using a spatial hash so neighbor stitching stays O(N).
+    const boundaryEdges: Array<{
+      triIdx: number;
+      p0: [number, number, number];
+      p1: [number, number, number];
+      minX: number;
+      maxX: number;
+      minZ: number;
+      maxZ: number;
+      dirX: number;
+      dirZ: number;
+      len: number;
+    }> = [];
+    const edgeBuckets = new Map<string, number[]>();
+    const edgeCellSize = Math.max(2, cellSize * 0.5);
+
+    for (const entry of edgeOwners.values()) {
+      if (entry.shared) continue;
+      const dx = entry.p1[0] - entry.p0[0];
+      const dz = entry.p1[2] - entry.p0[2];
+      const len = Math.hypot(dx, dz);
+      if (len < 0.05) continue;
+      const bIdx = boundaryEdges.length;
+      const minX = Math.min(entry.p0[0], entry.p1[0]) - 0.06;
+      const maxX = Math.max(entry.p0[0], entry.p1[0]) + 0.06;
+      const minZ = Math.min(entry.p0[2], entry.p1[2]) - 0.06;
+      const maxZ = Math.max(entry.p0[2], entry.p1[2]) + 0.06;
+      boundaryEdges.push({
+        triIdx: entry.triIdx,
+        p0: entry.p0,
+        p1: entry.p1,
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+        dirX: dx / len,
+        dirZ: dz / len,
+        len,
+      });
+      const bx0 = Math.floor(minX / edgeCellSize);
+      const bx1 = Math.floor(maxX / edgeCellSize);
+      const bz0 = Math.floor(minZ / edgeCellSize);
+      const bz1 = Math.floor(maxZ / edgeCellSize);
+      for (let bx = bx0; bx <= bx1; bx++) {
+        for (let bz = bz0; bz <= bz1; bz++) {
+          const bk = `${bx},${bz}`;
+          let arr = edgeBuckets.get(bk);
+          if (!arr) {
+            arr = [];
+            edgeBuckets.set(bk, arr);
+          }
+          arr.push(bIdx);
+        }
+      }
+    }
+
+    const checkedPairs = new Set<string>();
+    for (const bucket of edgeBuckets.values()) {
+      if (bucket.length < 2) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const ea = boundaryEdges[bucket[i]];
+        for (let j = i + 1; j < bucket.length; j++) {
+          const eb = boundaryEdges[bucket[j]];
+          if (ea.triIdx === eb.triIdx) continue;
+          const pairKey = ea.triIdx < eb.triIdx ? `${ea.triIdx}:${eb.triIdx}` : `${eb.triIdx}:${ea.triIdx}`;
+          if (checkedPairs.has(pairKey)) continue;
+          if (ea.maxX < eb.minX || eb.maxX < ea.minX || ea.maxZ < eb.minZ || eb.maxZ < ea.minZ) {
+            continue;
+          }
+          // Collinearity check
+          const cross = Math.abs(ea.dirX * eb.dirZ - ea.dirZ * eb.dirX);
+          if (cross > 0.05) continue;
+          const offX = eb.p0[0] - ea.p0[0];
+          const offZ = eb.p0[2] - ea.p0[2];
+          const perpDist = Math.abs(offX * ea.dirZ - offZ * ea.dirX);
+          if (perpDist > 0.06) continue;
+          const t0 = offX * ea.dirX + offZ * ea.dirZ;
+          const t1 = (eb.p1[0] - ea.p0[0]) * ea.dirX + (eb.p1[2] - ea.p0[2]) * ea.dirZ;
+          const ovLo = Math.max(0, Math.min(t0, t1));
+          const ovHi = Math.min(ea.len, Math.max(t0, t1));
+          if (ovHi - ovLo < 0.05) continue;
+          // Vertical continuity check at overlap midpoint
+          const midFracA = (ovLo + ovHi) * 0.5 / ea.len;
+          const midYA = ea.p0[1] + (ea.p1[1] - ea.p0[1]) * midFracA;
+          const midXA = ea.p0[0] + ea.dirX * (ovLo + ovHi) * 0.5;
+          const midZA = ea.p0[2] + ea.dirZ * (ovLo + ovHi) * 0.5;
+          const midFracB = Math.max(
+            0,
+            Math.min(1, ((midXA - eb.p0[0]) * eb.dirX + (midZA - eb.p0[2]) * eb.dirZ) / eb.len)
+          );
+          const midYB = eb.p0[1] + (eb.p1[1] - eb.p0[1]) * midFracB;
+          if (Math.abs(midYA - midYB) > 0.45) continue;
+
+          checkedPairs.add(pairKey);
+          const triA = this.tris[ea.triIdx];
+          const triB = this.tris[eb.triIdx];
+          if (!triA.neighbors.includes(eb.triIdx)) triA.neighbors.push(eb.triIdx);
+          if (!triB.neighbors.includes(ea.triIdx)) triB.neighbors.push(ea.triIdx);
+
+          const loFrac = ovLo / ea.len;
+          const hiFrac = ovHi / ea.len;
+          const pLo: [number, number, number] = [
+            ea.p0[0] + ea.dirX * ovLo,
+            ea.p0[1] + (ea.p1[1] - ea.p0[1]) * loFrac,
+            ea.p0[2] + ea.dirZ * ovLo,
+          ];
+          const pHi: [number, number, number] = [
+            ea.p0[0] + ea.dirX * ovHi,
+            ea.p0[1] + (ea.p1[1] - ea.p0[1]) * hiFrac,
+            ea.p0[2] + ea.dirZ * ovHi,
+          ];
+          this.stitchedPortals.set(pairKey, [pLo, pHi]);
         }
       }
     }
@@ -258,6 +391,28 @@ export class NavMeshPathfinder {
     return this.walkableOverrides;
   }
 
+  public setPaintedWater(water: SceneWaterConfig | null | undefined): void {
+    this.paintedWater = water ?? null;
+    this.hasBlockingWater = Boolean(
+      water && water.blockWalkable !== false && hasAnyPaintedWater(water)
+    );
+  }
+
+  public getPaintedWater(): SceneWaterConfig | null {
+    return this.paintedWater;
+  }
+
+  public isBlockedByPaintedWater(
+    x: number,
+    z: number,
+    areaMask = NAV_AREA_NORMAL
+  ): boolean {
+    if (!this.hasBlockingWater || !this.paintedWater) return false;
+    // Boating / swimming mode (`NAV_AREA_WATER` bit 3) is allowed over water
+    if ((areaMask & (1 << 3)) !== 0) return false;
+    return isPointInPaintedWater(this.paintedWater, x, z);
+  }
+
   public setDynamicObstacles(
     obstacles: Jyx2NavObstacleMeta[],
     vacatedOpenings: VacatedNavOpening[] = []
@@ -300,7 +455,8 @@ export class NavMeshPathfinder {
       this.dynamicObstacles.length > 0 ||
       this.vacatedOpenings.length > 0 ||
       this.hasManualWalkableCells ||
-      this.hasManualBlockedCells
+      this.hasManualBlockedCells ||
+      this.hasBlockingWater
     );
   }
 
@@ -413,6 +569,10 @@ export class NavMeshPathfinder {
   ): { inside: boolean; y: number; triIdx: number } {
     const manualOv = this.getManualCellOverride(x, z);
     if (manualOv === 'blocked') {
+      return { inside: false, y: refY ?? 0, triIdx: -1 };
+    }
+    // Painted water blocks land movement unless manually marked walkable (e.g. a bridge) or boating
+    if (manualOv !== 'walkable' && this.isBlockedByPaintedWater(x, z, areaMask)) {
       return { inside: false, y: refY ?? 0, triIdx: -1 };
     }
     if (!ignoreObstacles && this.isBlockedByObstacle(x, z, refY)) {
@@ -844,7 +1004,29 @@ export class NavMeshPathfinder {
     return { moved: false, x: curPos.x, y: curPos.y, z: curPos.z };
   }
 
-  private hasSharedPortalClearance(aIdx: number, bIdx: number): boolean {
+  private isSegmentClearOfObstacles(
+    ax: number,
+    az: number,
+    ay: number,
+    bx: number,
+    bz: number,
+    by: number
+  ): boolean {
+    const dist = Math.hypot(bx - ax, bz - az);
+    const steps = Math.max(1, Math.min(32, Math.ceil(dist / 0.25)));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (this.isBlockedByObstacle(ax + (bx - ax) * t, az + (bz - az) * t, ay + (by - ay) * t)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private getPortalSegment(
+    aIdx: number,
+    bIdx: number
+  ): [[number, number, number], [number, number, number]] | null {
     const a = this.tris[aIdx];
     const b = this.tris[bIdx];
     const vertsA: Array<[number, number, number]> = [
@@ -866,19 +1048,42 @@ export class NavMeshPathfinder {
         }
       }
     }
-    if (shared.length < 2) {
+    if (shared.length >= 2) {
+      return [shared[0], shared[1]];
+    }
+    const pairKey = aIdx < bIdx ? `${aIdx}:${bIdx}` : `${bIdx}:${aIdx}`;
+    return this.stitchedPortals.get(pairKey) ?? null;
+  }
+
+  private hasSharedPortalClearance(aIdx: number, bIdx: number): boolean {
+    const a = this.tris[aIdx];
+    const b = this.tris[bIdx];
+    const aCentBlocked = this.isBlockedByObstacle(a.centX, a.centZ, a.centY);
+    const bCentBlocked = this.isBlockedByObstacle(b.centX, b.centZ, b.centY);
+    const portal = this.getPortalSegment(aIdx, bIdx);
+    if (!portal) {
       const mx = (a.centX + b.centX) * 0.5;
       const my = (a.centY + b.centY) * 0.5;
       const mz = (a.centZ + b.centZ) * 0.5;
-      return !this.isBlockedByObstacle(mx, mz, my);
+      if (this.isBlockedByObstacle(mx, mz, my)) return false;
+      if (!aCentBlocked && !bCentBlocked) {
+        return this.isSegmentClearOfObstacles(a.centX, a.centZ, a.centY, b.centX, b.centZ, b.centY);
+      }
+      return true;
     }
-    const p0 = shared[0];
-    const p1 = shared[1];
+    const [p0, p1] = portal;
     for (const t of [0.25, 0.5, 0.75]) {
       const px = p0[0] + (p1[0] - p0[0]) * t;
       const py = p0[1] + (p1[1] - p0[1]) * t;
       const pz = p0[2] + (p1[2] - p0[2]) * t;
-      if (!this.isBlockedByObstacle(px, pz, py)) return true;
+      if (this.isBlockedByObstacle(px, pz, py)) continue;
+      if (!aCentBlocked && !this.isSegmentClearOfObstacles(a.centX, a.centZ, a.centY, px, pz, py)) {
+        continue;
+      }
+      if (!bCentBlocked && !this.isSegmentClearOfObstacles(px, pz, py, b.centX, b.centZ, b.centY)) {
+        continue;
+      }
+      return true;
     }
     return false;
   }
@@ -1106,7 +1311,16 @@ export class NavMeshPathfinder {
     areaMask = NAV_AREA_NORMAL
   ): THREE.Vector3[] {
     if (this.isEmpty) return [goal.clone()];
-    if (this.hasDynamicWalkableEdits()) {
+    // Only fall back to coarse grid A* when NavMesh triangles are absent or extended/carved
+    // by vacated openings or manual walkable overrides. Pure dynamic obstacles (e.g. chests/props
+    // embedded in an indoor NavMesh) stay on exact triangle A* so narrow doorways stay passable.
+    const requiresHybridGrid =
+      this.tris.length === 0 ||
+      this.vacatedOpenings.length > 0 ||
+      this.hasManualWalkableCells ||
+      this.hasManualBlockedCells ||
+      this.hasBlockingWater;
+    if (requiresHybridGrid) {
       return this.findPathOnHybridGrid(start, goal, Math.min(maxExpansions, 3500), areaMask);
     }
 
@@ -1125,6 +1339,7 @@ export class NavMeshPathfinder {
 
     const hasActiveObstacles =
       this.obstacles.some((o) => o.active && o.carve) ||
+      this.dynamicObstacles.some((o) => o.active && o.carve) ||
       this.characterObstacles.length > 0;
     const startIdx = startSnap.triIdx;
     const goalIdx = goalSnap.triIdx;
@@ -1228,11 +1443,26 @@ export class NavMeshPathfinder {
     triChain.reverse();
 
     const rawWaypoints: THREE.Vector3[] = [];
+    let prevTriIdx = startIdx;
     for (const ti of triChain) {
+      const portal = this.getPortalSegment(prevTriIdx, ti);
+      if (portal) {
+        const [p0, p1] = portal;
+        for (const frac of [0.5, 0.25, 0.75]) {
+          const px = p0[0] + (p1[0] - p0[0]) * frac;
+          const py = p0[1] + (p1[1] - p0[1]) * frac;
+          const pz = p0[2] + (p1[2] - p0[2]) * frac;
+          if (!this.isBlockedByObstacle(px, pz, py)) {
+            rawWaypoints.push(new THREE.Vector3(px, py, pz));
+            break;
+          }
+        }
+      }
       const t = this.tris[ti];
       if (!this.isBlockedByObstacle(t.centX, t.centZ, t.centY)) {
         rawWaypoints.push(new THREE.Vector3(t.centX, t.centY, t.centZ));
       }
+      prevTriIdx = ti;
     }
 
     if (reached === goalIdx) {
@@ -1261,12 +1491,20 @@ export class NavMeshPathfinder {
     let anchor = start.clone();
     let idxCursor = 0;
     while (idxCursor < rawWaypoints.length) {
-      let furthest = idxCursor;
-      for (let probe = Math.min(rawWaypoints.length - 1, idxCursor + 12); probe > idxCursor; probe--) {
+      let furthest = -1;
+      for (let probe = Math.min(rawWaypoints.length - 1, idxCursor + 24); probe >= idxCursor; probe--) {
         if (this.hasLineOfSight(anchor, rawWaypoints[probe], areaMask)) {
           furthest = probe;
           break;
         }
+      }
+      if (furthest < 0) {
+        // Obstacle cuts directly across the triangle interior — stop cleanly in front of the obstacle
+        const clipped = this.maxWalkablePointAlongRay(anchor, rawWaypoints[idxCursor], areaMask);
+        if (clipped && Math.hypot(clipped.x - anchor.x, clipped.z - anchor.z) > 0.15) {
+          smoothed.push(clipped);
+        }
+        break;
       }
       const nextPt = rawWaypoints[furthest];
       smoothed.push(nextPt);

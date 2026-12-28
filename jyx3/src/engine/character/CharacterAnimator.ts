@@ -95,16 +95,15 @@ export async function loadNativeCharacter(
 ): Promise<AnimatedCharacterHandle> {
   const profile = getModelProfile(modelUrl);
   const model = profile?.motionRig ?? jyx2ModelName(modelUrl);
-  // In exploration scenes, do NOT block character GLB visibility on the 3.7 MB motion.bin download;
-  // mount the character immediately and hot-attach the JYX2 motion bank when it arrives.
+  // Never block character GLB visibility on the 3.7 MB motion.bin download (even in battle on slow
+  // mobile networks): mount the character immediately and hot-attach the JYX2 motion bank on arrival.
   const bankNow = model ? peekJyx2MotionBank() : null;
-  const needBlockingBank = Boolean(model && opts.battle && !bankNow);
-  if (model && !bankNow && !needBlockingBank) {
+  if (model && !bankNow) {
     void loadJyx2MotionBank();
   }
   const [loaded, bank, materialTextures] = await Promise.all([
     loadNativeModelAsset(stripModelVariant(modelUrl)),
-    needBlockingBank ? loadJyx2MotionBank() : Promise.resolve(bankNow),
+    Promise.resolve(bankNow),
     resolveMaterialTextures(profile?.materialTextures),
   ]);
   const wrapper = new THREE.Group();
@@ -266,12 +265,22 @@ export async function loadNativeCharacter(
   if (model && !bank && mixer) {
     void loadJyx2MotionBank().then((loadedBank: Jyx2MotionBank | null) => {
       if (!loadedBank || !wrapper.parent) return;
+      if (opts.battle && urlModel) {
+        loadedBank.applyBattleTransform(urlModel, cloned);
+      }
       source = connectJyx2Motions(model, loadedBank, mixer, actions);
       handle.equipBattleSkill = source.equip;
       handle.bindStoryController = source.controller;
       if (source.locomotion) {
         const cur = motion.currentAnim;
-        motion.play(cur === 'walk' || cur === 'run' ? cur : 'idle', false, undefined, { fadeDuration: 0.15 });
+        if (opts.battle) {
+          motion.play(cur === 'die' ? 'die' : 'battle_idle', cur === 'die', undefined, {
+            fadeDuration: 0.12,
+            clampWhenFinished: cur === 'die',
+          });
+        } else {
+          motion.play(cur === 'walk' || cur === 'run' ? cur : 'idle', false, undefined, { fadeDuration: 0.15 });
+        }
       }
     });
   }

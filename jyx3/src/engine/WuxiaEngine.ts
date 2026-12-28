@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import {
+  getRuntimeAssetContextVersion,
+  isLocalModAssetPath,
+} from '../assets/assetResolver';
 import { setModI18nPlayerName, t } from '../core/i18n';
 import { canvasFraction, gameDelta, viewportTurn } from './core/gameViewport';
 import type { BattleState, GridCoord } from '../core/battle/battleEngine';
@@ -16,18 +20,27 @@ import {
   createDefaultTerrainEdits,
   hasAnyTerrainEdits,
   sampleTerrainHeightDelta,
+  type TerrainBrushProfileOptions,
 } from '../core/editor/terrainBrush';
 import {
   applyFoliageBrushStroke,
   cloneFoliageConfig,
   hasAnyFoliage,
 } from '../core/editor/foliageBrush';
+import {
+  applyWaterBrushStroke,
+  cloneWaterConfig,
+  createDefaultWaterConfig,
+  hasAnyPaintedWater,
+  type WaterElevationMode,
+} from '../core/editor/waterBrush';
 import type {
   BattleGridConfig,
   ItemDef,
   SceneAtmosphere,
   SceneDef,
   SceneFoliageConfig,
+  SceneWaterConfig,
   TerrainBounds,
   TerrainEditConfig,
   TerrainPaintLayerId,
@@ -36,6 +49,7 @@ import type {
 import { overridesNodeTransform, resolvePropCollidable } from '../core/schema/modSchema';
 import { isHiddenNpcEventOverrideActive } from '../core/rpg/sceneObjects';
 import { BattleStageRenderer } from './battle/BattleStageRenderer';
+import { createVfxShaderWarmupGroup } from './battle/Jyx2VfxPlayer';
 import { CameraRig, FOLLOW_ORBIT_YAW_SENSITIVITY } from './camera/CameraRig';
 import { loadNativeCharacter } from './character/CharacterAnimator';
 import { loadJyx2MotionBank } from './character/Jyx2MotionBank';
@@ -77,6 +91,7 @@ import type {
   EditorShadingMode,
   EditorTerrainBrushMode,
   EditorWalkablePaintMode,
+  EditorWaterBrushMode,
   EngineMode,
   EngineWorldBoatState,
   GraphicsQuality,
@@ -91,6 +106,7 @@ import { SceneEditorController } from './editor/SceneEditorController';
 import { EnvironmentRig } from './pipeline/EnvironmentRig';
 import { revealMapPlayer, worldCaveTarget } from './pipeline/WorldLandmarks';
 import {
+  applyPropMaterialOverrides,
   checkActorOcclusion,
   createOutlineMaterial,
   applyOutlineQuality,
@@ -173,6 +189,14 @@ export class WuxiaEngine {
   private lastFoliagePaintAt = 0;
   private pendingFoliageConfig: SceneFoliageConfig | null = null;
   private pendingFoliageDirty = false;
+  private editorWaterPainting = false;
+  private lastWaterPaintAt = 0;
+  private pendingWaterConfig: SceneWaterConfig | null = null;
+  private pendingWaterTerrainEdits: TerrainEditConfig | null = null;
+  private pendingWaterDirty = false;
+  private pendingWaterTerrainDirty = false;
+  private pendingWaterTerrainHeightsDirty = false;
+  private pendingWaterLevelY: number | undefined = undefined;
   private lastLiveCollisionRebuildAt = 0;
 
   private characterCatalog = new Map<string, CharacterCatalogEntry>();
@@ -364,10 +388,26 @@ export class WuxiaEngine {
     this.cameraRig.setViewportMode(mode, this.player.pos, this.player.rotY);
   }
 
+  private resolveEffectiveSceneLights(scene: SceneDef, composed?: ComposedSceneHandle): NonNullable<SceneDef['lights']> {
+    const authored = scene.lights ?? [];
+    if (authored.length > 0) return authored;
+    return composed?.embeddedLights ?? [];
+  }
+
+  public getEmbeddedGlbLights(): NonNullable<SceneDef['lights']> {
+    return (this.composedScene?.embeddedLights ?? []).map((l) => ({
+      ...l,
+      position: { ...l.position },
+      rotation: { ...l.rotation },
+    }));
+  }
+
   private configureSceneLighting(scene: SceneDef, composed?: ComposedSceneHandle): void {
     const meta = composed?.meta;
     const terrainMeshes =
       composed?.terrainMeshes ?? (composed?.terrainMesh ? [composed.terrainMesh] : []);
+    const center = meta && scene.isWorldMap ? new THREE.Vector3(-240, 0, 240) :
+      meta ? this.player.pos.clone() : new THREE.Vector3().copy(scene.spawnPoint);
     this.env.applySceneAtmosphere(scene.theme, {
       overrides: this.atmosphereFor(scene),
       isWorldMap: scene.isWorldMap,
@@ -378,9 +418,9 @@ export class WuxiaEngine {
       terrainHeightField: composed?.terrainHeightField ?? null,
       groundFoliageMaterials: composed?.groundFoliageMaterials ?? [],
       isEnclosedCave: Boolean(meta && !scene.isWorldMap && !meta.skybox?.baseUrl && !meta.terrainSplat),
-      center: meta && scene.isWorldMap ? new THREE.Vector3(-240, 0, 240) :
-        meta ? this.player.pos.clone() : new THREE.Vector3().copy(scene.spawnPoint),
+      center,
     });
+    this.env.setCustomLights(this.resolveEffectiveSceneLights(scene, composed), center);
   }
 
   public getSceneAtmosphereDefaults(): Required<SceneAtmosphere> | undefined {
@@ -1480,6 +1520,7 @@ export class WuxiaEngine {
     if (!sceneDef) return;
     const nav = this.ensureNavPathfinder(sceneDef);
     nav.setWalkableOverrides(sceneDef.walkableArea);
+    nav.setPaintedWater(sceneDef.water);
 
     const autoObstacles = sceneDef.walkableArea?.autoUpdateFromObstacles !== false;
     const dynamicObstacles: Jyx2NavObstacleMeta[] = [];
@@ -2246,7 +2287,8 @@ export class WuxiaEngine {
     syncSeq: number,
     pending?: Promise<void>[]
   ): { obj: THREE.Object3D; sig: string } {
-    const sig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|${prop.colorTint ?? ''}`;
+    const rev = isLocalModAssetPath(prop.gltfUrl) ? getRuntimeAssetContextVersion() : 0;
+    const sig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|rev=${rev}|${prop.colorTint ?? ''}`;
     const holder = new THREE.Group();
     holder.position.set(prop.position.x, prop.position.y, prop.position.z);
     holder.rotation.set(prop.rotation.x, prop.rotation.y, prop.rotation.z);
@@ -2261,6 +2303,8 @@ export class WuxiaEngine {
         viewTarget,
         cutoutWeight,
         actorScale,
+        emissive: prop.emissive,
+        emissiveIntensity: prop.emissiveIntensity,
         onError: (err) => {
           this.callbacks.onEditorModelError?.(
             `prop:${prop.id}`,
@@ -2292,9 +2336,84 @@ export class WuxiaEngine {
       });
       pending?.push(p);
     } else {
-      holder.add(createPropMesh(prop.kind, prop.colorTint, viewTarget, cutoutWeight, actorScale));
+      const mesh = createPropMesh(prop.kind, prop.colorTint, viewTarget, cutoutWeight, actorScale);
+      if (prop.emissive || prop.emissiveIntensity !== undefined) {
+        applyPropMaterialOverrides(mesh, {
+          emissive: prop.emissive,
+          emissiveIntensity: prop.emissiveIntensity,
+        });
+      }
+      holder.add(mesh);
     }
     return { obj: holder, sig };
+  }
+
+  private createLightMarkerMesh(light: NonNullable<SceneDef['lights']>[number]): THREE.Group {
+    const group = new THREE.Group();
+    group.name = `EditorLightMarker:${light.id}`;
+    const col = new THREE.Color(light.color || '#ffe3b3');
+    const enabled = light.enabled !== false;
+
+    const hitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.55, 8, 8),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    group.add(hitSphere);
+
+    const bulb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.28, 1),
+      new THREE.MeshBasicMaterial({
+        color: enabled ? col : 0x57534e,
+        wireframe: !enabled,
+      })
+    );
+    group.add(bulb);
+
+    const wireMat = new THREE.LineBasicMaterial({
+      color: enabled ? col : 0x57534e,
+      transparent: true,
+      opacity: enabled ? 0.65 : 0.25,
+    });
+
+    if (light.type === 'point') {
+      const r = Math.min(8, Math.max(0.8, (light.distance || 10) * 0.25));
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
+      }
+      group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), wireMat));
+    } else if (light.type === 'spot') {
+      const len = Math.min(6, Math.max(1.8, (light.distance || 12) * 0.35));
+      const rad = Math.tan(THREE.MathUtils.degToRad(Math.max(5, Math.min(75, light.angleDeg ?? 38)))) * len;
+      const conePts: THREE.Vector3[] = [];
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        conePts.push(new THREE.Vector3(0, 0, 0), new THREE.Vector3(Math.cos(a) * rad, Math.sin(a) * rad, -len));
+      }
+      group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(conePts), wireMat));
+      const ringPts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        ringPts.push(new THREE.Vector3(Math.cos(a) * rad, Math.sin(a) * rad, -len));
+      }
+      group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ringPts), wireMat));
+    } else {
+      const arrowPts = [
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0, 0, -2.6),
+        new THREE.Vector3(0, 0, -2.6),
+        new THREE.Vector3(0.32, 0, -2.0),
+        new THREE.Vector3(0, 0, -2.6),
+        new THREE.Vector3(-0.32, 0, -2.0),
+      ];
+      group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(arrowPts), wireMat));
+    }
+
+    group.position.set(light.position.x, light.position.y, light.position.z);
+    group.rotation.set(light.rotation?.x ?? -Math.PI / 3, light.rotation?.y ?? 0, light.rotation?.z ?? 0);
+    group.visible = this.mode === 'editor';
+    return group;
   }
 
   private createNpcObjectForDef(
@@ -2310,7 +2429,8 @@ export class WuxiaEngine {
       hasRealGlb &&
       !npc.gltfUrl &&
       (Boolean(npc.embeddedInScene) || Boolean(npc.targetNodePaths?.length));
-    const sig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|${
+    const rev = isLocalModAssetPath(customUrl) ? getRuntimeAssetContextVersion() : 0;
+    const sig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|rev=${rev}|${
       isBakedInGlb ? 1 : 0
     }|${npc.interactRadius}|${info?.modelStyle ?? 'hero'}`;
 
@@ -2439,7 +2559,8 @@ export class WuxiaEngine {
       hasRealGlb &&
       !chest.gltfUrl &&
       (Boolean(chest.embeddedInScene) || Boolean(chest.targetNodePaths?.length));
-    const sig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}`;
+    const rev = isLocalModAssetPath(chest.gltfUrl) ? getRuntimeAssetContextVersion() : 0;
+    const sig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}|rev=${rev}`;
 
     let group: THREE.Object3D;
     if (isBakedInGlb) {
@@ -2555,6 +2676,13 @@ export class WuxiaEngine {
       mesh.visible = this.mode === 'editor';
       this.entityVisualSigs.set(`trigger:${trig.id}`, `trigger|${trig.radius}`);
       this.registerEntity('trigger', trig.id, mesh);
+    }
+
+    for (const light of sceneDef.lights ?? []) {
+      const marker = this.createLightMarkerMesh(light);
+      const sig = `light|${light.type}|${light.color}|${light.distance}|${light.angleDeg}|${light.enabled !== false ? 1 : 0}`;
+      this.entityVisualSigs.set(`light:${light.id}`, sig);
+      this.registerEntity('light', light.id, marker);
     }
 
     const spawnMarker = createSpawnPointMarkerMesh();
@@ -2690,6 +2818,12 @@ export class WuxiaEngine {
     this.pendingTerrainHeightsDirty = false;
     this.pendingFoliageConfig = null;
     this.pendingFoliageDirty = false;
+    this.pendingWaterConfig = null;
+    this.pendingWaterTerrainEdits = null;
+    this.pendingWaterDirty = false;
+    this.pendingWaterTerrainDirty = false;
+    this.pendingWaterTerrainHeightsDirty = false;
+    this.pendingWaterLevelY = undefined;
     this.player.setFloorTarget(null);
     this.player.setAreaMask(NAV_AREA_NORMAL);
     this.entityObjects.clear();
@@ -2760,7 +2894,7 @@ export class WuxiaEngine {
           this.callbacks.onSceneLoading?.(loading, name);
         }
       },
-      onConfigureLighting: (meta, center, fixtures, terrainMeshes, surfaceHeightField, groundFoliageMaterials) => {
+      onConfigureLighting: (meta, center, fixtures, terrainMeshes, surfaceHeightField, groundFoliageMaterials, embeddedLights) => {
         this.env.applySceneAtmosphere(lightingScene?.theme ?? 'village', {
           sceneMeta: meta,
           center,
@@ -2772,9 +2906,13 @@ export class WuxiaEngine {
           hasPointLight: lightingScene?.hasPointLight,
           isEnclosedCave: Boolean(meta && !meta.skybox?.baseUrl && !meta.terrainSplat),
         });
+        const battleLights = lightingScene?.lights?.length ? lightingScene.lights : embeddedLights;
+        this.env.setCustomLights(battleLights, center);
       },
       onWarmupShaders: async () => {
         if (this.disposed) return;
+        const vfxWarmup = createVfxShaderWarmupGroup();
+        this.core.scene.add(vfxWarmup);
         try {
           const renderer = this.core.renderer as THREE.WebGLRenderer & {
             compileAsync?: (scene: THREE.Object3D, camera: THREE.Camera) => Promise<THREE.Object3D>;
@@ -2789,6 +2927,9 @@ export class WuxiaEngine {
           }
         } catch {
           // Safe fallback on headless or mock WebGL contexts
+        } finally {
+          this.core.scene.remove(vfxWarmup);
+          disposeObjectSubtree(vfxWarmup);
         }
       },
     });
@@ -2876,7 +3017,8 @@ export class WuxiaEngine {
       this.editor.isDragging() ||
       this.editorWalkablePainting ||
       this.editorTerrainPainting ||
-      this.editorFoliagePainting
+      this.editorFoliagePainting ||
+      this.editorWaterPainting
     );
   }
 
@@ -2924,6 +3066,7 @@ export class WuxiaEngine {
         | undefined;
       if (node && orig) {
         this.applyNodeTransformToList(node, orig.position, orig.rotation, orig.scale, orig.visible);
+        applyPropMaterialOverrides(node, {});
       }
       this.overriddenSceneNodePaths.delete(prevPath);
     }
@@ -2955,6 +3098,10 @@ export class WuxiaEngine {
         ov.scale ?? orig.scale,
         isEditor ? (ov.visible !== false) : nextVis
       );
+      applyPropMaterialOverrides(node, {
+        emissive: ov.emissive,
+        emissiveIntensity: ov.emissiveIntensity,
+      });
     }
   }
 
@@ -3156,6 +3303,7 @@ export class WuxiaEngine {
     for (const c of sceneDef.chests) desiredKeys.add(`chest:${c.id}`);
     for (const pt of sceneDef.portals) desiredKeys.add(`portal:${pt.id}`);
     for (const tr of sceneDef.triggers) desiredKeys.add(`trigger:${tr.id}`);
+    for (const l of sceneDef.lights ?? []) desiredKeys.add(`light:${l.id}`);
     desiredKeys.add('spawn:spawnPoint');
 
     const removeEntry = (key: string) => {
@@ -3200,7 +3348,8 @@ export class WuxiaEngine {
     };
 
     for (const prop of sceneDef.props) {
-      const nextSig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|${prop.colorTint ?? ''}`;
+      const rev = isLocalModAssetPath(prop.gltfUrl) ? getRuntimeAssetContextVersion() : 0;
+      const nextSig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|rev=${rev}|${prop.colorTint ?? ''}`;
       rebuildIfChanged(
         `prop:${prop.id}`,
         'prop',
@@ -3211,6 +3360,11 @@ export class WuxiaEngine {
           obj.position.set(prop.position.x, prop.position.y, prop.position.z);
           obj.rotation.set(prop.rotation.x, prop.rotation.y, prop.rotation.z);
           obj.scale.set(prop.scale.x, prop.scale.y, prop.scale.z);
+          applyPropMaterialOverrides(obj, {
+            colorTint: prop.colorTint,
+            emissive: prop.emissive,
+            emissiveIntensity: prop.emissiveIntensity,
+          });
         }
       );
     }
@@ -3222,7 +3376,8 @@ export class WuxiaEngine {
         hasRealGlb &&
         !npc.gltfUrl &&
         (Boolean(npc.embeddedInScene) || Boolean(npc.targetNodePaths?.length));
-      const nextSig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|${
+      const rev = isLocalModAssetPath(customUrl) ? getRuntimeAssetContextVersion() : 0;
+      const nextSig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|rev=${rev}|${
         isBakedInGlb ? 1 : 0
       }|${npc.interactRadius}|${info?.modelStyle ?? 'hero'}`;
       rebuildIfChanged(
@@ -3245,7 +3400,8 @@ export class WuxiaEngine {
         hasRealGlb &&
         !chest.gltfUrl &&
         (Boolean(chest.embeddedInScene) || Boolean(chest.targetNodePaths?.length));
-      const nextSig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}`;
+      const rev = isLocalModAssetPath(chest.gltfUrl) ? getRuntimeAssetContextVersion() : 0;
+      const nextSig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}|rev=${rev}`;
       rebuildIfChanged(
         `chest:${chest.id}`,
         'chest',
@@ -3306,6 +3462,45 @@ export class WuxiaEngine {
       );
     }
 
+    for (const light of sceneDef.lights ?? []) {
+      const nextSig = `light|${light.type}|${light.color}|${light.distance}|${light.angleDeg}|${light.enabled !== false ? 1 : 0}`;
+      rebuildIfChanged(
+        `light:${light.id}`,
+        'light',
+        light.id,
+        () => ({ obj: this.createLightMarkerMesh(light), sig: nextSig }),
+        nextSig,
+        (obj) => {
+          obj.position.set(light.position.x, light.position.y, light.position.z);
+          obj.rotation.set(
+            light.rotation?.x ?? -Math.PI / 3,
+            light.rotation?.y ?? 0,
+            light.rotation?.z ?? 0
+          );
+          obj.visible = this.mode === 'editor';
+        }
+      );
+    }
+
+    // Sync scene custom lights (in-place update when structure unchanged, full rebuild otherwise)
+    const prevLights = previous?.lights ?? [];
+    const nextLights = this.resolveEffectiveSceneLights(sceneDef, this.composedScene ?? undefined);
+    const lightsShapeSame =
+      prevLights.length === nextLights.length &&
+      prevLights.every((pl, i) => pl.id === nextLights[i].id && pl.type === nextLights[i].type);
+    if (lightsShapeSame && nextLights.length > 0 && previous?.lights?.length) {
+      let allInPlace = true;
+      for (const l of nextLights) {
+        if (!this.env.updateCustomLightInPlace(l)) {
+          allInPlace = false;
+          break;
+        }
+      }
+      if (!allInPlace) this.env.setCustomLights(nextLights);
+    } else {
+      this.env.setCustomLights(nextLights);
+    }
+
     rebuildIfChanged(
       'spawn:spawnPoint',
       'spawn',
@@ -3337,12 +3532,15 @@ export class WuxiaEngine {
 
     this.applyBakedEntityTransforms(sceneDef);
     this.applySceneNodeOverrides(sceneDef);
-    this.applyEditorTerrainEdits(sceneDef.terrainEdits);
+    if (!this.editorWaterPainting) {
+      this.applyEditorTerrainEdits(sceneDef.terrainEdits);
+      this.composedScene?.paintedWaterSystem?.sync(sceneDef.water);
+    }
     if (!this.editorFoliagePainting) {
       this.composedScene?.foliageSystem?.sync(sceneDef.foliage);
     }
     this.applyVisibilityFlags();
-    if (!this.editorTerrainPainting) {
+    if (!this.editorTerrainPainting && !this.editorWaterPainting) {
       this.rebuildDynamicNavCollisions(sceneDef);
     }
     if (this.mode === 'editor') {
@@ -3813,9 +4011,10 @@ export class WuxiaEngine {
     mode: EditorTerrainBrushMode,
     radius: number,
     strength?: number,
-    layer?: TerrainPaintLayerId
+    layer?: TerrainPaintLayerId,
+    profile?: TerrainBrushProfileOptions
   ): void {
-    this.editor.setTerrainBrushMode(mode, radius, this.mode === 'editor', strength, layer);
+    this.editor.setTerrainBrushMode(mode, radius, this.mode === 'editor', strength, layer, profile);
   }
 
   public setEditorFoliageBrush(
@@ -3826,9 +4025,25 @@ export class WuxiaEngine {
       scaleMin?: number;
       scaleMax?: number;
       speciesIds?: string[];
+      customGltfUrls?: Record<string, string>;
     }
   ): void {
     this.editor.setFoliageBrushMode(mode, radius, this.mode === 'editor', opts);
+  }
+
+  public setEditorWaterBrush(
+    mode: EditorWaterBrushMode,
+    radius: number,
+    opts?: {
+      elevationMode?: WaterElevationMode;
+      fixedY?: number;
+      autoCarve?: boolean;
+      carveDepth?: number;
+      paintBankSand?: boolean;
+      restoreTerrainOnErase?: boolean;
+    }
+  ): void {
+    this.editor.setWaterBrushMode(mode, radius, this.mode === 'editor', opts);
   }
 
   public applyEditorTerrainEdits(edits?: TerrainEditConfig | null): void {
@@ -4066,6 +4281,13 @@ export class WuxiaEngine {
     this.editorFoliagePainting = false;
     this.pendingFoliageConfig = null;
     this.pendingFoliageDirty = false;
+    this.editorWaterPainting = false;
+    this.pendingWaterConfig = null;
+    this.pendingWaterTerrainEdits = null;
+    this.pendingWaterDirty = false;
+    this.pendingWaterTerrainDirty = false;
+    this.pendingWaterTerrainHeightsDirty = false;
+    this.pendingWaterLevelY = undefined;
     if (this.editorMarqueeActive) {
       this.callbacks.onEditorMarqueeChange?.(null);
     }
@@ -4143,6 +4365,7 @@ export class WuxiaEngine {
       this.editor.isPlaceActive() ||
       this.editor.isTerrainBrushActive() ||
       this.editor.isFoliageBrushActive() ||
+      this.editor.isWaterBrushActive() ||
       this.editor.isWalkablePaintActive() ||
       this.editor.isPaintActive() ||
       this.editor.isHandToolActive()
@@ -4228,6 +4451,8 @@ export class WuxiaEngine {
           }
         : createDefaultTerrainEdits(bounds, 64);
     }
+    const profile = this.editor.getTerrainBrushProfile();
+    if (profile.stampMode && phase === 'move') return;
     if (mode === 'flatten' && phase === 'start') {
       this.pendingTerrainFlattenTarget = sampleTerrainHeightDelta(
         this.pendingTerrainEdits,
@@ -4243,6 +4468,7 @@ export class WuxiaEngine {
       strength: this.editor.getTerrainBrushStrength(),
       layer: this.editor.getTerrainBrushLayer(),
       flattenTargetDelta: this.pendingTerrainFlattenTarget,
+      ...profile,
     });
     if (res.changed) {
       this.pendingTerrainDirty = true;
@@ -4275,6 +4501,7 @@ export class WuxiaEngine {
       scaleMin: scaleRange.min,
       scaleMax: scaleRange.max,
       speciesIds: this.editor.getFoliageSpeciesIds(),
+      customGltfUrls: this.editor.getFoliageCustomGltfUrls(),
       sampleY: (wx, wz) => {
         if (grid) {
           const gy = grid.sample(wx, wz);
@@ -4290,6 +4517,89 @@ export class WuxiaEngine {
     if (res.changed) {
       this.pendingFoliageDirty = true;
       this.composedScene?.foliageSystem?.sync(this.pendingFoliageConfig);
+    }
+  }
+
+  private stampWaterLocally(
+    pt: { x: number; y: number; z: number },
+    phase: 'start' | 'move'
+  ): void {
+    const sceneDef = this.currentSceneDef;
+    const mode = this.editor.getWaterBrushMode();
+    if (!sceneDef || mode === 'off') return;
+
+    const mesh = this.composedScene?.terrainMesh ?? null;
+    const defaultBounds: TerrainBounds = mesh
+      ? getTerrainWorldBounds(mesh)
+      : {
+          minX: -sceneDef.groundSize * 0.5,
+          maxX: sceneDef.groundSize * 0.5,
+          minZ: -sceneDef.groundSize * 0.5,
+          maxZ: sceneDef.groundSize * 0.5,
+        };
+
+    if (!this.pendingWaterConfig) {
+      const existing = cloneWaterConfig(sceneDef.water);
+      this.pendingWaterConfig =
+        existing ?? createDefaultWaterConfig(sceneDef.terrainEdits?.bounds ?? defaultBounds, 64);
+      if (!this.pendingWaterConfig.bounds) {
+        this.pendingWaterConfig.bounds = { ...(sceneDef.terrainEdits?.bounds ?? defaultBounds) };
+      }
+    }
+    if (mesh && !this.pendingWaterTerrainEdits) {
+      const src = sceneDef.terrainEdits;
+      const gridSize = this.pendingWaterConfig.gridSize ?? 64;
+      const bounds = src?.bounds ?? this.pendingWaterConfig.bounds ?? defaultBounds;
+      this.pendingWaterTerrainEdits = src
+        ? {
+            gridSize: src.gridSize ?? gridSize,
+            bounds: { ...bounds },
+            heightDeltas: { ...(src.heightDeltas ?? {}) },
+            splatWeights: Object.fromEntries(
+              Object.entries(src.splatWeights ?? {}).map(([k, v]) => [k, { ...v }])
+            ),
+            tileRepeat: src.tileRepeat ?? 10,
+          }
+        : createDefaultTerrainEdits(bounds, gridSize);
+    }
+
+    const opts = this.editor.getWaterBrushOptions();
+    if (phase === 'start' || this.pendingWaterLevelY === undefined) {
+      this.pendingWaterLevelY =
+        opts.elevationMode === 'fixed' ? opts.fixedY : Number((pt.y - 0.08).toFixed(3));
+    }
+
+    const grid = mesh ? terrainGrid(mesh) : null;
+    const res = applyWaterBrushStroke(
+      this.pendingWaterConfig,
+      this.pendingWaterTerrainEdits,
+      {
+        mode,
+        worldX: pt.x,
+        worldZ: pt.z,
+        radius: this.editor.getWaterBrushRadius(),
+        waterLevelY: this.pendingWaterLevelY,
+        elevationMode: opts.elevationMode,
+        autoCarve: opts.autoCarve,
+        carveDepth: opts.carveDepth,
+        paintBankSand: opts.paintBankSand,
+        restoreTerrainOnErase: opts.restoreTerrainOnErase,
+        sampleBaseTerrainY: grid ? (wx, wz) => grid.sample(wx, wz) : undefined,
+      }
+    );
+
+    if (res.waterChanged) {
+      this.pendingWaterDirty = true;
+      this.composedScene?.paintedWaterSystem?.sync(this.pendingWaterConfig);
+    }
+    if (res.terrainChanged && mesh && this.pendingWaterTerrainEdits) {
+      this.pendingWaterTerrainDirty = true;
+      if (res.terrainHeightChanged) this.pendingWaterTerrainHeightsDirty = true;
+      applyTerrainEditsToMesh(mesh, this.pendingWaterTerrainEdits, {
+        dirtyRect: res.terrainHeightChanged ? res.dirtyRect : undefined,
+        heightsDirty: res.terrainHeightChanged,
+        skipRockFloor: true,
+      });
     }
   }
 
@@ -4357,6 +4667,7 @@ export class WuxiaEngine {
         !this.editor.isWalkablePaintActive() &&
         !this.editor.isTerrainBrushActive() &&
         !this.editor.isFoliageBrushActive() &&
+        !this.editor.isWaterBrushActive() &&
         !this.editor.isPaintActive()
       ) {
         this.editorHandPanDown = true;
@@ -4455,6 +4766,24 @@ export class WuxiaEngine {
             this.lastFoliagePaintAt = performance.now();
             this.stampFoliageLocally(pt);
           }
+        } else if (this.editor.isWaterBrushActive()) {
+          this.editorWaterPainting = true;
+          this.pendingWaterConfig = null;
+          this.pendingWaterTerrainEdits = null;
+          this.pendingWaterDirty = false;
+          this.pendingWaterTerrainDirty = false;
+          this.pendingWaterTerrainHeightsDirty = false;
+          this.pendingWaterLevelY = undefined;
+          this.raycaster.setFromCamera(this.pointer, this.core.camera);
+          const pt = this.editor.updateWaterBrushHover(
+            this.raycaster,
+            this.composedScene?.terrainMesh ?? null,
+            this.groundPlane
+          );
+          if (pt) {
+            this.lastWaterPaintAt = performance.now();
+            this.stampWaterLocally(pt, 'start');
+          }
         } else if (this.editor.isPaintActive()) {
           this.editorBattlePainting = true;
           this.lastBattlePaintedKey = '';
@@ -4469,7 +4798,8 @@ export class WuxiaEngine {
           !this.editor.isPlaceActive() &&
           !this.editor.isPaintActive() &&
           !this.editor.isTerrainBrushActive() &&
-          !this.editor.isFoliageBrushActive()
+          !this.editor.isFoliageBrushActive() &&
+          !this.editor.isWaterBrushActive()
         ) {
           const rect = dom.getBoundingClientRect();
           this.editorMarqueeStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -4603,6 +4933,26 @@ export class WuxiaEngine {
           if (now - this.lastFoliagePaintAt >= 32) {
             this.lastFoliagePaintAt = now;
             this.stampFoliageLocally(pt);
+          }
+        }
+        return;
+      }
+      if (
+        this.editor.isWaterBrushActive() &&
+        (e.target === this.core.renderer.domElement || this.editorWaterPainting)
+      ) {
+        this.updatePointerNDC(e);
+        this.raycaster.setFromCamera(this.pointer, this.core.camera);
+        const pt = this.editor.updateWaterBrushHover(
+          this.raycaster,
+          this.composedScene?.terrainMesh ?? null,
+          this.groundPlane
+        );
+        if (this.editorWaterPainting && pt) {
+          const now = performance.now();
+          if (now - this.lastWaterPaintAt >= 20) {
+            this.lastWaterPaintAt = now;
+            this.stampWaterLocally(pt, 'move');
           }
         }
         return;
@@ -4857,6 +5207,53 @@ export class WuxiaEngine {
             this.currentSceneDef = { ...this.currentSceneDef, foliage: finalFoliage };
           }
           this.callbacks.onEditorCommitFoliage?.(finalFoliage);
+        }
+        return;
+      }
+      if (this.editorWaterPainting) {
+        this.editorWaterPainting = false;
+        const water = this.pendingWaterConfig;
+        const edits = this.pendingWaterTerrainEdits;
+        const waterDirty = this.pendingWaterDirty;
+        const terrainDirty = this.pendingWaterTerrainDirty;
+        const heightsDirty = this.pendingWaterTerrainHeightsDirty;
+        this.pendingWaterConfig = null;
+        this.pendingWaterTerrainEdits = null;
+        this.pendingWaterDirty = false;
+        this.pendingWaterTerrainDirty = false;
+        this.pendingWaterTerrainHeightsDirty = false;
+        this.pendingWaterLevelY = undefined;
+        if (waterDirty || terrainDirty) {
+          const finalWater = water && hasAnyPaintedWater(water) ? water : undefined;
+          const finalEdits =
+            terrainDirty && edits
+              ? hasAnyTerrainEdits(edits)
+                ? edits
+                : undefined
+              : this.currentSceneDef?.terrainEdits;
+          const mesh = this.composedScene?.terrainMesh;
+          if (mesh && heightsDirty) {
+            applyTerrainEditsToMesh(mesh, finalEdits, {
+              heightsDirty: false,
+              finalize: true,
+            });
+            this.editor.clearHoverTerrainCache();
+          }
+          if (terrainDirty) {
+            this.player.setTerrainEdits(finalEdits);
+          }
+          if (this.currentSceneDef) {
+            this.currentSceneDef = {
+              ...this.currentSceneDef,
+              water: finalWater,
+              ...(terrainDirty ? { terrainEdits: finalEdits } : {}),
+            };
+            this.rebuildDynamicNavCollisions(this.currentSceneDef);
+          }
+          this.callbacks.onEditorCommitWater?.(
+            finalWater,
+            terrainDirty ? finalEdits : undefined
+          );
         }
         return;
       }

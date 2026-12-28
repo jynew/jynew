@@ -30,6 +30,7 @@ export function computeBasePixelRatio(
 }
 
 export const DRS_MIN_SCALE = 0.76;
+export const DRS_MIN_SCALE_MOBILE = 0.6;
 export const DRS_MAX_SCALE = 1.0;
 export const MAX_RENDER_WIDTH = 1920;
 export const MAX_RENDER_HEIGHT = 1080;
@@ -57,11 +58,13 @@ export function capPixelRatioToMaxResolution(
 export function computeNextDrsScale(
   currentScale: number,
   avgFrameMs: number,
-  frameRateMode: FrameRateMode
+  frameRateMode: FrameRateMode,
+  isMobile = false
 ): number {
+  const minScale = isMobile ? DRS_MIN_SCALE_MOBILE : DRS_MIN_SCALE;
   const targetBudgetMs = frameRateMode === 'high_refresh' ? 9.2 : 13.8;
   if (avgFrameMs > targetBudgetMs) {
-    return Math.max(DRS_MIN_SCALE, Number((currentScale - 0.06).toFixed(3)));
+    return Math.max(minScale, Number((currentScale - (isMobile ? 0.08 : 0.06)).toFixed(3)));
   }
   if (avgFrameMs < targetBudgetMs * 0.72 && currentScale < DRS_MAX_SCALE) {
     return Math.min(DRS_MAX_SCALE, Number((currentScale + 0.03).toFixed(3)));
@@ -135,7 +138,7 @@ export class EngineCore {
     this.renderer.toneMappingExposure = this.exposure;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = GRAPHICS_PROFILES[quality].shadowSize > 0;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.mobileFlag ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
@@ -232,13 +235,13 @@ export class EngineCore {
     // when a frame takes only 3 ms to draw. Only react to sustained missed frames, and use wider
     // hysteresis on mobile so DRS does not oscillate FBO dimensions and shimmer cutout foliage.
     const interval = this.frameRateMode === 'high_refresh' ? 1000 / 90 : 1000 / 60;
-    const stepDownMult = this.mobileFlag ? 1.26 : 1.14;
+    const stepDownMult = this.mobileFlag ? 1.18 : 1.14;
     if (this.avgFrameMs > interval * stepDownMult) {
-      const next = computeNextDrsScale(this.drsScale, this.avgFrameMs, this.frameRateMode);
+      const next = computeNextDrsScale(this.drsScale, this.avgFrameMs, this.frameRateMode, this.mobileFlag);
       this.lowLoadStreak = 0;
       if (next !== this.drsScale) {
         this.drsScale = next;
-        this.cooldownFrames = this.mobileFlag ? 90 : 45;
+        this.cooldownFrames = this.mobileFlag ? 60 : 45;
         this.applyPixelRatioAndResize();
       }
     } else if (this.avgFrameMs < interval * 1.04 && this.drsScale < DRS_MAX_SCALE) {

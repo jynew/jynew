@@ -16,7 +16,11 @@ import {
   Wind,
   X,
 } from 'lucide-react';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import {
+  isLocalModAssetPath,
+  useResolvedAssetUrl,
+  useRuntimeAssetVersion,
+} from '../../assets/assetResolver';
 import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import {
   loadBuiltinAssetCatalog,
@@ -116,6 +120,8 @@ export const Model3DThumbnail: React.FC<{
   alt?: string;
 }> = ({ url, modelStyle, preset = 'prop', className = 'h-16 w-16', alt = t('3D 预览') }) => {
   useLocale();
+  const assetVersion = useRuntimeAssetVersion();
+  const localRev = isLocalModAssetPath(url) ? assetVersion : 0;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(false);
   const [dataUrl, setDataUrl] = useState<string | null>(() =>
@@ -168,7 +174,7 @@ export const Model3DThumbnail: React.FC<{
     return () => {
       alive = false;
     };
-  }, [url, modelStyle, preset, visible]);
+  }, [url, modelStyle, preset, visible, localRev]);
 
   return (
     <div
@@ -321,6 +327,8 @@ export const Model3DInteractivePreview: React.FC<{
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const assetVersion = useRuntimeAssetVersion();
+  const localRev = isLocalModAssetPath(url) ? assetVersion : 0;
   const [autoRotate, setAutoRotate] = useState(true);
   const [testSway, setTestSway] = useState(false);
   const [clipNames, setClipNames] = useState<string[]>([]);
@@ -587,7 +595,7 @@ export const Model3DInteractivePreview: React.FC<{
       disposeObjectSubtree(pivot);
       renderer.dispose();
     };
-  }, [url, modelStyle, height, preset]);
+  }, [url, modelStyle, height, preset, localRev]);
 
   const selectClip = (name: string) => {
     setActiveClip(name);

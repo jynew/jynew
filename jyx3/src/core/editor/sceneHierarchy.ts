@@ -11,6 +11,7 @@ export type HierarchyTargetKind =
   | 'chest'
   | 'portal'
   | 'trigger'
+  | 'light'
   | 'spawn'
   | 'sceneNode';
 
@@ -46,6 +47,7 @@ export type HierarchyRowKind =
   | 'chest'
   | 'portal'
   | 'trigger'
+  | 'light'
   | 'prop'
   | 'sceneNode';
 
@@ -81,6 +83,7 @@ export type HierarchyTypeFilter =
   | 'chest'
   | 'portal'
   | 'trigger'
+  | 'light'
   | 'prop'
   | 'sceneNode'
   | 'overridden';
@@ -157,6 +160,30 @@ export function buildSceneHierarchyTree(input: BuildSceneHierarchyInput): SceneH
       kind: 'system-water',
       systemAction: 'scene',
       children: [],
+    });
+  }
+
+  const lightNodes: SceneHierarchyNode[] = (scene.lights ?? []).map((l) => ({
+    id: `light:${l.id}`,
+    label: l.name,
+    subtitle: `${l.type} · ${l.intensity.toFixed(1)}`,
+    kind: 'light',
+    target: { kind: 'light', id: l.id },
+    visible: l.enabled !== false,
+    canToggleVisibility: true,
+    renameable: true,
+    badge: l.sourceGltfUrl ? 'GLB' : undefined,
+    children: [],
+  }));
+
+  if (lightNodes.length > 0) {
+    systemChildren.push({
+      id: 'folder:lights',
+      label: 'Scene Lights',
+      subtitle: tr('自定义灯光'),
+      kind: 'folder',
+      count: lightNodes.length,
+      children: lightNodes,
     });
   }
 

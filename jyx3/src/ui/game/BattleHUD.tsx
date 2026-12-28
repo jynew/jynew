@@ -23,8 +23,8 @@ import {
 } from 'lucide-react';
 import {
   getActionRange,
-  getMovePoints,
   getReachableCells,
+  getRemainingMovePoints,
   getSkillMinTiliToUse,
   getSkillNeedMp,
   getSkillParamsForLevel,
@@ -288,7 +288,7 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
     eff = getEffectiveStats(role, aimItems, hooks);
   const count = Math.max(0, p.path.length - 1);
   const danger = p.valid && t.overlay.danger?.some((c) => cellKey(c) === cellKey(p.valid!));
-  const steps = move ? getMovePoints(unit, activeMod, hooks) : 0;
+  const steps = move ? getRemainingMovePoints(unit, activeMod, hooks) : 0;
   const item = ui.mode === 'item' ? activeMod.items.find((i) => i.id === ui.selectedItemId) : null;
   const range =
     ui.mode === 'item'
@@ -570,7 +570,7 @@ export function BattleHUD({
         battle &&
         u &&
         !u.hasMoved &&
-        getMovePoints(u, activeMod, hooks) > 0 &&
+        getRemainingMovePoints(u, activeMod, hooks) > 0 &&
         getReachableCells(battle, u.unitId, activeMod, hooks).length
       ),
     [menu, battle, u, activeMod, hooks]
@@ -800,7 +800,7 @@ export function BattleHUD({
                     {sheetActions.map((a) => (
                       <button
                         key={a.id}
-                        className="tactical-button"
+                        className="ink-btn"
                         disabled={a.disabled || undefined}
                         title={a.hint ? tMod(a.hint) : undefined}
                         onClick={() => void invokeCustomLuaApi(a.actionApi, [inspect.unitId])}

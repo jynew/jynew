@@ -212,7 +212,10 @@ export class PostProcessingPipeline {
       const color = supported(hdr ? gl.RGBA16F : gl.RGBA8);
       samples = color.find(n => n <= samples && depth.includes(n)) ?? 0;
     }
-    const depthTexture = profile.occlusionSamples
+    // On mobile `medium`, skip the extra depth-texture resolve + SSAO pass to save GPU memory bandwidth.
+    const occlusionSamples =
+      this.core.isMobile() && quality === 'medium' ? 0 : profile.occlusionSamples;
+    const depthTexture = occlusionSamples
       ? new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) : null;
     // Recreate attachments when switching formats/sample counts even at fixed size.
     this.releaseTargets();
@@ -226,7 +229,7 @@ export class PostProcessingPipeline {
     this.ambientTarget = depthTexture ? new THREE.WebGLRenderTarget(1, 1, {
       depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     }) : null;
-    this.ambient.defines = { AO_SAMPLES: profile.occlusionSamples, SHAFT_STEPS: profile.shaftSteps };
+    this.ambient.defines = { AO_SAMPLES: occlusionSamples, SHAFT_STEPS: profile.shaftSteps };
     this.ambient.needsUpdate = true;
     this.grade.defines = { ...this.ambient.defines, CONTACT_SAMPLES: profile.contactSamples, ...(hdr ? { BLOOM: 1 } : {}) };
     this.grade.needsUpdate = true;

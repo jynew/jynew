@@ -4,12 +4,14 @@ import {
   ModuleRegistry,
   colorSchemeDark,
   themeQuartz,
+  type CellDoubleClickedEvent,
   type CellFocusedEvent,
   type CellKeyDownEvent,
   type ColDef,
   type GridApi,
   type GridReadyEvent,
   type ICellRendererParams,
+  type RowClassParams,
   type RowClickedEvent,
   type RowSelectionOptions,
   type SelectionChangedEvent,
@@ -322,13 +324,23 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
 
       if (col.renderCustom) {
         const renderer = col.renderCustom;
+        const clickToInspect = col.kind === 'summary' || col.kind === 'avatar';
         def.cellRenderer = (p: ICellRendererParams<Row>) =>
           p.data ? (
             <div
-              className="flex h-full items-center"
+              className={`flex h-full items-center ${clickToInspect ? 'cursor-pointer' : ''}`}
+              title={clickToInspect ? tr('点击展开详情精修') : undefined}
+              onMouseDown={
+                clickToInspect
+                  ? (e) => {
+                      e.stopPropagation();
+                    }
+                  : undefined
+              }
               onClick={
-                col.kind === 'summary'
-                  ? () => {
+                clickToInspect
+                  ? (e) => {
+                      e.stopPropagation();
                       if (p.data) callbacksRef.current.onInspectRow(p.data.id);
                     }
                   : undefined
@@ -427,8 +439,8 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
       colId: '__actions__',
       headerName: tr('操作'),
       pinned: 'right',
-      width: 96,
-      maxWidth: 104,
+      width: 116,
+      maxWidth: 128,
       sortable: false,
       filter: false,
       floatingFilter: false,
@@ -445,17 +457,25 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
           <div className="flex h-full items-center justify-center gap-0.5">
             <button
               type="button"
+              data-testid={`row-inspect-${rowData.id}`}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+              }}
               onClick={(e) => {
                 e.stopPropagation();
                 callbacksRef.current.onInspectRow(rowData.id);
               }}
               title={tr('展开详情精修')}
-              className="rounded p-1 text-stone-400 transition hover:bg-amber-500/20 hover:text-amber-200"
+              className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-amber-300 transition hover:bg-amber-500/20 hover:text-amber-100"
             >
               <PanelRightOpen className="h-3.5 w-3.5" />
+              <span>{tr('精修')}</span>
             </button>
             <button
               type="button"
+              onMouseDown={(e) => {
+                e.stopPropagation();
+              }}
               onClick={(e) => {
                 e.stopPropagation();
                 callbacksRef.current.onDuplicateRow(rowData.id);
@@ -468,6 +488,9 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
             <button
               type="button"
               disabled={!allowDelete}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+              }}
               onClick={(e) => {
                 e.stopPropagation();
                 callbacksRef.current.onDeleteRow(rowData.id);
@@ -547,8 +570,33 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
     onCheckedRowsChange(ids);
   };
 
+  const selectedRowIdRef = useRef(selectedRowId);
+  selectedRowIdRef.current = selectedRowId;
+
+  useEffect(() => {
+    const api = getLiveApi();
+    if (!api) return;
+    api.redrawRows();
+  }, [selectedRowId, getLiveApi]);
+
+  const getRowClass = useCallback(
+    (p: RowClassParams<Row>) =>
+      p.data?.id === selectedRowIdRef.current ? 'ring-1 ring-inset ring-amber-500/40' : '',
+    []
+  );
+
   const handleRowClicked = (ev: RowClickedEvent<Row>) => {
     if (ev.data?.id) onSelectRow(ev.data.id);
+  };
+
+  const handleCellDoubleClicked = (ev: CellDoubleClickedEvent<Row>) => {
+    if (!ev.data?.id) return;
+    const colId = ev.column?.getColId() ?? '';
+    const colDef = ev.colDef;
+    // Double-clicking any read-only column (ID, row number, avatar, summary, actions) opens Detail Inspector
+    if (!colDef?.editable || colId === 'id' || colId === '__row_num__' || colId === '__actions__') {
+      callbacksRef.current.onInspectRow(ev.data.id);
+    }
   };
 
   const handleCellFocused = (ev: CellFocusedEvent<Row>) => {
@@ -711,7 +759,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
           undoRedoCellEditingLimit={40}
           animateRows={false}
           localeText={agLocaleText}
-          getRowClass={(p) => (p.data?.id === selectedRowId ? 'ring-1 ring-inset ring-amber-500/40' : '')}
+          getRowClass={getRowClass}
           onGridReady={handleGridReady}
           onGridPreDestroyed={() => {
             gridApiRef.current = null;
@@ -719,6 +767,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
           onModelUpdated={(ev) => setDisplayedCount(ev.api.getDisplayedRowCount())}
           onSelectionChanged={handleSelectionChanged}
           onRowClicked={handleRowClicked}
+          onCellDoubleClicked={handleCellDoubleClicked}
           onCellFocused={handleCellFocused}
           onCellKeyDown={handleCellKeyDown}
         />

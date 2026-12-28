@@ -20,6 +20,7 @@ import {
   SceneAtmosphereSchema,
   SceneChestSchema,
   SceneDefSchema,
+  SceneLightSchema,
   SceneNpcSchema,
   ScenePortalSchema,
   ScenePropSchema,
@@ -126,6 +127,7 @@ const SCHEMA_TYPES: Record<string, z.ZodType> = {
   SceneChest: SceneChestSchema,
   ScenePortal: ScenePortalSchema,
   SceneTrigger: SceneTriggerSchema,
+  SceneLight: SceneLightSchema,
   SceneAtmosphere: SceneAtmosphereSchema,
   SceneVfxEmitter: SceneVfxEmitterSchema,
   TerrainEditConfig: TerrainEditConfigSchema,
@@ -154,12 +156,18 @@ export const AI_EDITOR_TOOLS: AiToolDefinition[] = [
   {
     name: 'get_entity',
     description:
-      'Returns the full JSON definition of one entity. kind=meta|startConfig need no id. kind=script uses the script key (e.g. "index", "events/intro") and returns its TypeScript source.',
+      'Returns the full JSON definition of one or more entities. kind=meta|startConfig need no id. Pass id for one entity, or ids (up to 12) to batch-read multiple entities of the same kind in a single call. kind=script uses the script key (e.g. "index", "events/intro") and returns its TypeScript source.',
     parameters: {
       type: 'object',
       properties: {
         kind: { type: 'string', enum: [...ENTITY_KINDS] },
         id: { type: 'string', description: 'Entity id (or script key).' },
+        ids: {
+          type: 'array',
+          items: { type: 'string' },
+          maxItems: 12,
+          description: 'Optional list of up to 12 entity ids (or script keys) to fetch in one batch.',
+        },
       },
       required: ['kind'],
       additionalProperties: false,
@@ -242,7 +250,7 @@ export const AI_EDITOR_TOOLS: AiToolDefinition[] = [
       'upsertScene{scene}, patchScene{sceneId,patch}, deleteScene{sceneId}, applyTerrainStamps{sceneId,stamps},',
       'upsertProp{sceneId,prop}, deleteProp{sceneId,propId}, upsertNpc{sceneId,npc}, deleteNpc{sceneId,npcId},',
       'upsertChest{sceneId,chest}, deleteChest{sceneId,chestId}, upsertPortal{sceneId,portal}, deletePortal{sceneId,portalId},',
-      'upsertTrigger{sceneId,trigger}, deleteTrigger{sceneId,triggerId}, setBattleGridCells{sceneId,cells,gridConfig?,replace?},',
+      'upsertTrigger{sceneId,trigger}, deleteTrigger{sceneId,triggerId}, upsertLight{sceneId,light}, deleteLight{sceneId,lightId}, setBattleGridCells{sceneId,cells,gridConfig?,replace?},',
       'upsertCharacter{character}, patchCharacter{characterId,patch}, deleteCharacter{characterId},',
       'upsertSkill{skill}, patchSkill{skillId,patch}, deleteSkill{skillId},',
       'upsertItem{item}, patchItem{itemId,patch}, deleteItem{itemId},',
@@ -293,6 +301,8 @@ export function buildAiEditorSystemPrompt(
     '',
     'How to work:',
     '- Read before you write: use get_mod_overview, get_entity, search_mod, list_vfx_prefabs, list_builtin_assets and get_schema to learn ids and exact shapes. Never invent ids that are referenced but do not exist.',
+    '- Be step-efficient: issue independent read tool calls in parallel in a single turn and use get_entity with `ids` to batch-read multiple entities at once instead of reading one by one.',
+    '- Continuity: when the user asks you to continue (e.g. "继续" / "continue"), review the prior assistant messages and tool results in conversation history and resume directly from the next unfinished step—never repeat already-completed reads or patches.',
     '- Follow the MOD authoring guide below. Before writing TypeScript scripts, look up the SDK APIs you use with read_docs (sdk_types); for other topics read the remaining guide sections or the handbook.',
     '- Make changes only with apply_mod_patch. Batch related operations into one patch. If a patch is rejected, read the errors, fix them, and retry (at most a few times).',
     '- Prefer patchCharacter/patchSkill/patchItem/patchBattle/patchShop/patchEventNode/patchScene when editing existing items; upsert* replaces the whole object.',
@@ -470,6 +480,17 @@ export async function executeAiEditorTool(host: AiEditorAgentHost, call: AiToolC
       case 'get_entity': {
         const kind = String(args.kind ?? '') as EntityKind;
         if (!ENTITY_KINDS.includes(kind)) throw new Error(`Unknown kind "${kind}"`);
+        if (Array.isArray(args.ids) && args.ids.length > 0) {
+          const ids = args.ids.slice(0, 12).map((v) => String(v));
+          const items = ids.map((itemId) => {
+            try {
+              return { id: itemId, ok: true, data: getEntity(mod, kind, itemId) };
+            } catch (e) {
+              return { id: itemId, ok: false, error: (e as Error)?.message ?? String(e) };
+            }
+          });
+          return { output: toJson({ kind, items }), isError: false };
+        }
         const id = typeof args.id === 'string' ? args.id : undefined;
         return { output: toJson(getEntity(mod, kind, id)), isError: false };
       }
@@ -593,6 +614,104 @@ export type AiAgentEvent =
   | { type: 'assistant'; text: string; toolCalls: AiToolCall[] }
   | { type: 'tool'; call: AiToolCall; result: AiToolExecution };
 
+export const DEFAULT_AI_MAX_STEPS = 32;
+
+const READ_ONLY_TOOLS = new Set([
+  'get_mod_overview',
+  'get_entity',
+  'search_mod',
+  'get_schema',
+  'read_docs',
+  'list_vfx_prefabs',
+  'list_builtin_assets',
+  'validate_mod',
+]);
+
+function stableToolSignature(name: string, args: Record<string, unknown>): string {
+  const keys = Object.keys(args).sort();
+  const normalized: Record<string, unknown> = {};
+  for (const k of keys) normalized[k] = args[k];
+  return `${name}:${JSON.stringify(normalized)}`;
+}
+
+/**
+ * Ensures message history is strictly well-formed before sending to any OpenAI/Anthropic provider:
+ * - Repairs orphaned tool_calls without matching tool results (e.g. after Stop or network drop).
+ * - Inserts a brief assistant checkpoint if a legacy/paused `role: 'tool'` message is followed by `role: 'user'`.
+ * - Compacts oversized (>4000 char) historical read-only tool outputs older than the recent 6 messages.
+ */
+export function prepareAiHistoryForRequest(messages: AiChatMessage[]): AiChatMessage[] {
+  const repaired: AiChatMessage[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === 'user' && repaired.length > 0 && repaired[repaired.length - 1].role === 'tool') {
+      repaired.push({
+        role: 'assistant',
+        content: '（上一轮执行到此处暂停，以上为已完成工具调用的结果，接下来从断点继续。）',
+      });
+    }
+    repaired.push(m);
+    if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
+      const answered = new Set<string>();
+      let j = i + 1;
+      while (j < messages.length && messages[j].role === 'tool') {
+        answered.add((messages[j] as Extract<AiChatMessage, { role: 'tool' }>).toolCallId);
+        j++;
+      }
+      for (const tc of m.toolCalls) {
+        if (!answered.has(tc.id)) {
+          repaired.push({
+            role: 'tool',
+            toolCallId: tc.id,
+            name: tc.name,
+            content: '[Tool execution interrupted before completion]',
+          });
+        }
+      }
+    }
+  }
+
+  const recentStart = Math.max(0, repaired.length - 6);
+  return repaired.map((m, idx) => {
+    if (
+      idx < recentStart &&
+      m.role === 'tool' &&
+      m.name !== 'apply_mod_patch' &&
+      m.content.length > 4000
+    ) {
+      return {
+        ...m,
+        content: `${m.content.slice(0, 1200)}\n…[earlier ${m.name} output compacted from ${m.content.length} chars; re-read only if modified]`,
+      };
+    }
+    return m;
+  });
+}
+
+function buildFallbackCheckpointSummary(produced: AiChatMessage[], changes: AiAppliedChange[]): string {
+  const toolCounts = new Map<string, number>();
+  for (const m of produced) {
+    if (m.role === 'tool') {
+      toolCounts.set(m.name, (toolCounts.get(m.name) ?? 0) + 1);
+    }
+  }
+  const lines = ['本轮已达单轮步数上限，先保存当前进度断点：'];
+  if (changes.length > 0) {
+    lines.push('已完成修改：');
+    for (const ch of changes) {
+      for (const s of ch.summary) lines.push(`- ${s}`);
+    }
+  }
+  if (toolCounts.size > 0) {
+    const summary = Array.from(toolCounts.entries())
+      .map(([k, v]) => `${k} ×${v}`)
+      .join('、');
+    lines.push(`已执行工具：${summary}。`);
+  }
+  lines.push('点击「继续执行」或回复「继续」，我将从当前断点接着完成剩余步骤。');
+  return lines.join('\n');
+}
+
 export interface RunAiEditorTurnOptions {
   settings: AiProviderSettings;
   host: AiEditorAgentHost;
@@ -601,6 +720,10 @@ export interface RunAiEditorTurnOptions {
   /** Optional active built-in skill id whose domain guidance is injected into the system prompt. */
   activeSkillId?: string;
   onEvent?: (event: AiAgentEvent) => void;
+  /** Called at the start of each agent step (1-indexed). */
+  onStep?: (step: number, maxSteps: number) => void;
+  /** Called immediately as each assistant/tool message is finalized so callers can persist progress incrementally. */
+  onMessage?: (message: AiChatMessage) => void;
   signal?: AbortSignal;
   fetchImpl?: FetchLike;
   /** Safety cap on model round-trips per user message. */
@@ -625,20 +748,28 @@ function abortError(): Error {
 
 export async function runAiEditorTurn(opts: RunAiEditorTurnOptions): Promise<RunAiEditorTurnResult> {
   const complete = opts.complete ?? requestAiCompletion;
-  const maxSteps = opts.maxSteps ?? 16;
+  const maxSteps = opts.maxSteps ?? DEFAULT_AI_MAX_STEPS;
   const produced: AiChatMessage[] = [];
   const changes: AiAppliedChange[] = [];
   const usage = { inputTokens: 0, outputTokens: 0 };
+  const readCache = new Set<string>();
+
+  const pushMessage = (msg: AiChatMessage) => {
+    produced.push(msg);
+    opts.onMessage?.(msg);
+  };
 
   for (let step = 0; step < maxSteps; step++) {
     if (opts.signal?.aborted) throw abortError();
+    opts.onStep?.(step + 1, maxSteps);
     const system = buildAiEditorSystemPrompt(opts.host.getEditorContext(), opts.host.getMod(), opts.activeSkillId);
+    const requestMessages = prepareAiHistoryForRequest([...opts.history, ...produced]);
     const result: AiCompletionResult = await complete(
       opts.settings,
       {
         systemPrefix: system.prefix,
         system: system.dynamic,
-        messages: [...opts.history, ...produced],
+        messages: requestMessages,
         tools: AI_EDITOR_TOOLS,
       },
       { fetchImpl: opts.fetchImpl, signal: opts.signal }
@@ -650,8 +781,10 @@ export async function runAiEditorTurn(opts: RunAiEditorTurnOptions): Promise<Run
       role: 'assistant',
       content: result.text,
       ...(result.toolCalls.length ? { toolCalls: result.toolCalls } : {}),
+      ...(result.reasoningContent !== undefined ? { reasoningContent: result.reasoningContent } : {}),
+      ...(result.thinkingBlocks?.length ? { thinkingBlocks: result.thinkingBlocks } : {}),
     };
-    produced.push(assistant);
+    pushMessage(assistant);
     opts.onEvent?.({ type: 'assistant', text: result.text, toolCalls: result.toolCalls });
 
     if (!result.toolCalls.length) {
@@ -659,11 +792,66 @@ export async function runAiEditorTurn(opts: RunAiEditorTurnOptions): Promise<Run
     }
     for (const call of result.toolCalls) {
       if (opts.signal?.aborted) throw abortError();
-      const exec = await executeAiEditorTool(opts.host, call);
+      const isRead = READ_ONLY_TOOLS.has(call.name) && call.rawArguments === undefined;
+      const sig = isRead ? stableToolSignature(call.name, call.arguments) : '';
+      let exec: AiToolExecution;
+      if (isRead && readCache.has(sig)) {
+        exec = {
+          output:
+            '[Already fetched with identical arguments earlier in this turn and no MOD patch was applied since. Reuse the previous result above and proceed to the next step.]',
+          isError: false,
+        };
+      } else {
+        exec = await executeAiEditorTool(opts.host, call);
+        if (isRead && !exec.isError) {
+          readCache.add(sig);
+        } else if (call.name === 'apply_mod_patch' && !exec.isError) {
+          readCache.clear();
+        }
+      }
       if (exec.change) changes.push(exec.change);
-      produced.push({ role: 'tool', toolCallId: call.id, name: call.name, content: exec.output });
+      pushMessage({ role: 'tool', toolCallId: call.id, name: call.name, content: exec.output });
       opts.onEvent?.({ type: 'tool', call, result: exec });
     }
   }
+
+  // Hit step cap while still executing tools: run one final tool-less checkpoint wrap-up
+  // so conversation history NEVER ends on a dangling `role: 'tool'` message.
+  if (produced.length > 0 && produced[produced.length - 1].role === 'tool' && !opts.signal?.aborted) {
+    let summaryText = '';
+    try {
+      const system = buildAiEditorSystemPrompt(opts.host.getEditorContext(), opts.host.getMod(), opts.activeSkillId);
+      const wrapupMessages = prepareAiHistoryForRequest([
+        ...opts.history,
+        ...produced,
+        {
+          role: 'user',
+          content:
+            '已到达单轮步数上限，请不要再调用工具，用简洁要点总结：1) 已完成哪些读取/修改；2) 剩余待办与下一步将要做什么，方便用户继续执行时无缝衔接。',
+        },
+      ]);
+      const wrap = await complete(
+        opts.settings,
+        {
+          systemPrefix: system.prefix,
+          system: system.dynamic,
+          messages: wrapupMessages,
+          tools: [],
+        },
+        { fetchImpl: opts.fetchImpl, signal: opts.signal }
+      );
+      usage.inputTokens += wrap.usage?.inputTokens ?? 0;
+      usage.outputTokens += wrap.usage?.outputTokens ?? 0;
+      if (wrap.text.trim()) {
+        summaryText = wrap.text.trim();
+      }
+    } catch {
+      // Fallback to deterministic progress checkpoint below
+    }
+    const finalSummary = summaryText || buildFallbackCheckpointSummary(produced, changes);
+    pushMessage({ role: 'assistant', content: finalSummary });
+    opts.onEvent?.({ type: 'assistant', text: finalSummary, toolCalls: [] });
+  }
+
   return { messages: produced, changes, stoppedAtStepLimit: true, usage };
 }

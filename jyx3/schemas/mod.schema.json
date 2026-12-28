@@ -1328,6 +1328,12 @@
                 "colorTint": {
                   "type": "string"
                 },
+                "emissive": {
+                  "type": "string"
+                },
+                "emissiveIntensity": {
+                  "type": "number"
+                },
                 "collidable": {
                   "type": "boolean"
                 }
@@ -1824,6 +1830,119 @@
             },
             "default": []
           },
+          "lights": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "default": "灯光"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "point",
+                    "spot",
+                    "directional"
+                  ],
+                  "default": "point"
+                },
+                "position": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ],
+                  "default": {
+                    "x": 0,
+                    "y": 3,
+                    "z": 0
+                  }
+                },
+                "rotation": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ],
+                  "default": {
+                    "x": -1.0471975511965976,
+                    "y": 0,
+                    "z": 0
+                  }
+                },
+                "color": {
+                  "type": "string",
+                  "default": "#ffe3b3"
+                },
+                "intensity": {
+                  "type": "number",
+                  "default": 2.5
+                },
+                "distance": {
+                  "type": "number",
+                  "default": 12
+                },
+                "decay": {
+                  "type": "number",
+                  "default": 1.5
+                },
+                "angleDeg": {
+                  "type": "number",
+                  "default": 38
+                },
+                "penumbra": {
+                  "type": "number",
+                  "default": 0.35
+                },
+                "castShadow": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "sourceGltfUrl": {
+                  "type": "string"
+                },
+                "sourceNodePath": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            }
+          },
           "sceneNodeOverrides": {
             "type": "object",
             "additionalProperties": {
@@ -1894,6 +2013,12 @@
                 },
                 "collidable": {
                   "type": "boolean"
+                },
+                "emissive": {
+                  "type": "string"
+                },
+                "emissiveIntensity": {
+                  "type": "number"
                 }
               }
             }
@@ -2027,6 +2152,65 @@
                   ]
                 },
                 "default": []
+              }
+            }
+          },
+          "water": {
+            "type": "object",
+            "properties": {
+              "gridSize": {
+                "type": "integer",
+                "default": 64
+              },
+              "bounds": {
+                "type": "object",
+                "properties": {
+                  "minX": {
+                    "type": "number"
+                  },
+                  "maxX": {
+                    "type": "number"
+                  },
+                  "minZ": {
+                    "type": "number"
+                  },
+                  "maxZ": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "minX",
+                  "maxX",
+                  "minZ",
+                  "maxZ"
+                ]
+              },
+              "cells": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "default": {}
+              },
+              "deepColor": {
+                "type": "string",
+                "default": "#143c5e"
+              },
+              "shallowColor": {
+                "type": "string",
+                "default": "#3c8ca8"
+              },
+              "opacity": {
+                "type": "number",
+                "default": 0.84
+              },
+              "waveScale": {
+                "type": "number",
+                "default": 1
+              },
+              "blockWalkable": {
+                "type": "boolean",
+                "default": true
               }
             }
           },
@@ -2794,6 +2978,9 @@
                 "windFactor": {
                   "type": "number",
                   "default": 0.4
+                },
+                "inertia": {
+                  "type": "number"
                 },
                 "excludeEndBone": {
                   "type": "boolean"

@@ -87,6 +87,9 @@ const REQUIRED_STATS = [
 // 1. Characters Editor (3D Model Preview + Portrait Upload + All Stats)
 // ============================================================================
 
+const EMPTY_SPRING_BONES: SpringBoneConfig[] = [];
+const EMPTY_SPRING_COLLIDERS: SpringColliderConfig[] = [];
+
 export const CharactersEditor: React.FC = () => {
   useLocale();
   const { mod, selectedCharacterId, setSelectedCharacterId, mutateMod } =
@@ -106,8 +109,8 @@ export const CharactersEditor: React.FC = () => {
 
   const modelUrlKey = ch.gltfUrl?.trim() ?? '';
   const modelProfile = modelUrlKey ? mod.modelProfiles?.[modelUrlKey] : undefined;
-  const springBones = modelProfile?.springBones ?? [];
-  const springColliders = modelProfile?.springColliders ?? [];
+  const springBones = modelProfile?.springBones ?? EMPTY_SPRING_BONES;
+  const springColliders = modelProfile?.springColliders ?? EMPTY_SPRING_COLLIDERS;
   const activeBoneInfo = inspectedBones.url === modelUrlKey ? inspectedBones : null;
 
   const mutateModelSpringProfile = (

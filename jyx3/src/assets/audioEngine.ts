@@ -4,7 +4,12 @@ import type {
   ModAudioClipOptions,
   ModAudioSynthStep,
 } from '../core/extensions/coreHookTypes';
-import { isLocalModAssetPath, resolveModAssetUrlAsync, resolveModAssetUrlSync } from './assetResolver';
+import {
+  hasRuntimeAssetResolvers,
+  isLocalModAssetPath,
+  resolveModAssetUrlAsync,
+  resolveModAssetUrlSync,
+} from './assetResolver';
 import { withBasePath } from '../platform/basePath';
 
 const DEFAULT_MUSIC_PREFIX = 'musics';
@@ -807,11 +812,62 @@ class WuxiaAudioEngine {
 
   public playWave(waveIndex: number): void {
     if (this.muted || typeof window === 'undefined') return;
-    const url = withBasePath(`/assets/jyx2/sfx/e${String(waveIndex).padStart(2, '0')}.wav`);
-    if (!this.admitClip(url)) return;
-    const audio = new Audio(url);
-    audio.volume = this.sfxVolume;
-    this.startClipVoice(audio, () => this.playSfx('slash'));
+    const raw = String(Math.trunc(waveIndex));
+    const padded = raw.padStart(2, '0');
+    const localCandidates = [
+      `assets/sound/e${raw}.mp3`,
+      `assets/sound/e${raw}.wav`,
+      `assets/musics/e${raw}.mp3`,
+      `assets/musics/e${raw}.wav`,
+      ...(raw !== padded
+        ? [
+            `assets/sound/e${padded}.mp3`,
+            `assets/sound/e${padded}.wav`,
+            `assets/musics/e${padded}.mp3`,
+            `assets/musics/e${padded}.wav`,
+          ]
+        : []),
+    ];
+    const builtinUrl = withBasePath(`/assets/jyx2/sfx/e${padded}.wav`);
+    const playBuiltin = () => {
+      if (this.muted || typeof Audio === 'undefined' || !this.admitClip(builtinUrl)) return;
+      const audio = new Audio(builtinUrl);
+      audio.volume = this.sfxVolume;
+      this.startClipVoice(audio, () => this.playSfx('slash'));
+    };
+
+    if (!hasRuntimeAssetResolvers()) {
+      playBuiltin();
+      return;
+    }
+
+    const tryCandidate = (idx: number) => {
+      if (this.muted || typeof Audio === 'undefined') return;
+      if (idx >= localCandidates.length) {
+        playBuiltin();
+        return;
+      }
+      const rel = localCandidates[idx];
+      const launch = (url: string) => {
+        if (this.muted || typeof Audio === 'undefined') return;
+        if (!url || isLocalModAssetPath(url)) {
+          tryCandidate(idx + 1);
+          return;
+        }
+        if (!this.admitClip(url)) return;
+        const audio = new Audio(url);
+        audio.volume = this.sfxVolume;
+        this.startClipVoice(audio, () => tryCandidate(idx + 1));
+      };
+      const syncUrl = resolveModAssetUrlSync(rel);
+      if (syncUrl && !isLocalModAssetPath(syncUrl)) {
+        launch(syncUrl);
+        return;
+      }
+      void resolveModAssetUrlAsync(rel).then(launch, () => tryCandidate(idx + 1));
+    };
+
+    tryCandidate(0);
   }
 
   public playClip(

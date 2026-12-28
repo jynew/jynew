@@ -5,7 +5,7 @@ import {
   resolveModAssetUrlAsync,
   resolveModAssetUrlSync,
 } from '../../assets/assetResolver';
-import type { SceneAtmosphere, SceneTheme } from '../../core/schema/modSchema';
+import type { SceneAtmosphere, SceneLight, SceneTheme } from '../../core/schema/modSchema';
 import { withBasePath } from '../../platform/basePath';
 import { AtmosphereParticles } from './AtmosphereParticles';
 import type { WeatherGroundUniforms } from './NativeMaterialSystem';
@@ -270,6 +270,15 @@ export class EnvironmentRig {
   private fillLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private pointLightsGroup = new THREE.Group();
+  private customLightsGroup = new THREE.Group();
+  private customLightHandles = new Map<
+    string,
+    {
+      def: SceneLight;
+      light: THREE.PointLight | THREE.SpotLight | THREE.DirectionalLight;
+      target?: THREE.Object3D;
+    }
+  >();
   private propLights: THREE.PointLight[] = [];
   private lantern?: THREE.PointLight;
   private lanterns?: ReturnType<typeof buildLanterns>;
@@ -374,6 +383,8 @@ export class EnvironmentRig {
     this.root.add(this.fillLight.target);
 
     this.root.add(this.pointLightsGroup);
+    this.customLightsGroup.name = 'CustomSceneLights';
+    this.root.add(this.customLightsGroup);
     this.root.add(
       this.horizonGroup,
       this.particles,
@@ -798,17 +809,17 @@ export class EnvironmentRig {
     const pEffect = overrides.particleGroundEffect ?? 'none';
     const spEffect = overrides.secondaryParticleGroundEffect ?? 'none';
     this.particles.configure(s.particleMode, s.particleDensity, qParticles, Boolean(isWorldMap));
-    this.particles.setTexture(overrides.particleTexture, overrides.particleScale ?? 1);
+    this.particles.setTexture(overrides.particleTexture, overrides.particleScale ?? 1, overrides.particleTextureRatio ?? 1);
     this.particles.setGroundEffect(pEffect);
     this.groundDecals.configure(pEffect, s.particleDensity, qParticles, Boolean(isWorldMap));
-    this.groundDecals.setTexture(overrides.particleTexture, overrides.particleScale ?? 1);
+    this.groundDecals.setTexture(overrides.particleTexture, overrides.particleScale ?? 1, overrides.particleTextureRatio ?? 1);
 
     const spDensity = overrides.secondaryParticleDensity ?? s.particleDensity;
     this.secondaryParticles.configure(overrides.secondaryParticleMode ?? 'none', spDensity, qParticles, Boolean(isWorldMap));
-    this.secondaryParticles.setTexture(overrides.secondaryParticleTexture, overrides.secondaryParticleScale ?? 1);
+    this.secondaryParticles.setTexture(overrides.secondaryParticleTexture, overrides.secondaryParticleScale ?? 1, overrides.secondaryParticleTextureRatio ?? 1);
     this.secondaryParticles.setGroundEffect(spEffect);
     this.secondaryGroundDecals.configure(spEffect, spDensity, qParticles, Boolean(isWorldMap));
-    this.secondaryGroundDecals.setTexture(overrides.secondaryParticleTexture, overrides.secondaryParticleScale ?? 1);
+    this.secondaryGroundDecals.setTexture(overrides.secondaryParticleTexture, overrides.secondaryParticleScale ?? 1, overrides.secondaryParticleTextureRatio ?? 1);
 
     this.lastHideGroundFoliage =
       overrides.hideGroundFoliage ?? ((overrides.groundCover ?? 0) >= 0.35);
@@ -886,24 +897,198 @@ export class EnvironmentRig {
     this.selectLocalLights(this.sunLight.target.position);
   }
 
+  private applyCustomLightTransformAndProps(
+    handle: {
+      def: SceneLight;
+      light: THREE.PointLight | THREE.SpotLight | THREE.DirectionalLight;
+      target?: THREE.Object3D;
+    },
+    def: SceneLight
+  ): void {
+    handle.def = def;
+    const { light, target } = handle;
+    light.color.set(def.color || '#ffe3b3');
+    light.intensity = Math.max(0, def.intensity ?? 2.5);
+    light.position.set(def.position.x, def.position.y, def.position.z);
+    if ((light as THREE.PointLight).isPointLight) {
+      const pl = light as THREE.PointLight;
+      pl.distance = Math.max(0, def.distance ?? 12);
+      pl.decay = Math.max(0, def.decay ?? 1.5);
+    } else if ((light as THREE.SpotLight).isSpotLight) {
+      const sp = light as THREE.SpotLight;
+      sp.distance = Math.max(0, def.distance ?? 12);
+      sp.decay = Math.max(0, def.decay ?? 1.5);
+      sp.angle = THREE.MathUtils.degToRad(Math.max(1, Math.min(89, def.angleDeg ?? 38)));
+      sp.penumbra = Math.max(0, Math.min(1, def.penumbra ?? 0.35));
+    }
+    if (target) {
+      const euler = new THREE.Euler(def.rotation?.x ?? -Math.PI / 3, def.rotation?.y ?? 0, def.rotation?.z ?? 0, 'XYZ');
+      const fwd = new THREE.Vector3(0, 0, -1).applyEuler(euler).normalize();
+      const dist = (light as THREE.DirectionalLight).isDirectionalLight ? 12 : Math.max(4, def.distance || 8);
+      target.position.set(
+        def.position.x + fwd.x * dist,
+        def.position.y + fwd.y * dist,
+        def.position.z + fwd.z * dist
+      );
+      target.updateMatrixWorld(true);
+    }
+    light.userData._customLightEnabled = def.enabled !== false;
+    light.userData._customCastShadow = Boolean(def.castShadow);
+    light.userData._isCustomLight = true;
+  }
+
+  public clearCustomLights(): void {
+    for (const h of this.customLightHandles.values()) {
+      h.light.shadow?.map?.dispose();
+      if (typeof (h.light as THREE.PointLight).dispose === 'function') {
+        (h.light as THREE.PointLight).dispose();
+      }
+    }
+    this.customLightHandles.clear();
+    this.customLightsGroup.clear();
+  }
+
+  /** Sets scene-authored + fallback GLB punctual lights managed under quality budgets. */
+  public setCustomLights(lights: SceneLight[] | undefined | null, focus?: THREE.Vector3): void {
+    this.clearCustomLights();
+    if (!lights || lights.length === 0) {
+      this.selectLocalLights(focus ?? this.sunLight.target.position);
+      return;
+    }
+    for (const def of lights) {
+      let light: THREE.PointLight | THREE.SpotLight | THREE.DirectionalLight;
+      let target: THREE.Object3D | undefined;
+      if (def.type === 'spot') {
+        const sp = new THREE.SpotLight(
+          def.color || '#ffe3b3',
+          def.intensity ?? 3,
+          def.distance ?? 14,
+          THREE.MathUtils.degToRad(def.angleDeg ?? 38),
+          def.penumbra ?? 0.35,
+          def.decay ?? 1.5
+        );
+        sp.shadow.mapSize.set(512, 512);
+        sp.shadow.bias = -0.0005;
+        target = sp.target;
+        this.customLightsGroup.add(sp, target);
+        light = sp;
+      } else if (def.type === 'directional') {
+        const dl = new THREE.DirectionalLight(def.color || '#ffe3b3', def.intensity ?? 1.2);
+        dl.shadow.mapSize.set(1024, 1024);
+        dl.shadow.bias = -0.0004;
+        dl.shadow.camera.left = -22;
+        dl.shadow.camera.right = 22;
+        dl.shadow.camera.top = 22;
+        dl.shadow.camera.bottom = -22;
+        dl.shadow.camera.near = 1;
+        dl.shadow.camera.far = 90;
+        target = dl.target;
+        this.customLightsGroup.add(dl, target);
+        light = dl;
+      } else {
+        const pl = new THREE.PointLight(
+          def.color || '#ffe3b3',
+          def.intensity ?? 2.5,
+          def.distance ?? 12,
+          def.decay ?? 1.5
+        );
+        pl.shadow.mapSize.set(512, 512);
+        pl.shadow.bias = -0.0008;
+        this.customLightsGroup.add(pl);
+        light = pl;
+      }
+      light.name = `CustomLight:${def.id}`;
+      const handle = { def, light, target };
+      this.applyCustomLightTransformAndProps(handle, def);
+      this.customLightHandles.set(def.id, handle);
+    }
+    this.selectLocalLights(focus ?? this.sunLight.target.position);
+  }
+
+  /** Updates a single custom light in-place (zero rebuild while dragging gizmo or Inspector sliders). */
+  public updateCustomLightInPlace(def: SceneLight): boolean {
+    const existing = this.customLightHandles.get(def.id);
+    if (!existing || existing.def.type !== def.type) return false;
+    this.applyCustomLightTransformAndProps(existing, def);
+    this.selectLocalLights(this.sunLight.target.position);
+    return true;
+  }
+
   private selectLocalLights(pos: THREE.Vector3, quality = this.core.getQuality()): void {
     this.lightFocus.copy(pos);
-    const lights = this.propLights.length
-      ? this.pointLightsGroup.children.concat(this.propLights)
-      : this.pointLightsGroup.children;
-    const budget = GRAPHICS_PROFILES[quality].pointLights;
-    if (lights.length > budget) {
-      // Use the lights near the player even in a long dungeon. A small bias
-      // toward visible lights avoids alternating at the exact midpoint.
-      const point = new THREE.Vector3();
-      for (const light of lights) {
-        const p = light.parent === this.pointLightsGroup ? light.position : light.getWorldPosition(point);
-        light.userData.distanceScore = light === this.lantern ? -1 :
-          p.distanceToSquared(pos) * (light.visible ? 0.94 : 1);
+    const profile = GRAPHICS_PROFILES[quality];
+    const pointBudget = profile.pointLights;
+    const spotBudget = profile.spotLights;
+    let remainingShadows = profile.customShadows;
+
+    const customPoints: THREE.PointLight[] = [];
+    const customSpots: THREE.SpotLight[] = [];
+    const customDirs: THREE.DirectionalLight[] = [];
+    for (const h of this.customLightHandles.values()) {
+      if (!h.light.userData._customLightEnabled) {
+        h.light.visible = false;
+        h.light.castShadow = false;
+        continue;
       }
-      lights.sort((a, b) => a.userData.distanceScore - b.userData.distanceScore);
+      if ((h.light as THREE.PointLight).isPointLight) {
+        customPoints.push(h.light as THREE.PointLight);
+      } else if ((h.light as THREE.SpotLight).isSpotLight) {
+        customSpots.push(h.light as THREE.SpotLight);
+      } else if ((h.light as THREE.DirectionalLight).isDirectionalLight) {
+        customDirs.push(h.light as THREE.DirectionalLight);
+      }
     }
-    lights.forEach((light, i) => { light.visible = i < budget; });
+
+    const baseLights = this.propLights.length
+      ? this.pointLightsGroup.children.concat(this.propLights)
+      : [...this.pointLightsGroup.children];
+    const allPoints: THREE.Object3D[] = customPoints.length
+      ? (customPoints as THREE.Object3D[]).concat(baseLights)
+      : baseLights;
+
+    if (allPoints.length > pointBudget) {
+      // Use the lights near the player even in a long dungeon. Author-placed custom lights get a
+      // slight proximity preference so deliberate mood lighting stays active.
+      const point = new THREE.Vector3();
+      for (const light of allPoints) {
+        const p =
+          light.parent === this.pointLightsGroup || light.parent === this.customLightsGroup
+            ? light.position
+            : light.getWorldPosition(point);
+        const customWeight = light.userData._isCustomLight ? 0.55 : 1;
+        light.userData.distanceScore =
+          light === this.lantern
+            ? -1
+            : p.distanceToSquared(pos) * (light.visible ? 0.94 : 1) * customWeight;
+      }
+      allPoints.sort((a, b) => a.userData.distanceScore - b.userData.distanceScore);
+    }
+    allPoints.forEach((light, i) => {
+      light.visible = i < pointBudget;
+      if (light.userData._isCustomLight) {
+        const wantShadow = Boolean(light.userData._customCastShadow) && light.visible && remainingShadows > 0;
+        (light as THREE.PointLight).castShadow = wantShadow;
+        if (wantShadow) remainingShadows--;
+      }
+    });
+
+    if (customSpots.length > spotBudget) {
+      customSpots.sort((a, b) => a.position.distanceToSquared(pos) - b.position.distanceToSquared(pos));
+    }
+    customSpots.forEach((sp, i) => {
+      sp.visible = i < spotBudget;
+      const wantShadow = Boolean(sp.userData._customCastShadow) && sp.visible && remainingShadows > 0;
+      sp.castShadow = wantShadow;
+      if (wantShadow) remainingShadows--;
+    });
+
+    const maxExtraDirs = 2;
+    customDirs.forEach((dl, i) => {
+      dl.visible = i < maxExtraDirs;
+      const wantShadow = Boolean(dl.userData._customCastShadow) && dl.visible && remainingShadows > 0;
+      dl.castShadow = wantShadow;
+      if (wantShadow) remainingShadows--;
+    });
   }
 
   private rebuildPointLights(meta: Jyx2SceneMeta | null | undefined, cave: boolean, center?: THREE.Vector3): void {
@@ -1027,6 +1212,7 @@ export class EnvironmentRig {
       this.ownedHeightField = null;
     }
     this.core.scene.remove(this.root);
+    this.clearCustomLights();
     this.sunLight.dispose();
     this.clearHorizon();
     this.particles.dispose();

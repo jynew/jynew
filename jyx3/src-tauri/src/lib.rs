@@ -1788,7 +1788,7 @@ fn build_protocol_asset_response(
                         "Access-Control-Expose-Headers",
                         "Content-Range, Accept-Ranges, Content-Length",
                     )
-                    .header("Cache-Control", "no-cache")
+                    .header("Cache-Control", "no-store, no-cache, must-revalidate")
                     .body(body)
                     .unwrap_or_else(|_| empty_cors(StatusCode::INTERNAL_SERVER_ERROR));
             }
@@ -1818,7 +1818,7 @@ fn build_protocol_asset_response(
             "Access-Control-Expose-Headers",
             "Content-Range, Accept-Ranges, Content-Length",
         )
-        .header("Cache-Control", "no-cache")
+        .header("Cache-Control", "no-store, no-cache, must-revalidate")
         .body(body)
         .unwrap_or_else(|_| empty_cors(StatusCode::INTERNAL_SERVER_ERROR))
 }

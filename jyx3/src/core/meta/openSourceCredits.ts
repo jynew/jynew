@@ -90,6 +90,22 @@ export const OPEN_SOURCE_CREDITS: readonly OpenSourceCreditEntry[] = [
     category: 'runtime',
     purpose: 'PC 本地端 Steam 创意工坊元数据查询与目录同步 HTTPS 客户端',
   },
+  {
+    name: 'zip (zip-rs)',
+    packages: ['zip'],
+    license: 'MIT',
+    url: 'https://github.com/zip-rs/zip2',
+    category: 'runtime',
+    purpose: 'PC 本地端流式解压导入 .zip 格式 MOD 压缩包',
+  },
+  {
+    name: 'sevenz-rust',
+    packages: ['sevenz-rust'],
+    license: 'Apache-2.0',
+    url: 'https://github.com/dyz1990/sevenz-rust',
+    category: 'runtime',
+    purpose: 'PC 本地端流式解压导入 .7z 格式 MOD 压缩包',
+  },
 
   // ---- Editor Specialized Engines ----
   {

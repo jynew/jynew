@@ -33,18 +33,28 @@ const cachedPrefabsById = new Map<string, Jyx2VfxPrefabDef>();
 export async function loadJyx2VfxCatalog(): Promise<Jyx2VfxCatalog | null> {
   if (cachedCatalog) return cachedCatalog;
   if (!catalogPromise) {
-    catalogPromise = fetch(withBasePath(VFX_CATALOG_URL))
-      .then(async (res) => {
-        if (!res.ok) return null;
-        const data = (await res.json()) as Jyx2VfxCatalog;
-        cachedCatalog = data;
-        cachedPrefabsById.clear();
-        for (const p of data.prefabs) {
-          cachedPrefabsById.set(p.id, p);
+    const attempt = async (): Promise<Jyx2VfxCatalog | null> => {
+      for (let retry = 0; retry < 2; retry++) {
+        try {
+          const res = await fetch(withBasePath(VFX_CATALOG_URL));
+          if (res.ok) {
+            const data = (await res.json()) as Jyx2VfxCatalog;
+            cachedCatalog = data;
+            cachedPrefabsById.clear();
+            for (const p of data.prefabs) {
+              cachedPrefabsById.set(p.id, p);
+            }
+            return data;
+          }
+        } catch {
+          // Retry once on transient mobile/CDN hiccup
         }
-        return data;
-      })
-      .catch(() => null);
+        if (retry === 0) await new Promise((r) => setTimeout(r, 350));
+      }
+      catalogPromise = null;
+      return null;
+    };
+    catalogPromise = attempt();
   }
   return catalogPromise;
 }
@@ -114,6 +124,7 @@ function getWhiteTex(): THREE.DataTexture {
 
 interface VfxTexMeta {
   ready: boolean;
+  failed: boolean;
   lumaAsAlpha: boolean;
   monoAlphaMask: boolean;
   listeners: Array<(meta: VfxTexMeta) => void>;
@@ -171,7 +182,7 @@ function inspectVfxTextureAlpha(tex: THREE.Texture): { lumaAsAlpha: boolean; mon
 function getOrCreateVfxTexMeta(tex: THREE.Texture, readyDefault = true): VfxTexMeta {
   let meta = vfxTexMetaCache.get(tex);
   if (!meta) {
-    meta = { ready: readyDefault, lumaAsAlpha: false, monoAlphaMask: false, listeners: [] };
+    meta = { ready: readyDefault, failed: false, lumaAsAlpha: false, monoAlphaMask: false, listeners: [] };
     vfxTexMetaCache.set(tex, meta);
   }
   return meta;
@@ -211,9 +222,14 @@ function loadVfxTexture(url?: string): THREE.Texture {
     },
     undefined,
     () => {
+      // Do not permanently poison the texture cache on transient mobile/network failures;
+      // fall back to soft radial glow for active materials and allow future casts to retry.
+      vfxTexCache.delete(resolved);
+      vfxTexReadyCache.delete(resolved);
       if (texRef) {
         const meta = getOrCreateVfxTexMeta(texRef, false);
         meta.ready = true;
+        meta.failed = true;
         const cbs = meta.listeners.splice(0, meta.listeners.length);
         for (const cb of cbs) cb(meta);
       }
@@ -416,7 +432,10 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
       merged.userData._sharedCachedAsset = true;
       return merged;
     })
-    .catch(() => createBuiltinGeometry('builtin:quad'));
+    .catch(() => {
+      vfxGeoCache.delete(resolved);
+      return createBuiltinGeometry('builtin:quad');
+    });
   vfxGeoCache.set(resolved, p);
   return p;
 }
@@ -425,7 +444,9 @@ function loadDragonScene(meshUrl: string): Promise<CachedDragonScene> {
   const resolved = resolveVfxAssetUrl(meshUrl);
   const existing = vfxDragonSceneCache.get(resolved);
   if (existing) return existing;
-  const p = vfxFbxLoader.loadAsync(resolved).then((root) => {
+  const p = vfxFbxLoader
+    .loadAsync(resolved)
+    .then((root) => {
     // Protect shared morph-target BufferGeometries & GPU DataArrayTextures from per-cast disposal.
     markSharedModelSubtree(root);
 
@@ -533,7 +554,11 @@ const SINGLE_MESH_VFX_VERT = /* glsl */ `
     vColor = uPartColor;
     vUvRect = uUvRect;
     vLifeT = uLifeT;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec4 mvPos = vec4(position, 1.0);
+    #ifdef USE_INSTANCING
+      mvPos = instanceMatrix * mvPos;
+    #endif
+    gl_Position = projectionMatrix * modelViewMatrix * mvPos;
   }
 `;
 
@@ -761,6 +786,12 @@ function createVfxShaderMaterial(
   });
   if (mat.mainTexUrl) {
     subscribeVfxTexMeta(mainTex, (meta) => {
+      if (meta.failed) {
+        // Fall back to soft radial glow shader branch instead of solid white square or invisible discard.
+        uniforms.uHasMainTex.value = 0;
+        uniforms.uMainReady.value = 1;
+        return;
+      }
       uniforms.uMainReady.value = meta.ready ? 1 : 0;
       uniforms.uMainLumaAlpha.value = meta.lumaAsAlpha ? 1 : 0;
       uniforms.uMainMonoMask.value = meta.monoAlphaMask ? 1 : 0;
@@ -768,11 +799,63 @@ function createVfxShaderMaterial(
   }
   if (mat.noiseTexUrl || mat.emissionTexUrl) {
     subscribeVfxTexMeta(noiseTex, (meta) => {
-      uniforms.uNoiseReady.value = meta.ready ? 1 : 0;
+      uniforms.uNoiseReady.value = meta.ready && !meta.failed ? 1 : 0;
       uniforms.uNoiseLumaAlpha.value = meta.lumaAsAlpha ? 1 : 0;
     });
   }
   return shaderMat;
+}
+
+/**
+ * Builds a tiny hidden warmup group covering every VFX & GhostShadow shader permutation
+ * so `renderer.compileAsync` pre-compiles them during battle load instead of stalling the first cast.
+ */
+export function createVfxShaderWarmupGroup(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'Jyx2VfxShaderWarmup';
+  group.scale.setScalar(0.0001);
+  group.position.set(0, -9999, 0);
+
+  const dummyQuad = getBillboardGeometry();
+  const makeMat = (shaderKind: Jyx2VfxMaterialData['shaderKind'], instanced: boolean) =>
+    createVfxShaderMaterial({ shaderKind, tintColor: [1, 1, 1, 1], emission: 1 }, instanced);
+
+  const instGeo = new THREE.InstancedBufferGeometry();
+  instGeo.index = dummyQuad.index;
+  instGeo.setAttribute('position', dummyQuad.getAttribute('position'));
+  instGeo.setAttribute('uv', dummyQuad.getAttribute('uv'));
+  instGeo.setAttribute('aColor', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1, 1]), 4));
+  instGeo.setAttribute('aUvRect', new THREE.InstancedBufferAttribute(new Float32Array([0, 0, 1, 1]), 4));
+  instGeo.setAttribute('aLifeT', new THREE.InstancedBufferAttribute(new Float32Array([0.5]), 1));
+
+  const mInstAdd = new THREE.InstancedMesh(instGeo, makeMat('add', true), 1);
+  mInstAdd.frustumCulled = false;
+  group.add(mInstAdd);
+
+  const mInstAlpha = new THREE.InstancedMesh(instGeo, makeMat('alpha_blend', true), 1);
+  mInstAlpha.frustumCulled = false;
+  group.add(mInstAlpha);
+
+  const mFlipbookBatch = new THREE.InstancedMesh(dummyQuad, makeMat('add', false), 1);
+  mFlipbookBatch.frustumCulled = false;
+  group.add(mFlipbookBatch);
+
+  const mSingle = new THREE.Mesh(dummyQuad, makeMat('add', false));
+  mSingle.frustumCulled = false;
+  group.add(mSingle);
+
+  const mGhostDepth = new THREE.Mesh(dummyQuad, createGhostDepthMaterial(THREE.FrontSide, 'WarmupGhostDepth'));
+  mGhostDepth.frustumCulled = false;
+  group.add(mGhostDepth);
+
+  const mGhostRim = new THREE.Mesh(
+    dummyQuad,
+    createGhostShadowMaterial({ name: 'WarmupGhostShadow', rimColor: '#38bdf8', rimIntensity: 0.4, alpha: 0.5 })
+  );
+  mGhostRim.frustumCulled = false;
+  group.add(mGhostRim);
+
+  return group;
 }
 
 // ============================================================================
@@ -1546,12 +1629,19 @@ export interface VfxLightRequest {
 
 interface RuntimeFlipbook {
   data: Jyx2VfxFlipbookData;
-  mesh: THREE.Mesh;
+  mesh: THREE.Mesh | THREE.InstancedMesh;
   mat: THREE.ShaderMaterial;
+  batchedOffsets?: THREE.Vector3[];
+  tileScale?: THREE.Vector3;
+  alphaAtten: number;
   lightSpec?: RuntimeDynamicLight;
   age: number;
   duration: number;
 }
+
+const _fbTmpQuat = new THREE.Quaternion();
+const _fbTmpPos = new THREE.Vector3();
+const _fbTmpMat = new THREE.Matrix4();
 
 interface RuntimeMeshObj {
   data: Jyx2VfxMeshObjectData;
@@ -1683,13 +1773,74 @@ export class Jyx2VfxInstance {
     }
 
     // 2. Flipbooks (Toon_Explosion_V1: HTExplosion.cs sets localScale = size directly, ignoring ScaleParticles!)
+    // When multiple AoE tiles share the same flipbook (e.g. 九阳神功 explode01), batch them into a single
+    // InstancedMesh + ShaderMaterial with gentle alpha attenuation to prevent 25–36x draw call & overdraw spikes.
     if (prefab.flipbooks) {
+      let flipbookOffsets = tileOffsets;
+      let flipbookScaleBoost = 1;
+      if (flipbookOffsets && flipbookOffsets.length > 1) {
+        const maxFlipbookTiles = particleDensity < 0.7 ? 6 : 12;
+        if (flipbookOffsets.length > maxFlipbookTiles) {
+          const picked: THREE.Vector3[] = [];
+          // Pick closest-to-center tile first, then evenly stride the remaining tiles.
+          let centerIdx = 0;
+          let bestD2 = flipbookOffsets[0].lengthSq();
+          for (let i = 1; i < flipbookOffsets.length; i++) {
+            const d2 = flipbookOffsets[i].lengthSq();
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              centerIdx = i;
+            }
+          }
+          picked.push(flipbookOffsets[centerIdx]);
+          const step = flipbookOffsets.length / (maxFlipbookTiles - 1);
+          for (let k = 0; k < maxFlipbookTiles - 1 && picked.length < maxFlipbookTiles; k++) {
+            const idx = Math.min(flipbookOffsets.length - 1, Math.floor((k + 0.5) * step));
+            if (idx !== centerIdx && !picked.includes(flipbookOffsets[idx])) {
+              picked.push(flipbookOffsets[idx]);
+            }
+          }
+          for (const p of flipbookOffsets) {
+            if (picked.length >= maxFlipbookTiles) break;
+            if (!picked.includes(p)) picked.push(p);
+          }
+          flipbookScaleBoost = Math.min(
+            1.18,
+            1 + 0.05 * Math.log2(flipbookOffsets.length / picked.length)
+          );
+          flipbookOffsets = picked;
+        }
+      }
+      const isBatchedFlipbook = Boolean(flipbookOffsets && flipbookOffsets.length > 1);
+      const fbCount = isBatchedFlipbook ? flipbookOffsets!.length : Math.max(1, tileDensity);
+      const alphaAtten = fbCount > 1 ? Math.max(0.32, Math.min(1, 1 / Math.sqrt(fbCount * 0.45))) : 1;
+
       for (const fb of prefab.flipbooks) {
         const mat = createVfxShaderMaterial(fb.material, false, overrideHex);
-        const mesh = new THREE.Mesh(getBillboardGeometry(), mat);
-        mesh.scale.set(fb.size[0] * cfgScale, fb.size[1] * cfgScale, 1);
-        mesh.position.y = 0.25;
-        mesh.renderOrder = 25;
+        const sx = fb.size[0] * cfgScale * flipbookScaleBoost;
+        const sy = fb.size[1] * cfgScale * flipbookScaleBoost;
+        let mesh: THREE.Mesh | THREE.InstancedMesh;
+        let tileScale: THREE.Vector3 | undefined;
+        if (isBatchedFlipbook && flipbookOffsets) {
+          const inst = new THREE.InstancedMesh(getBillboardGeometry(), mat, flipbookOffsets.length);
+          tileScale = new THREE.Vector3(sx, sy, 1);
+          _fbTmpQuat.identity();
+          for (let i = 0; i < flipbookOffsets.length; i++) {
+            const o = flipbookOffsets[i];
+            _fbTmpPos.set(o.x, o.y + 0.25, o.z);
+            _fbTmpMat.compose(_fbTmpPos, _fbTmpQuat, tileScale);
+            inst.setMatrixAt(i, _fbTmpMat);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          inst.frustumCulled = false;
+          inst.renderOrder = 25;
+          mesh = inst;
+        } else {
+          mesh = new THREE.Mesh(getBillboardGeometry(), mat);
+          mesh.scale.set(sx, sy, 1);
+          mesh.position.y = 0.25;
+          mesh.renderOrder = 25;
+        }
         this.root.add(mesh);
         let lightSpec: RuntimeDynamicLight | undefined;
         if (fb.lightColor && !opts.suppressLight) {
@@ -1701,7 +1852,17 @@ export class Jyx2VfxInstance {
           };
         }
         const dur = fb.frameCount / Math.max(1, fb.fps);
-        this.flipbooks.push({ data: fb, mesh, mat, lightSpec, age: 0, duration: dur });
+        this.flipbooks.push({
+          data: fb,
+          mesh,
+          mat,
+          batchedOffsets: isBatchedFlipbook ? flipbookOffsets : undefined,
+          tileScale,
+          alphaAtten,
+          lightSpec,
+          age: 0,
+          duration: dur,
+        });
         this.maxDuration = Math.max(this.maxDuration, dur);
       }
     }
@@ -1856,7 +2017,21 @@ export class Jyx2VfxInstance {
       fb.age += step;
       if (fb.age < fb.duration) {
         alive = true;
-        if (camera) {
+        if (fb.batchedOffsets && fb.tileScale) {
+          if (camera) {
+            _fbTmpQuat.copy(rootQuat).invert().multiply(camera.quaternion);
+          } else {
+            _fbTmpQuat.identity();
+          }
+          const inst = fb.mesh as THREE.InstancedMesh;
+          for (let i = 0; i < fb.batchedOffsets.length; i++) {
+            const o = fb.batchedOffsets[i];
+            _fbTmpPos.set(o.x, o.y + 0.25, o.z);
+            _fbTmpMat.compose(_fbTmpPos, _fbTmpQuat, fb.tileScale);
+            inst.setMatrixAt(i, _fbTmpMat);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+        } else if (camera) {
           fb.mesh.quaternion.copy(rootQuat).invert().multiply(camera.quaternion);
         }
         const t = Math.min(1, fb.age / fb.duration);
@@ -1876,7 +2051,7 @@ export class Jyx2VfxInstance {
         );
         fb.mat.uniforms.uTime.value = fb.age;
         fb.mat.uniforms.uLifeT.value = t;
-        const fade = t > 0.78 ? Math.max(0, (1 - t) / 0.22) : 1;
+        const fade = (t > 0.78 ? Math.max(0, (1 - t) / 0.22) : 1) * fb.alphaAtten;
         (fb.mat.uniforms.uPartColor.value as THREE.Vector4).set(1, 1, 1, fade);
         if (fb.lightSpec) {
           fb.lightSpec.intensity = 3.8 * Math.sin(t * Math.PI);
@@ -2054,7 +2229,6 @@ export class Jyx2VfxRuntime {
     const addArea = (def: Jyx2VfxPrefabDef) => {
       const canBatch =
         !def.rotateBlock &&
-        !(def.flipbooks && def.flipbooks.length > 0) &&
         !(def.meshes && def.meshes.length > 0);
       if (canBatch) {
         const center = new THREE.Vector3();

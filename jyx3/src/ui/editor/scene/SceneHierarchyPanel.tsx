@@ -18,6 +18,7 @@ import {
   Footprints,
   Globe,
   Layers,
+  Lightbulb,
   MapPin,
   Mountain,
   Package,
@@ -46,7 +47,7 @@ import {
   type SceneHierarchyNode,
 } from '../../../core/editor/sceneHierarchy';
 import { useEscapeKey } from '../../common/useEscapeKey';
-import type { ModPackage, PropKind, SceneDef } from '../../../core/schema/modSchema';
+import type { ModPackage, PropKind, SceneDef, SceneLightType } from '../../../core/schema/modSchema';
 import type { SelectedEditorTarget } from '../../../engine/core/types';
 import { t } from '../../../core/i18n';
 import { useLocale } from '../../common/useI18n';
@@ -82,14 +83,16 @@ interface SceneHierarchyPanelProps {
   onToggleVisibility: (node: SceneHierarchyNode) => void;
   onResetSceneNodeOverride: (nodePath: string) => void;
   onQuickCreate: (
-    kind: 'npc' | 'chest' | 'portal' | 'trigger' | 'prop',
-    propKind?: PropKind
+    kind: 'npc' | 'chest' | 'portal' | 'trigger' | 'prop' | 'light',
+    propKind?: PropKind,
+    lightType?: SceneLightType
   ) => void;
   onSystemAction: (action: 'scene' | 'lighting' | 'terrain' | 'navmesh' | 'camera') => void;
 }
 
 const DEFAULT_EXPANDED = new Set<string>([
   'folder:environment',
+  'folder:lights',
   'folder:entities',
   'folder:npcs',
   'folder:chests',
@@ -129,6 +132,8 @@ function renderNodeIcon(kind: HierarchyRowKind, expanded: boolean): React.ReactN
       return <Compass className="h-3.5 w-3.5 shrink-0 text-cyan-400" />;
     case 'trigger':
       return <Zap className="h-3.5 w-3.5 shrink-0 text-purple-400" />;
+    case 'light':
+      return <Lightbulb className="h-3.5 w-3.5 shrink-0 text-yellow-300" />;
     case 'prop':
       return <Box className="h-3.5 w-3.5 shrink-0 text-orange-300" />;
     case 'sceneNode':
@@ -535,6 +540,29 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
                 </button>
                 <div className="my-1 border-t border-stone-800" />
                 <div className="px-2.5 py-0.5 text-[10px] font-semibold text-stone-500">
+                  {t('场景灯光 (Lights)')}
+                </div>
+                {(
+                  [
+                    ['point', t('点光源 (PointLight)')],
+                    ['spot', t('聚光灯 (SpotLight)')],
+                    ['directional', t('平行补光 (Directional)')],
+                  ] as Array<[SceneLightType, string]>
+                ).map(([lt, lbl]) => (
+                  <button
+                    key={lt}
+                    type="button"
+                    onClick={() => {
+                      onQuickCreate('light', undefined, lt);
+                      setCreateMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-yellow-200 hover:bg-stone-800"
+                  >
+                    <Lightbulb className="h-3 w-3 text-yellow-300" /> {lbl}
+                  </button>
+                ))}
+                <div className="my-1 border-t border-stone-800" />
+                <div className="px-2.5 py-0.5 text-[10px] font-semibold text-stone-500">
                   {t('3D 摆件物体')}
                 </div>
                 {(
@@ -610,6 +638,9 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
               ['chest', t('箱({chestsCount})', { chestsCount: scene.chests.length })],
               ['portal', t('传({portalsCount})', { portalsCount: scene.portals.length })],
               ['trigger', t('触({triggersCount})', { triggersCount: scene.triggers.length })],
+              ...((scene.lights?.length ?? 0) > 0
+                ? ([['light', t('灯({lightsCount})', { lightsCount: scene.lights?.length ?? 0 })]] as const)
+                : []),
               ['prop', t('摆({propsCount})', { propsCount: scene.props.length })],
               ...(glbTree.length > 0 ? ([['sceneNode', t('实景')]] as const) : []),
               ...(overrideCount > 0 ? ([['overridden', t('已改({overrideCount})', { overrideCount })]] as const) : []),
