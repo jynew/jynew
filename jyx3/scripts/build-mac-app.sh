@@ -1,12 +1,18 @@
 #!/bin/bash
-# 打包 Apple 芯片原生的 Mac 应用（单机版）。先运行：
-#   JYX3_BASE_PATH=/ pnpm run build:web --mods=sample,roguelike,autochess --no-optimize
+# 打包 Mac 应用（单机版），按当前 Mac 架构编译（Apple 芯片上为原生 arm64）。先运行：
+#   JYX3_BASE_PATH=/ pnpm run build:web -- --mods=sample,roguelike,autochess --no-optimize
 set -euo pipefail
+[ "$(uname -s)" = Darwin ] || { echo "此脚本只能在 macOS 上运行" >&2; exit 1; }
 cd "$(dirname "$0")/.."
-[ -f dist/index.html ] || { echo "缺少 dist/，请先构建前端" >&2; exit 1; }
+if [ ! -f dist/index.html ] || [ ! -f dist/mods/catalog.json ]; then
+  echo "dist/ 缺失或不完整，请先按脚本开头的命令构建前端" >&2; exit 1
+fi
+if grep -q '/jynew/assets/' dist/index.html; then
+  echo "dist/ 是为 GitHub Pages（/jynew/）构建的，请用 JYX3_BASE_PATH=/ 重新构建前端" >&2; exit 1
+fi
 VERSION=$(node -p "require('./package.json').version")
 TAURI_CONFIG='{"build":{"frontendDist":"./local-shell-dist"}}' \
-  cargo build --release --manifest-path src-tauri/Cargo.toml --features local-bundle
+  cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
 APP="release/群侠传，启动！.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

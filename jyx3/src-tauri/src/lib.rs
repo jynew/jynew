@@ -1600,9 +1600,10 @@ fn find_external_www_dir() -> Option<PathBuf> {
             // macOS .app bundle: Contents/MacOS/<exe> with game files in Contents/Resources/www.
             #[cfg(target_os = "macos")]
             {
-                let candidate = parent.join("../Resources/www");
-                if candidate.join("index.html").is_file() {
-                    return candidate.canonicalize().ok();
+                if let Some(candidate) = parent.parent().map(|c| c.join("Resources").join("www")) {
+                    if candidate.join("index.html").is_file() {
+                        return Some(candidate.canonicalize().unwrap_or(candidate));
+                    }
                 }
             }
         }
