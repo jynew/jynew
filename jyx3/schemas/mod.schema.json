@@ -61,6 +61,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "uiFontUrl": {
+          "type": "string"
         }
       },
       "required": [
@@ -976,6 +979,120 @@
           },
           "sceneMetaUrl": {
             "type": "string"
+          },
+          "variants": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "sceneGltfUrl": {
+                  "type": "string"
+                },
+                "sceneMetaUrl": {
+                  "type": "string"
+                },
+                "theme": {
+                  "type": "string",
+                  "enum": [
+                    "village",
+                    "bamboo",
+                    "manor",
+                    "world",
+                    "altar",
+                    "snow",
+                    "night_inn"
+                  ]
+                },
+                "atmosphere": {
+                  "type": "object",
+                  "properties": {
+                    "sunElevation": {
+                      "type": "number"
+                    },
+                    "sunAzimuth": {
+                      "type": "number"
+                    },
+                    "sunIntensity": {
+                      "type": "number"
+                    },
+                    "sunColor": {
+                      "type": "string"
+                    },
+                    "shadowStrength": {
+                      "type": "number"
+                    },
+                    "exposure": {
+                      "type": "number"
+                    },
+                    "contrast": {
+                      "type": "number"
+                    },
+                    "saturation": {
+                      "type": "number"
+                    },
+                    "tint": {
+                      "type": "string"
+                    },
+                    "shadowTint": {
+                      "type": "string"
+                    },
+                    "vignette": {
+                      "type": "number"
+                    },
+                    "sharpness": {
+                      "type": "number"
+                    },
+                    "bloomStrength": {
+                      "type": "number"
+                    },
+                    "ambientOcclusion": {
+                      "type": "number"
+                    },
+                    "occlusionRadius": {
+                      "type": "number"
+                    },
+                    "lightShafts": {
+                      "type": "number"
+                    },
+                    "cloudShadows": {
+                      "type": "number"
+                    },
+                    "aerialPerspective": {
+                      "type": "number"
+                    },
+                    "fogDensity": {
+                      "type": "number"
+                    },
+                    "windStrength": {
+                      "type": "number"
+                    },
+                    "particleMode": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "motes",
+                        "blossom",
+                        "snow",
+                        "firefly",
+                        "embers",
+                        "dust",
+                        "rain",
+                        "hail"
+                      ]
+                    },
+                    "particleDensity": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "ambientColor": {
+                  "type": "string"
+                },
+                "fogColor": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "isWorldMap": {
             "type": "boolean",
@@ -3570,7 +3687,11 @@
               "wav",
               "ogg",
               "mp4",
-              "webm"
+              "webm",
+              "woff2",
+              "woff",
+              "ttf",
+              "otf"
             ],
             "default": "glb"
           },

@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   RotateCw,
+  Search,
   ShieldAlert,
   Sparkles,
   Sprout,
@@ -46,6 +47,7 @@ import { isModelAssetFormat } from '../../../core/mod/modProjectFormat';
 import type { ModPackage, SceneDef } from '../../../core/schema/modSchema';
 import type { EditorPlacementTool } from '../../../store/editorStore';
 import { ComponentSection } from './EditorFieldWidgets';
+import { ModelPickerModal } from '../ModelPickerModal';
 import {
   importHeightmapImageFile,
   loadSavedTerrainBrushPresets,
@@ -254,6 +256,7 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   const [presetNameDraft, setPresetNameDraft] = useState('');
   const [heightmapImportError, setHeightmapImportError] = useState<string | null>(null);
   const [customFoliageUrlInput, setCustomFoliageUrlInput] = useState('');
+  const [foliagePickerOpen, setFoliagePickerOpen] = useState(false);
   const heightmapInputRef = useRef<HTMLInputElement | null>(null);
 
   const terrainHeightCount = Object.keys(scene.terrainEdits?.heightDeltas ?? {}).length;
@@ -1328,26 +1331,31 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   </div>
                 )}
 
-                {modelAssets.length > 0 && (
-                  <div className="flex gap-1">
-                    <select
-                      defaultValue=""
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          onAddCustomFoliageModel(e.target.value);
-                          e.target.value = '';
-                        }
-                      }}
-                      className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[10px] text-stone-200 focus:border-emerald-400 focus:outline-none"
-                    >
-                      <option value="">{t('从 MOD 模型库添加为植被笔刷...')}</option>
-                      {modelAssets.map((a) => (
-                        <option key={a.id} value={a.path}>
-                          {a.name} ({a.path})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <button
+                  type="button"
+                  data-testid="foliage-model-picker-btn"
+                  onClick={() => setFoliagePickerOpen(true)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-600/50 bg-emerald-950/35 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/40"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span>
+                    {modelAssets.length > 0
+                      ? t('从模型库搜索添加植被模型（已导入 {count} 个 + 内置）', {
+                          count: modelAssets.length,
+                        })
+                      : t('从模型库搜索添加植被模型')}
+                  </span>
+                </button>
+                {foliagePickerOpen && (
+                  <ModelPickerModal
+                    title={t('选择自定义 3D 植被模型')}
+                    currentValue=""
+                    importCategory="prop"
+                    onSelect={(url) => {
+                      if (url) onAddCustomFoliageModel(url);
+                    }}
+                    onClose={() => setFoliagePickerOpen(false)}
+                  />
                 )}
 
                 <div className="flex gap-1">

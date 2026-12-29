@@ -148,6 +148,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
     return out;
   }, [t]);
   const gridApiRef = useRef<GridApi<Row> | null>(null);
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
   const syncingSelectionRef = useRef(false);
   const [focusedInfo, setFocusedInfo] = useState<{
     rowIndex: number;
@@ -573,11 +574,22 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
   const selectedRowIdRef = useRef(selectedRowId);
   selectedRowIdRef.current = selectedRowId;
 
+  // Toggle selected-row highlight directly on rendered AG Grid row elements instead of calling
+  // api.redrawRows(), which tears down React cell renderer buttons mid-click (mousedown -> focusin
+  // -> onCellFocused -> selectedRowId change -> redrawRows destroys button before mouseup/click!).
   useEffect(() => {
-    const api = getLiveApi();
-    if (!api) return;
-    api.redrawRows();
-  }, [selectedRowId, getLiveApi]);
+    const container = gridContainerRef.current;
+    if (!container) return;
+    const cls = ['ring-1', 'ring-inset', 'ring-amber-500/40'] as const;
+    const rowEls = container.querySelectorAll<HTMLElement>('.ag-row[row-id]');
+    rowEls.forEach((el) => {
+      if (el.getAttribute('row-id') === selectedRowId) {
+        el.classList.add(...cls);
+      } else {
+        el.classList.remove(...cls);
+      }
+    });
+  }, [selectedRowId, rows]);
 
   const getRowClass = useCallback(
     (p: RowClassParams<Row>) =>
@@ -586,7 +598,9 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
   );
 
   const handleRowClicked = (ev: RowClickedEvent<Row>) => {
-    if (ev.data?.id) onSelectRow(ev.data.id);
+    if (ev.data?.id && ev.data.id !== selectedRowIdRef.current) {
+      onSelectRow(ev.data.id);
+    }
   };
 
   const handleCellDoubleClicked = (ev: CellDoubleClickedEvent<Row>) => {
@@ -602,7 +616,9 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
   const handleCellFocused = (ev: CellFocusedEvent<Row>) => {
     if (ev.rowIndex === null || ev.rowIndex === undefined) return;
     const node = ev.api.getDisplayedRowAtIndex(ev.rowIndex);
-    if (node?.data?.id) onSelectRow(node.data.id);
+    if (node?.data?.id && node.data.id !== selectedRowIdRef.current) {
+      onSelectRow(node.data.id);
+    }
     const colId = typeof ev.column === 'string' ? ev.column : ev.column?.getColId() ?? '';
     const spec = columnsByKey.get(colId);
     setFocusedInfo({
@@ -732,6 +748,7 @@ export default function AgGridSpreadsheet<Row extends { id: string }>({
 
   return (
     <div
+      ref={gridContainerRef}
       data-testid="spreadsheet-table-editor"
       onCopy={handleContainerCopy}
       onPaste={handleContainerPaste}

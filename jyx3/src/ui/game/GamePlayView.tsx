@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { setActiveGameRenderer } from '../../platform/activeGameRenderer';
 import {
   Hammer,
@@ -516,10 +516,64 @@ export const GamePlayView: React.FC = () => {
   }, []);
 
   const currentScene = activeMod.scenes.find((s) => s.id === runtime?.sceneId);
+  const sceneWeather = useGameStore((s) => s.sceneWeather);
+  const rawSceneVariant =
+    sceneWeather &&
+    sceneWeather.modId === activeMod.meta.id &&
+    typeof sceneWeather.weather?.sceneVariant === 'string'
+      ? sceneWeather.weather.sceneVariant
+      : '';
+  const desiredSceneVariant =
+    rawSceneVariant && currentScene?.variants?.[rawSceneVariant] ? rawSceneVariant : '';
+  const variantSwapBusy = Boolean(battle || isEventRunning || isTimelineActive || cutsceneWaitActive);
+  const [appliedVariantState, setAppliedVariantState] = useState<{
+    sceneId: string;
+    variant: string;
+  }>({
+    sceneId: currentScene?.id ?? '',
+    variant: desiredSceneVariant,
+  });
+  useEffect(() => {
+    const sid = currentScene?.id ?? '';
+    if (!sid) return;
+    if (appliedVariantState.sceneId !== sid) {
+      setAppliedVariantState({ sceneId: sid, variant: desiredSceneVariant });
+    } else if (!variantSwapBusy && appliedVariantState.variant !== desiredSceneVariant) {
+      setAppliedVariantState({ sceneId: sid, variant: desiredSceneVariant });
+    }
+  }, [
+    currentScene?.id,
+    desiredSceneVariant,
+    variantSwapBusy,
+    appliedVariantState.sceneId,
+    appliedVariantState.variant,
+  ]);
+  const activeSceneVariant =
+    appliedVariantState.sceneId === (currentScene?.id ?? '')
+      ? appliedVariantState.variant
+      : desiredSceneVariant;
+  const effectiveScene = useMemo(() => {
+    if (!currentScene) return undefined;
+    const v = activeSceneVariant ? currentScene.variants?.[activeSceneVariant] : undefined;
+    if (!v) return currentScene;
+    return {
+      ...currentScene,
+      ...(v.sceneGltfUrl ? { sceneGltfUrl: v.sceneGltfUrl } : {}),
+      ...(v.sceneMetaUrl ? { sceneMetaUrl: v.sceneMetaUrl } : {}),
+      ...(v.theme ? { theme: v.theme } : {}),
+      ...(v.ambientColor ? { ambientColor: v.ambientColor } : {}),
+      ...(v.fogColor ? { fogColor: v.fogColor } : {}),
+      ...(v.atmosphere
+        ? { atmosphere: { ...(currentScene.atmosphere ?? {}), ...v.atmosphere } }
+        : {}),
+    };
+  }, [currentScene, activeSceneVariant]);
+
   const currentSceneKey = currentScene ? `${activeMod.meta.id}:${currentScene.id}` : null;
   const currentBattleSessionKey = battle ? `${battle.battleId}:${battle.sessionId ?? 0}` : null;
   activeSceneKeyRef.current = currentSceneKey;
   activeBattleKeyRef.current = currentBattleSessionKey;
+  const lastLoadedSceneKeyRef = useRef<string | null>(null);
 
   const battleDefForCurtain = battle
     ? (activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId))
@@ -833,12 +887,17 @@ export const GamePlayView: React.FC = () => {
   }, [cutsceneQueue, ackCutsceneCommands]);
 
   useEffect(() => {
-    setNearTarget(null);
-    setModal((value) => (value === 'map' || typeof value === 'object' ? 'none' : value));
     const renderer = rendererRef.current;
-    if (!renderer || !currentScene) return;
-    if (currentScene.sceneGltfUrl) {
-      setReadySceneKey(null);
+    if (!renderer || !effectiveScene) return;
+    const isSameSceneVariantSwap =
+      lastLoadedSceneKeyRef.current === `${activeMod.meta.id}:${effectiveScene.id}`;
+    lastLoadedSceneKeyRef.current = `${activeMod.meta.id}:${effectiveScene.id}`;
+    if (!isSameSceneVariantSwap) {
+      setNearTarget(null);
+      setModal((value) => (value === 'map' || typeof value === 'object' ? 'none' : value));
+      if (effectiveScene.sceneGltfUrl) {
+        setReadySceneKey(null);
+      }
     }
     const skillById = new Map(activeMod.skills.map((s) => [s.id, s]));
     renderer.setCharacterCatalog(
@@ -859,10 +918,12 @@ export const GamePlayView: React.FC = () => {
     );
     const protStyle = getPartyLeader(runtime?.party, activeMod.protagonistId)?.modelStyle ?? 'hero';
     const protCharDef = activeMod.characters.find((c) => c.id === getPartyLeader(runtime?.party, activeMod.protagonistId)?.characterId);
-    renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
+    renderer.loadScene(effectiveScene, protStyle, protCharDef?.gltfUrl);
     if (runtime) {
       renderer.setPlayerName(getPartyLeader(runtime.party, activeMod.protagonistId)?.name || '小虾米');
-      renderer.setPlayerPosition(runtime.playerPos);
+      if (!isSameSceneVariantSwap) {
+        renderer.setPlayerPosition(runtime.playerPos);
+      }
       renderer.setRuntimeFlags({
         openedChests: runtime.openedChests,
         openedChestIds: runtime.openedChestIds,
@@ -876,14 +937,13 @@ export const GamePlayView: React.FC = () => {
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentScene?.id, activeMod]);
+  }, [effectiveScene?.id, activeSceneVariant, activeMod]);
 
   // A teleport that keeps the scene (carriage on the world map, story warps) moves the player in place.
-  const sceneWeather = useGameStore((s) => s.sceneWeather);
   useEffect(() => {
     const w = sceneWeather && sceneWeather.modId === activeMod.meta.id ? sceneWeather.weather : null;
     rendererRef.current?.setSceneWeather(w as Parameters<SceneRenderer['setSceneWeather']>[0]);
-  }, [sceneWeather, activeMod.meta.id, currentSceneKey]);
+  }, [sceneWeather, activeMod.meta.id, currentSceneKey, activeSceneVariant]);
   const playerWarp = useGameStore((s) => s.playerWarp);
   const lastAppliedWarpSeqRef = useRef<number>(useGameStore.getState().playerWarp?.seq ?? 0);
   useEffect(() => {
@@ -902,14 +962,14 @@ export const GamePlayView: React.FC = () => {
       lastLoadedBattleKeyRef.current = null;
       renderer.setMode('explore');
       renderer.syncBattle(null);
-      if (wasInBattleRef.current && currentScene) {
+      if (wasInBattleRef.current && effectiveScene) {
         wasInBattleRef.current = false;
-        if (currentScene.sceneGltfUrl) {
+        if (effectiveScene.sceneGltfUrl) {
           setReadySceneKey(null);
         }
         const protStyle = getPartyLeader(runtime?.party, activeMod.protagonistId)?.modelStyle ?? 'hero';
         const protCharDef = activeMod.characters.find((c) => c.id === getPartyLeader(runtime?.party, activeMod.protagonistId)?.characterId);
-        renderer.loadScene(currentScene, protStyle, protCharDef?.gltfUrl);
+        renderer.loadScene(effectiveScene, protStyle, protCharDef?.gltfUrl);
         if (runtime) {
           renderer.setPlayerPosition(runtime.playerPos);
           renderer.setRuntimeFlags({

@@ -1145,7 +1145,9 @@ export const DataConfigHubPanel: React.FC = () => {
             const target = t.rows.find((x) => x.id === r.id);
             if (target) target.id = nextId;
           }, true, `ct:${tid}:id:${r.id}`);
-          if (selectedCustomRowId === r.id) setSelectedCustomRowId(nextId);
+          if (useEditorStore.getState().selectedCustomRowId === r.id) {
+            setSelectedCustomRowId(nextId);
+          }
         },
       },
     ];
@@ -1179,7 +1181,7 @@ export const DataConfigHubPanel: React.FC = () => {
       });
     }
     return cols;
-  }, [activeCustomTable, mutateMod, refOptionsByTarget, selectedCustomRowId, setSelectedCustomRowId, locale]);
+  }, [activeCustomTable, mutateMod, refOptionsByTarget, setSelectedCustomRowId, locale]);
 
   // Active table columns + rows + filter pills
   const activeMeta = useMemo(() => {

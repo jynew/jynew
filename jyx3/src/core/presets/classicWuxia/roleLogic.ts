@@ -93,8 +93,15 @@ function limitRoleAttrsImpl(
         level: Math.max(1, Math.min(rules.maxSkillLevel, Math.trunc(Number(s.level) || 1))),
       })),
     };
-    next.maxHp = Math.max(1, clamp('maxHp', next.maxHp));
-    next.maxMp = Math.max(0, clamp('maxMp', next.maxMp));
+    if (inParty) {
+      next.maxHp = Math.max(1, clamp('maxHp', next.maxHp));
+      next.maxMp = Math.max(0, clamp('maxMp', next.maxMp));
+    } else {
+      // Non-party roles (e.g., boss enemies whose maxHp/maxMp intentionally exceed party caps)
+      // must not have their maxHp/maxMp forcibly clamped down.
+      next.maxHp = Math.max(1, Math.trunc(Number(next.maxHp) || 1));
+      next.maxMp = Math.max(0, Math.trunc(Number(next.maxMp) || 0));
+    }
     const hpCap = Math.max(next.maxHp, Math.trunc(effCap?.maxHp ?? next.maxHp));
     const mpCap = Math.max(next.maxMp, Math.trunc(effCap?.maxMp ?? next.maxMp));
     next.hp = Math.max(0, Math.min(hpCap, Math.trunc(next.hp)));

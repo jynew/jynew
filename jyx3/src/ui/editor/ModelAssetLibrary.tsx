@@ -8,6 +8,7 @@ import {
   Link2,
   MapPin,
   Paintbrush,
+  Search,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -48,6 +49,7 @@ import {
   type InspectableAsset,
 } from './AssetDetailModal';
 import { Model3DThumbnail, ModelPreviewModal } from './AssetPreviewWidgets';
+import { ModelPickerModal } from './ModelPickerModal';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 
@@ -99,6 +101,7 @@ export const ModelSelectorField: React.FC<{
   const { pushToast } = useGameStore();
   const [importing, setImporting] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [builtinChars, setBuiltinChars] = useState<ScenePrefabTemplate[]>([]);
   const [builtinScenes, setBuiltinScenes] = useState<BuiltinSceneGlbEntry[]>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -122,6 +125,36 @@ export const ModelSelectorField: React.FC<{
     () => (mod.assets ?? []).filter((a) => isModelAssetFormat(a.format)),
     [mod.assets]
   );
+
+  const matchedSummary = useMemo(() => {
+    if (!value) return null;
+    const localHit = assets.find((a) => a.path === value);
+    if (localHit) {
+      return {
+        name: localHit.name,
+        badge: getLocalAssetCollection(localHit.collection),
+        format: localHit.format.toUpperCase(),
+      };
+    }
+    const charHit = builtinChars.find((c) => c.gltfUrl === value);
+    if (charHit) {
+      return { name: charHit.name, badge: DEFAULT_BUILTIN_COLLECTION, format: 'GLB' };
+    }
+    const sceneHit = builtinScenes.find((s) => s.gltfUrl === value);
+    if (sceneHit) {
+      return { name: sceneHit.name, badge: DEFAULT_BUILTIN_COLLECTION, format: 'GLB' };
+    }
+    const tail = value.split('/').pop() || value;
+    return { name: tail, badge: '', format: '' };
+  }, [value, assets, builtinChars, builtinScenes]);
+
+  const totalModelCount =
+    assets.length +
+    (builtinKind === 'character'
+      ? builtinChars.length
+      : builtinKind === 'scene' || builtinKind === 'battleScene'
+        ? builtinScenes.length
+        : 0);
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
@@ -186,65 +219,59 @@ export const ModelSelectorField: React.FC<{
         </div>
       </div>
 
-      {builtinKind === 'character' && builtinChars.length > 0 && (
-        <select
-          value={builtinChars.some((c) => c.gltfUrl === value) ? value : ''}
-          onChange={(e) => {
-            if (e.target.value) onChange(e.target.value);
-          }}
-          className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
-        >
-          <option value="">{t('— 选择内置 JYX2 3D 角色模型 (')}{builtinChars.length}) —</option>
-          {builtinChars.map((c) => (
-            <option key={c.id} value={c.gltfUrl}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      )}
-
-      {(builtinKind === 'scene' || builtinKind === 'battleScene') && builtinScenes.length > 0 && (
-        <select
-          value={builtinScenes.some((s) => s.gltfUrl === value) ? value : ''}
-          onChange={(e) => {
-            const hit = builtinScenes.find((s) => s.gltfUrl === e.target.value);
-            if (!hit) return;
-            if (onSelectSceneWithMeta) {
-              onSelectSceneWithMeta(hit.gltfUrl, hit.metaUrl);
-            } else {
-              onChange(hit.gltfUrl);
-            }
-          }}
-          className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
-        >
-          <option value="">
-            {t('— 选择内置 JYX2')} {builtinKind === 'battleScene' ? t('战场') : t('场景')} {t('3D 模型 (')}
-            {builtinScenes.length}) —
-          </option>
-          {builtinScenes.map((s) => (
-            <option key={s.gltfUrl} value={s.gltfUrl}>
-              {s.name} ({s.gltfUrl.includes('/sample/') ? 'sample' : s.gltfUrl.includes('/jyx2/') ? 'jyx2' : 'other'})
-            </option>
-          ))}
-        </select>
-      )}
-
-      {assets.length > 0 && (
-        <select
-          value={assets.some((a) => a.path === value) ? value : ''}
-          onChange={(e) => {
-            if (e.target.value) onChange(e.target.value);
-          }}
-          className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
-        >
-          <option value="">{t('— 从已导入 3D 模型库选择 (')}{assets.length}) —</option>
-          {assets.map((a) => (
-            <option key={a.path} value={a.path}>
-              [{a.format.toUpperCase()}] {a.name} ({t(CATEGORY_LABELS[a.category])})
-            </option>
-          ))}
-        </select>
-      )}
+      {/* Unified Searchable Model Picker Trigger */}
+      <button
+        type="button"
+        data-testid="model-picker-open-btn"
+        onClick={() => setPickerOpen(true)}
+        className="flex w-full items-center gap-2 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-left text-[11px] text-stone-200 transition hover:border-amber-500/60 hover:bg-stone-900"
+      >
+        {value ? (
+          <Model3DThumbnail
+            url={value}
+            preset={category === 'character' ? 'character' : 'prop'}
+            className="h-8 w-8"
+            alt={matchedSummary?.name || label}
+          />
+        ) : (
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-stone-800 bg-stone-900 text-stone-500">
+            <Search className="h-3.5 w-3.5" />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-medium text-stone-100">
+              {matchedSummary ? matchedSummary.name : t('搜索或浏览 3D 模型库...')}
+            </span>
+            {matchedSummary?.format && (
+              <span className="shrink-0 rounded bg-stone-800 px-1 py-0.25 font-mono text-[9px] text-amber-300">
+                {matchedSummary.format}
+              </span>
+            )}
+            {matchedSummary?.badge && (
+              <span
+                className={`shrink-0 rounded border px-1 py-0.25 text-[9px] ${getCollectionBadgeClass(
+                  matchedSummary.badge
+                )}`}
+              >
+                {t(matchedSummary.badge)}
+              </span>
+            )}
+          </div>
+          <div className="truncate text-[10px] text-stone-500">
+            {value
+              ? value
+              : totalModelCount > 0
+                ? t('支持关键字搜索、集合/目录树筛选、收藏与最近使用（共 {count} 个可用模型）', {
+                    count: totalModelCount,
+                  })
+                : t('支持关键字搜索、集合/目录树筛选、收藏与最近使用')}
+          </div>
+        </div>
+        <span className="shrink-0 rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+          {t('浏览')}
+        </span>
+      </button>
 
       <input
         value={value}
@@ -266,6 +293,22 @@ export const ModelSelectorField: React.FC<{
           url={value}
           preset={category === 'character' ? 'character' : 'prop'}
           onClose={() => setPreviewOpen(false)}
+        />
+      )}
+      {pickerOpen && (
+        <ModelPickerModal
+          title={label}
+          currentValue={value}
+          importCategory={category}
+          builtinKind={builtinKind}
+          onSelect={(url, metaUrl) => {
+            if (url && onSelectSceneWithMeta && metaUrl !== undefined) {
+              onSelectSceneWithMeta(url, metaUrl);
+            } else {
+              onChange(url);
+            }
+          }}
+          onClose={() => setPickerOpen(false)}
         />
       )}
     </div>

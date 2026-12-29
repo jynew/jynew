@@ -229,12 +229,50 @@ export function extractModelFilenameKey(modelUrl?: string | null): string {
   return base.toLowerCase();
 }
 
+export type WeaponBoneFamily = 'quickrig' | 'mixamo' | 'bip' | 'cc' | 'other';
+
+export function detectWeaponBoneFamily(boneName?: string | null): WeaponBoneFamily {
+  const lower = (boneName ?? '').toLowerCase();
+  if (lower.includes('quickrig')) return 'quickrig';
+  if (lower.includes('mixamorig')) return 'mixamo';
+  if (lower.includes('bip001')) return 'bip';
+  if (lower.includes('cc_base')) return 'cc';
+  return 'other';
+}
+
+export type WeaponMountResolutionSource = 'byCharacterId' | 'byRoleName' | 'byModel' | 'donor';
+
+export interface ResolvedWeaponMount {
+  spec: Jyx2WeaponMountSpec;
+  source: WeaponMountResolutionSource;
+}
+
+function isSafeDonorForDefaultWeapon(
+  donor: Jyx2WeaponMountSpec,
+  catalog: Jyx2WeaponCatalog
+): boolean {
+  // Never copy a custom tiny-GLB weapon's calibrated 130x-160x scale onto a 1m built-in default FBX.
+  const donorWeapon = catalog.weapons[donor.weaponId];
+  if (!donorWeapon) return false;
+  const isBuiltinDefaultOrFbx =
+    Boolean(donorWeapon.fbxUrl) ||
+    Object.values(catalog.defaults).includes(donor.weaponId);
+  if (!isBuiltinDefaultOrFbx) return false;
+  const absScales = donor.scale.map((v) => Math.abs(v));
+  const maxS = Math.max(...absScales);
+  const minS = Math.min(...absScales);
+  if (maxS <= 0 || maxS / Math.max(1e-6, minS) > 4) return false;
+  if (detectWeaponBoneFamily(donor.bindBone) === 'mixamo' && maxS > 10) return false;
+  return true;
+}
+
 function adaptDonorMountForWeapon(
   donor: Jyx2WeaponMountSpec,
   targetWeaponCode: number,
   targetWeaponId: string,
   catalog: Jyx2WeaponCatalog
-): Jyx2WeaponMountSpec {
+): Jyx2WeaponMountSpec | null {
+  if (!isSafeDonorForDefaultWeapon(donor, catalog)) return null;
   const donorAxis = catalog.weapons[donor.weaponId]?.bladeAxisZ ?? -1;
   const targetAxis = catalog.weapons[targetWeaponId]?.bladeAxisZ ?? -1;
   const flipZ = donorAxis !== targetAxis ? -1 : 1;
@@ -249,6 +287,56 @@ function adaptDonorMountForWeapon(
 }
 
 /**
+ * Resolves the exact 1:1 weapon mount spec along with the lookup tier that matched,
+ * allowing callers to reject cross-skeleton `byRoleName` mismatches (e.g. a Mixamo custom
+ * character named "小龙女" or "张三丰" accidentally inheriting a QuickRig mount).
+ */
+export function resolveWeaponMountWithSource(
+  catalog: Jyx2WeaponCatalog,
+  weaponCode: number,
+  opts: { roleName?: string; modelUrl?: string; characterId?: string; skipRoleName?: boolean }
+): ResolvedWeaponMount | null {
+  if (weaponCode <= 0) return null;
+  const codeKey = String(weaponCode);
+  const roleKey = opts.skipRoleName ? '' : (opts.roleName?.trim() ?? '');
+  const modelKey = extractModelFilenameKey(opts.modelUrl);
+
+  // 0. MOD mount for this exact character id
+  const charMap = opts.characterId ? catalog.byCharacterId?.[opts.characterId] : undefined;
+  if (charMap?.[codeKey]) {
+    return { spec: charMap[codeKey], source: 'byCharacterId' };
+  }
+
+  // 1. Exact character ModelAsset mount (e.g. 杨过 LeftHand BigSword, 林平之 RightHand SinSword)
+  const roleMap = roleKey ? catalog.byRoleName[roleKey] : undefined;
+  if (roleMap?.[codeKey]) {
+    return { spec: roleMap[codeKey], source: 'byRoleName' };
+  }
+
+  // 2. Exact character GLB model mount (works for renamed protagonist / custom MOD roles)
+  const modelMap = modelKey ? catalog.byModel[modelKey] : undefined;
+  if (modelMap?.[codeKey]) {
+    return { spec: modelMap[codeKey], source: 'byModel' };
+  }
+
+  // 3. Character has calibrated mount for another weaponCode -> reuse hand bone & scale only when safe!
+  const defaultWeaponId = catalog.defaults[codeKey] ?? catalog.defaults['1'];
+  if (!defaultWeaponId || !catalog.weapons[defaultWeaponId]) return null;
+
+  const donorMap = charMap ?? roleMap ?? modelMap;
+  if (donorMap) {
+    const donor =
+      donorMap['1'] ?? donorMap['2'] ?? donorMap['3'] ?? Object.values(donorMap)[0];
+    if (donor) {
+      const adapted = adaptDonorMountForWeapon(donor, weaponCode, defaultWeaponId, catalog);
+      if (adapted) return { spec: adapted, source: 'donor' };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Resolves the exact 1:1 weapon mount spec for a character from the exported JYX2 weapon catalog.
  * Returns `null` if the character has no explicit entry in the catalog (caller can fall back to
  * automatic right-hand bone detection).
@@ -258,42 +346,5 @@ export function resolveWeaponMountFromCatalog(
   weaponCode: number,
   opts: { roleName?: string; modelUrl?: string; characterId?: string }
 ): Jyx2WeaponMountSpec | null {
-  if (weaponCode <= 0) return null;
-  const codeKey = String(weaponCode);
-  const roleKey = opts.roleName?.trim() ?? '';
-  const modelKey = extractModelFilenameKey(opts.modelUrl);
-
-  // 0. MOD mount for this exact character id
-  const charMap = opts.characterId ? catalog.byCharacterId?.[opts.characterId] : undefined;
-  if (charMap?.[codeKey]) {
-    return charMap[codeKey];
-  }
-
-  // 1. Exact character ModelAsset mount (e.g. 杨过 LeftHand BigSword, 林平之 RightHand SinSword)
-  const roleMap = roleKey ? catalog.byRoleName[roleKey] : undefined;
-  if (roleMap?.[codeKey]) {
-    return roleMap[codeKey];
-  }
-
-  // 2. Exact character GLB model mount (works for renamed protagonist / custom MOD roles)
-  const modelMap = modelKey ? catalog.byModel[modelKey] : undefined;
-  if (modelMap?.[codeKey]) {
-    return modelMap[codeKey];
-  }
-
-  // 3. Character has calibrated mount for another weaponCode (e.g. 林平之 has Sword calibrated at scale=100,
-  //    then learns a Knife/Spear manual) -> reuse their exact hand bone & scale with the target default weapon!
-  const defaultWeaponId = catalog.defaults[codeKey] ?? catalog.defaults['1'];
-  if (!defaultWeaponId || !catalog.weapons[defaultWeaponId]) return null;
-
-  const donorMap = charMap ?? roleMap ?? modelMap;
-  if (donorMap) {
-    const donor =
-      donorMap['1'] ?? donorMap['2'] ?? donorMap['3'] ?? Object.values(donorMap)[0];
-    if (donor) {
-      return adaptDonorMountForWeapon(donor, weaponCode, defaultWeaponId, catalog);
-    }
-  }
-
-  return null;
+  return resolveWeaponMountWithSource(catalog, weaponCode, opts)?.spec ?? null;
 }

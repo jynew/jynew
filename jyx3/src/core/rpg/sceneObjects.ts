@@ -1,9 +1,10 @@
 import type { ModPackage } from '../schema/modSchema';
 
-/** Unity hierarchy paths quote segments and escape non-ASCII names; this undoes both. */
+/** Unity hierarchy paths quote segments, escape non-ASCII names, and may carry trailing slashes; undo all. */
 export function normalizeLegacyUnityPath(path: string): string {
   return path
     .split('/')
+    .filter((segment) => segment.length > 0)
     .map((segment) => {
       const unquoted =
         segment.length >= 2 && segment.startsWith('"') && segment.endsWith('"') ? segment.slice(1, -1) : segment;
@@ -13,13 +14,17 @@ export function normalizeLegacyUnityPath(path: string): string {
 }
 
 export function isSelfUnityNodePath(rawNodePath: string, normalizedTarget: string): boolean {
-  const node = normalizeLegacyUnityPath(rawNodePath.replace(/^Level\//, ''));
-  return node === normalizedTarget || node.endsWith('/' + normalizedTarget);
+  const node = normalizeLegacyUnityPath(rawNodePath).replace(/^Level\//, '');
+  const cleanTarget = normalizeLegacyUnityPath(normalizedTarget).replace(/^Level\//, '');
+  if (!cleanTarget) return false;
+  return node === cleanTarget || node.endsWith('/' + cleanTarget);
 }
 
 export function isAncestorUnityNodePath(rawNodePath: string, normalizedTarget: string): boolean {
-  const node = normalizeLegacyUnityPath(rawNodePath.replace(/^Level\//, ''));
-  return node.startsWith(normalizedTarget + '/') || node.includes('/' + normalizedTarget + '/');
+  const node = normalizeLegacyUnityPath(rawNodePath).replace(/^Level\//, '');
+  const cleanTarget = normalizeLegacyUnityPath(normalizedTarget).replace(/^Level\//, '');
+  if (!cleanTarget) return false;
+  return node.startsWith(cleanTarget + '/') || node.includes('/' + cleanTarget + '/');
 }
 
 export function matchesUnityNodePath(rawNodePath: string, normalizedTarget: string): boolean {
@@ -42,9 +47,18 @@ export function setSceneObjectVisible(
   objPath: string,
   visible: boolean
 ): SceneObjectVisibility {
-  const target = normalizeLegacyUnityPath(objPath.replace(/^Level\//, ''));
+  const cleanObjPath = normalizeLegacyUnityPath(objPath);
+  const target = cleanObjPath.replace(/^Level\//, '');
   const prefix = `${sceneId}:`;
-  const nextSceneObjectStates = { ...state.sceneObjectStates, [`${sceneId}:${objPath}`]: visible };
+  const nextSceneObjectStates: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(state.sceneObjectStates)) {
+    if (k.startsWith(prefix)) {
+      const existingCanon = normalizeLegacyUnityPath(k.slice(prefix.length)).replace(/^Level\//, '');
+      if (existingCanon === target) continue;
+    }
+    nextSceneObjectStates[k] = v;
+  }
+  nextSceneObjectStates[`${sceneId}:${cleanObjPath || objPath}`] = visible;
   const hidden = new Set(state.hiddenEntities);
 
   const resolveSelfPathState = (rawNodePath: string): boolean | undefined => {

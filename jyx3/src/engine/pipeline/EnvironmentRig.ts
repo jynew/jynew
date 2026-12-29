@@ -545,7 +545,7 @@ export class EnvironmentRig {
     }
     this.nativeAmbient.copy(this.hemiLight.color);
 
-    if (meta?.skybox?.baseUrl) {
+    if (meta?.skybox?.baseUrl && (!preset.isNight || /night/i.test(meta.skybox.baseUrl))) {
       this.core.scene.background = loadSkyboxCubemap(meta.skybox.baseUrl);
       this.sky.visible = false;
     } else if (opts.isEnclosedCave) {

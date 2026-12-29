@@ -429,6 +429,22 @@ export interface SceneWeatherOptions {
   saturation?: number;
   /** Colour grade `#rrggbb`. */
   tint?: string;
+  /** Optional scene lighting theme override (e.g. `'night_inn'` for night lighting + lanterns, or omit to restore scene default). */
+  theme?: 'village' | 'bamboo' | 'manor' | 'world' | 'altar' | 'snow' | 'night_inn';
+  /** Sun elevation angle in degrees (2–88). */
+  sunElevation?: number;
+  /** Sun azimuth angle in degrees (0–360). */
+  sunAzimuth?: number;
+  /** Directional sunlight/moonlight color `#rrggbb`. */
+  sunColor?: string;
+  /** Directional light intensity (0–4). */
+  sunIntensity?: number;
+  /** Hemisphere ambient color `#rrggbb`. */
+  ambientColor?: string;
+  /** Fog color `#rrggbb`. */
+  fogColor?: string;
+  /** Optional named visual scene variant key (from `scene.variants`, e.g. `'night'`) or `null` to restore default scene assets. */
+  sceneVariant?: string | null;
 }
 
 export interface ModMediaPackInfo {

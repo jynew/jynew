@@ -742,7 +742,8 @@ export async function loadNativeModelAsset(
 
 export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
   const isLocal = isLocalModAssetPath(baseUrl);
-  const resolvedBase = withBasePath(isLocal ? resolveModAssetUrlSync(baseUrl) : baseUrl);
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const resolvedBase = withBasePath(isLocal ? resolveModAssetUrlSync(cleanBase) : cleanBase);
   const existing = skyboxCache.get(resolvedBase);
   if (existing) return existing;
   const faces = ['px.jpg', 'nx.jpg', 'py.jpg', 'ny.jpg', 'pz.jpg', 'nz.jpg'];
@@ -756,7 +757,7 @@ export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
     void (async () => {
       try {
         const urls = await Promise.all(
-          faces.map(async (f) => withBasePath(await resolveModAssetUrlAsync(`${baseUrl}/${f}`)))
+          faces.map(async (f) => withBasePath(await resolveModAssetUrlAsync(`${cleanBase}/${f}`)))
         );
         const imgs = await Promise.all(
           urls.map(
@@ -787,12 +788,11 @@ export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
   });
   trackTexturePromise(p);
   const done = () => settle?.();
-  const tex = cubeLoader.load(
-    faces.map((f) => `${resolvedBase}/${f}`),
-    done,
-    undefined,
-    done
+  // Resolve each face individually so query params (e.g. `?rev=1` on local MOD URLs) stay at the end of the URL.
+  const faceUrls = faces.map((f) =>
+    withBasePath(isLocal ? resolveModAssetUrlSync(`${cleanBase}/${f}`) : `${cleanBase}/${f}`)
   );
+  const tex = cubeLoader.load(faceUrls, done, undefined, done);
   tex.colorSpace = THREE.SRGBColorSpace;
   skyboxCache.set(resolvedBase, tex);
   return tex;
@@ -802,10 +802,30 @@ export function loadCachedTexture(
   url: string,
   opts: { isControlMap?: boolean; repeat?: boolean } = {}
 ): THREE.Texture {
-  const resolvedUrl = withBasePath(isLocalModAssetPath(url) ? resolveModAssetUrlSync(url) : url);
-  const key = `${opts.isControlMap ? 'ctrl' : 'srgb'}:${opts.repeat ? 'r' : 'c'}:${resolvedUrl}`;
+  const isLocal = isLocalModAssetPath(url);
+  const resolvedUrl = withBasePath(isLocal ? resolveModAssetUrlSync(url) : url);
+  const needsAsyncResolve = isLocal && isLocalModAssetPath(resolvedUrl);
+  const key = `${opts.isControlMap ? 'ctrl' : 'srgb'}:${opts.repeat ? 'r' : 'c'}:${needsAsyncResolve ? `local:${url}` : resolvedUrl}`;
   const cached = texCache.get(key);
   if (cached) return cached;
+
+  const configureTex = (t: THREE.Texture) => {
+    t.flipY = false;
+    if (opts.isControlMap) {
+      t.colorSpace = THREE.NoColorSpace;
+      t.wrapS = THREE.ClampToEdgeWrapping;
+      t.wrapT = THREE.ClampToEdgeWrapping;
+      t.magFilter = THREE.LinearFilter;
+      // Terrain blends also read a coarser footprint of these linear weights.
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.generateMipmaps = true;
+    } else {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+      t.wrapT = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+      t.anisotropy = isMobileAssetEnv() ? 4 : 16;
+    }
+  };
 
   let settle: (() => void) | undefined;
   const p = new Promise<void>((resolve) => {
@@ -813,6 +833,43 @@ export function loadCachedTexture(
   });
   trackTexturePromise(p);
   const done = () => settle?.();
+
+  if (needsAsyncResolve) {
+    // Tauri staged install (before cache warm), Browser IDB, or fs-handle mode cannot resolve
+    // a MOD-relative `assets/...` path synchronously; return a configured Texture and populate it async.
+    const tex = new THREE.Texture();
+    configureTex(tex);
+    texCache.set(key, tex);
+    textureKeys.set(tex, key);
+    void (async () => {
+      try {
+        const asyncUrl = withBasePath(await resolveModAssetUrlAsync(url));
+        if (!asyncUrl || isLocalModAssetPath(asyncUrl)) {
+          if (texCache.get(key) === tex) texCache.delete(key);
+          done();
+          return;
+        }
+        textureLoader.load(
+          asyncUrl,
+          (loaded) => {
+            tex.image = loaded.image;
+            tex.needsUpdate = true;
+            done();
+          },
+          undefined,
+          () => {
+            if (texCache.get(key) === tex) texCache.delete(key);
+            done();
+          }
+        );
+      } catch {
+        if (texCache.get(key) === tex) texCache.delete(key);
+        done();
+      }
+    })();
+    return tex;
+  }
+
   let retried = false;
   const onError = () => {
     // Transient network drops on mobile must not permanently poison texCache with a blank texture.
@@ -841,21 +898,7 @@ export function loadCachedTexture(
   if (tex.image) {
     done();
   }
-  tex.flipY = false;
-  if (opts.isControlMap) {
-    tex.colorSpace = THREE.NoColorSpace;
-    tex.wrapS = THREE.ClampToEdgeWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.magFilter = THREE.LinearFilter;
-    // Terrain blends also read a coarser footprint of these linear weights.
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.generateMipmaps = true;
-  } else {
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-    tex.wrapT = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-    tex.anisotropy = isMobileAssetEnv() ? 4 : 16;
-  }
+  configureTex(tex);
   texCache.set(key, tex);
   textureKeys.set(tex, key);
   return tex;

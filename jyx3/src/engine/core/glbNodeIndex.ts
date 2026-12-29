@@ -80,22 +80,23 @@ export function resolveIndexedGlbNode(
   indexed: IndexedGlbNodes,
   queryPath: string
 ): THREE.Object3D | null {
-  if (!queryPath) return null;
+  const cleanQuery = normalizeSlashes(queryPath);
+  if (!cleanQuery) return null;
 
   const tryDirect = (p: string): THREE.Object3D | null =>
     indexed.nodeByPath.get(p) ?? indexed.nodesByPath.get(p)?.[0] ?? null;
 
-  const exact = tryDirect(queryPath);
+  const exact = tryDirect(cleanQuery);
   if (exact) return exact;
 
-  const sanitized = sanitizeGlbPath(queryPath);
-  if (sanitized !== queryPath) {
+  const sanitized = sanitizeGlbPath(cleanQuery);
+  if (sanitized !== cleanQuery) {
     const sanHit = tryDirect(sanitized);
     if (sanHit) return sanHit;
   }
 
-  const stripped = queryPath.replace(/#\d+(?=\/|$)/g, '');
-  if (stripped !== queryPath) {
+  const stripped = cleanQuery.replace(/#\d+(?=\/|$)/g, '');
+  if (stripped !== cleanQuery) {
     const strippedHit = tryDirect(stripped);
     if (strippedHit) return strippedHit;
   }
@@ -107,12 +108,12 @@ export function resolveIndexedGlbNode(
   }
 
   for (const [actualPath, obj] of indexed.nodeByPath.entries()) {
-    if (matchesGlbPath(actualPath, queryPath, false)) return obj;
+    if (matchesGlbPath(actualPath, cleanQuery, false)) return obj;
   }
   for (const [actualPath, obj] of indexed.nodeByPath.entries()) {
-    if (matchesGlbPath(actualPath, queryPath, true)) return obj;
+    if (matchesGlbPath(actualPath, cleanQuery, true)) return obj;
   }
-  if (stripped !== queryPath) {
+  if (stripped !== cleanQuery) {
     for (const [actualPath, obj] of indexed.nodeByPath.entries()) {
       if (matchesGlbPath(actualPath, stripped, false)) return obj;
     }
@@ -123,10 +124,17 @@ export function resolveIndexedGlbNode(
   return null;
 }
 
+function normalizeSlashes(p: string): string {
+  return p.replace(/^\/+|\/+$/g, '').replace(/\/{2,}/g, '/');
+}
+
 export function matchesGlbPath(actualPath: string, queryPath: string, allowNumericSuffix = true): boolean {
-  if (actualPath === queryPath) return true;
-  const actSegs = actualPath.split('/');
-  const qSegs = queryPath.split('/');
+  const cleanActual = normalizeSlashes(actualPath);
+  const cleanQuery = normalizeSlashes(queryPath);
+  if (!cleanQuery) return false;
+  if (cleanActual === cleanQuery) return true;
+  const actSegs = cleanActual.split('/');
+  const qSegs = cleanQuery.split('/');
   if (actSegs.length !== qSegs.length) return false;
   for (let i = 0; i < qSegs.length; i++) {
     // Some exported scene metadata contains Unity names as a quoted string with
@@ -169,12 +177,15 @@ export function createGlbPathMatcher(actualPaths: Iterable<string>): (queryPath:
   };
   for (const path of actualPaths) {
     order.set(path, order.size);
-    const last = decodeUnityPathSegment(path.slice(path.lastIndexOf('/') + 1));
+    const clean = normalizeSlashes(path);
+    const last = decodeUnityPathSegment(clean.slice(clean.lastIndexOf('/') + 1));
     const noIndex = last.replace(/#\d+$/, '');
     for (const k of new Set([last, noIndex, last.replace(/_\d+$/, ''), noIndex.replace(/_\d+$/, '')])) add(k, path);
   }
   return (queryPath: string) => {
-    const qRaw = decodeUnityPathSegment(queryPath.slice(queryPath.lastIndexOf('/') + 1));
+    const cleanQuery = normalizeSlashes(queryPath);
+    if (!cleanQuery) return [];
+    const qRaw = decodeUnityPathSegment(cleanQuery.slice(cleanQuery.lastIndexOf('/') + 1));
     const keys = new Set([qRaw, THREE.PropertyBinding.sanitizeNodeName(qRaw)]);
     const exact: string[] = [];
     const fuzzy: string[] = [];
@@ -183,8 +194,8 @@ export function createGlbPathMatcher(actualPaths: Iterable<string>): (queryPath:
       for (const path of byLast.get(k) ?? []) {
         if (seen.has(path)) continue;
         seen.add(path);
-        if (matchesGlbPath(path, queryPath, false)) exact.push(path);
-        else if (matchesGlbPath(path, queryPath, true)) fuzzy.push(path);
+        if (matchesGlbPath(path, cleanQuery, false)) exact.push(path);
+        else if (matchesGlbPath(path, cleanQuery, true)) fuzzy.push(path);
       }
     }
     // Prefer exact matches so an independent `foo_1` node is never pulled in alongside `foo`.

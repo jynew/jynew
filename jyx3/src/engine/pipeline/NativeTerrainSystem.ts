@@ -153,7 +153,8 @@ uniform vec3 uOrigin;
   float wSum = ${weights.join(' + ')};
   vec3 splatRgb = ${samples.join('\n      + ')};
   ${meadow ? 'jyxGrassCover = wSum > .001 ? w0.r / wSum : -1.;' : ''}
-  vec3 finalRgb = mix(texture2D(map, vMapUv).rgb, splatRgb / max(.001, wSum), smoothstep(.001, .08, wSum));
+  vec3 baseFallback = ${count >= 8 ? 'texture2D(uLayer0, vMapUv * uRepeats[0]).rgb' : 'texture2D(map, vMapUv).rgb'};
+  vec3 finalRgb = mix(baseFallback, splatRgb / max(.001, wSum), smoothstep(.001, .08, wSum));
   ${road ? `
     vec2 roadUv = 1. - vMapUv + margin * .94 / vec2(textureSize(uRoad, 0));
     float trail = texture2D(uRoad, roadUv).a;

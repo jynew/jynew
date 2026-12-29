@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import {
+  detectWeaponBoneFamily,
   getWeaponMeshFormat,
   getWeaponMeshUrl,
   mergeWeaponCatalogs,
   resolveEffectiveWeaponCode,
-  resolveWeaponMountFromCatalog,
+  resolveWeaponMountWithSource,
   type Jyx2WeaponCatalog,
   type Jyx2WeaponMeshDef,
   type Jyx2WeaponMountSpec,
   type WeaponCatalogOverlay,
+  type WeaponMountResolutionSource,
 } from '../../core/battle/jyx2WeaponTypes';
 import { WeaponCatalogOverlaySchema, type SkillCategory } from '../../core/schema/modSchema';
 import {
@@ -430,6 +432,102 @@ export interface CharacterWeaponController {
   getCurrentWeaponObject: () => THREE.Object3D | null;
 }
 
+const templateMaxDimCache = new WeakMap<THREE.Object3D, number>();
+
+function measureWeaponTemplateMaxDim(template: THREE.Object3D): number {
+  const cached = templateMaxDimCache.get(template);
+  if (cached !== undefined) return cached;
+  template.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(template);
+  const size = box.getSize(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z);
+  const safe = Number.isFinite(maxDim) && maxDim > 1e-6 ? maxDim : 1;
+  templateMaxDimCache.set(template, safe);
+  return safe;
+}
+
+function getBoneAvgWorldScale(bone: THREE.Object3D): number {
+  bone.updateWorldMatrix(true, false);
+  const wPos = new THREE.Vector3();
+  const wQuat = new THREE.Quaternion();
+  const wScale = new THREE.Vector3();
+  bone.matrixWorld.decompose(wPos, wQuat, wScale);
+  const avg = (Math.abs(wScale.x) + Math.abs(wScale.y) + Math.abs(wScale.z)) / 3;
+  return Number.isFinite(avg) && avg > 1e-4 ? avg : 1;
+}
+
+/**
+ * Physical world-size guardrail: prevents any miscalibrated catalog entry, cm-authored FBX
+ * (`ChanZhan`, `weapon_LuGouZi`, `W_Right_Gun`), or 100x cross-rig scale (`黄蓉[1]`, `张三丰[1]`)
+ * from rendering as an 80m-190m giant pillar or a 1cm toothpick in battle.
+ */
+function sanitizeWeaponMountTransform(
+  spec: Jyx2WeaponMountSpec,
+  source: WeaponMountResolutionSource | 'auto',
+  bindBone: THREE.Object3D,
+  rawMaxDim: number,
+  effectiveCode: number,
+  catalog: Jyx2WeaponCatalog
+): Jyx2WeaponMountSpec {
+  const boneWorldScale = getBoneAvgWorldScale(bindBone);
+  const absScales = spec.scale.map((v) => Math.abs(v));
+  const specMax = Math.max(...absScales);
+  const specMin = Math.min(...absScales);
+  const nonUniformRatio = specMax / Math.max(1e-6, specMin);
+  const worldMaxDim = rawMaxDim * specMax * boneWorldScale;
+  const posWorldLen =
+    Math.hypot(spec.position[0], spec.position[1], spec.position[2]) * boneWorldScale;
+
+  const isAbnormal =
+    !Number.isFinite(worldMaxDim) ||
+    worldMaxDim > 3.2 ||
+    worldMaxDim < 0.22 ||
+    nonUniformRatio > 4.0 ||
+    posWorldLen > 0.85;
+  if (!isAbnormal) return spec;
+
+  const targetLen = effectiveCode === 3 ? 1.85 : effectiveCode === 2 ? 1.05 : 1.25;
+  const isDefaultWeapon = Object.values(catalog.defaults).includes(spec.weaponId);
+
+  // For built-in default weapons with bad catalog transforms, re-synthesize a calibrated grip first.
+  let next: Jyx2WeaponMountSpec = spec;
+  if (isDefaultWeapon && source !== 'byCharacterId' && source !== 'auto') {
+    const auto = buildAutoRightHandMountSpec(bindBone, effectiveCode, catalog);
+    if (auto) next = { ...auto, weaponId: spec.weaponId };
+  }
+
+  const nextAbs = next.scale.map((v) => Math.abs(v));
+  const nextMax = Math.max(...nextAbs);
+  const nextMin = Math.min(...nextAbs);
+  const nextWorldDim = rawMaxDim * nextMax * boneWorldScale;
+  const nextNonUniform = nextMax / Math.max(1e-6, nextMin);
+  if (
+    !Number.isFinite(nextWorldDim) ||
+    nextWorldDim > 3.2 ||
+    nextWorldDim < 0.22 ||
+    nextNonUniform > 4.0
+  ) {
+    const safeScale = targetLen / Math.max(1e-4, rawMaxDim * boneWorldScale);
+    const signZ = next.scale[2] < 0 ? -1 : 1;
+    next = {
+      ...next,
+      scale: [safeScale, safeScale, safeScale * signZ],
+    };
+  }
+
+  const nextPosWorldLen =
+    Math.hypot(next.position[0], next.position[1], next.position[2]) * boneWorldScale;
+  if (!Number.isFinite(nextPosWorldLen) || nextPosWorldLen > 0.85) {
+    const invBone = 1 / boneWorldScale;
+    next = {
+      ...next,
+      position: [0, 0.04 * invBone, 0],
+    };
+  }
+
+  return next;
+}
+
 /**
  * Per-character weapon mount controller matching JYX2's `BattleRole.DOMountWeapon` /
  * `UnMountCurrentWeapon` with cached per-weapon instances and async race protection.
@@ -438,7 +536,7 @@ export function createCharacterWeaponController(
   modelRoot: THREE.Object3D,
   defaultModelUrl?: string
 ): CharacterWeaponController {
-  const cachedInstances = new Map<string, THREE.Object3D>();
+  const cachedInstances = new Map<string, { instance: THREE.Object3D; rawMaxDim: number }>();
   let currentWeaponObj: THREE.Object3D | null = null;
   let currentWeaponCode = 0;
   let mountSeq = 0;
@@ -478,13 +576,46 @@ export function createCharacterWeaponController(
       if (seq !== mountSeq || !catalog) return;
 
       const modelUrl = opts.modelUrl ?? defaultModelUrl;
-      let spec = resolveWeaponMountFromCatalog(catalog, effectiveCode, {
+      let resolved = resolveWeaponMountWithSource(catalog, effectiveCode, {
         roleName: opts.roleName,
         modelUrl,
         characterId: opts.characterId,
       });
 
+      let spec: Jyx2WeaponMountSpec | null = resolved?.spec ?? null;
+      let source: WeaponMountResolutionSource | 'auto' = resolved?.source ?? 'auto';
       let bindBone = spec ? findCharacterBindBone(modelRoot, spec.bindBone) : null;
+
+      // Reject cross-skeleton-family `byRoleName` matches (e.g. a Mixamo custom model named
+      // "小龙女" or "张三丰" accidentally inheriting a QuickRig grip & scale).
+      if (spec && bindBone && (source === 'byRoleName' || source === 'donor')) {
+        const specFam = detectWeaponBoneFamily(spec.bindBone);
+        const boneFam = detectWeaponBoneFamily(bindBone.name);
+        if (specFam !== 'other' && boneFam !== 'other' && specFam !== boneFam) {
+          const retry = resolveWeaponMountWithSource(catalog, effectiveCode, {
+            roleName: opts.roleName,
+            modelUrl,
+            characterId: opts.characterId,
+            skipRoleName: true,
+          });
+          const retryBone = retry ? findCharacterBindBone(modelRoot, retry.spec.bindBone) : null;
+          const retryFam = retry ? detectWeaponBoneFamily(retry.spec.bindBone) : 'other';
+          const retryBoneFam = retryBone ? detectWeaponBoneFamily(retryBone.name) : 'other';
+          if (
+            retry &&
+            retryBone &&
+            !(retryFam !== 'other' && retryBoneFam !== 'other' && retryFam !== retryBoneFam)
+          ) {
+            spec = retry.spec;
+            source = retry.source;
+            bindBone = retryBone;
+          } else {
+            spec = null;
+            source = 'auto';
+          }
+        }
+      }
+
       if (!spec || !bindBone) {
         bindBone = findCharacterBindBone(modelRoot);
         if (!bindBone) {
@@ -493,6 +624,7 @@ export function createCharacterWeaponController(
           return;
         }
         spec = buildAutoRightHandMountSpec(bindBone, effectiveCode, catalog);
+        source = 'auto';
         if (!spec) {
           hideCurrent();
           return;
@@ -508,19 +640,27 @@ export function createCharacterWeaponController(
       const cacheKey = `${spec.weaponCode}:${spec.weaponId}:${bindBone.name}`;
       const existing = cachedInstances.get(cacheKey);
       if (existing) {
-        if (currentWeaponObj && currentWeaponObj !== existing) {
+        const safeSpec = sanitizeWeaponMountTransform(
+          spec,
+          source,
+          bindBone,
+          existing.rawMaxDim,
+          effectiveCode,
+          catalog
+        );
+        if (currentWeaponObj && currentWeaponObj !== existing.instance) {
           currentWeaponObj.visible = false;
         }
-        existing.position.set(spec.position[0], spec.position[1], spec.position[2]);
-        existing.quaternion.set(
-          spec.quaternion[0],
-          spec.quaternion[1],
-          spec.quaternion[2],
-          spec.quaternion[3]
+        existing.instance.position.set(safeSpec.position[0], safeSpec.position[1], safeSpec.position[2]);
+        existing.instance.quaternion.set(
+          safeSpec.quaternion[0],
+          safeSpec.quaternion[1],
+          safeSpec.quaternion[2],
+          safeSpec.quaternion[3]
         );
-        existing.scale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
-        existing.visible = true;
-        currentWeaponObj = existing;
+        existing.instance.scale.set(safeSpec.scale[0], safeSpec.scale[1], safeSpec.scale[2]);
+        existing.instance.visible = true;
+        currentWeaponObj = existing.instance;
         currentWeaponCode = effectiveCode;
         return;
       }
@@ -529,23 +669,32 @@ export function createCharacterWeaponController(
         const template = await loadWeaponTemplate(weaponDef);
         if (seq !== mountSeq) return;
 
-        const instance = template.clone(true);
-        instance.name = `__jyx3_weapon_${spec.weaponCode}_${spec.weaponId}`;
-        instance.userData.jyx3WeaponMount = true;
-        instance.userData.weaponCode = spec.weaponCode;
-        instance.userData.weaponId = spec.weaponId;
-        instance.position.set(spec.position[0], spec.position[1], spec.position[2]);
-        instance.quaternion.set(
-          spec.quaternion[0],
-          spec.quaternion[1],
-          spec.quaternion[2],
-          spec.quaternion[3]
+        const rawMaxDim = measureWeaponTemplateMaxDim(template);
+        const safeSpec = sanitizeWeaponMountTransform(
+          spec,
+          source,
+          bindBone,
+          rawMaxDim,
+          effectiveCode,
+          catalog
         );
-        instance.scale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
+        const instance = template.clone(true);
+        instance.name = `__jyx3_weapon_${safeSpec.weaponCode}_${safeSpec.weaponId}`;
+        instance.userData.jyx3WeaponMount = true;
+        instance.userData.weaponCode = safeSpec.weaponCode;
+        instance.userData.weaponId = safeSpec.weaponId;
+        instance.position.set(safeSpec.position[0], safeSpec.position[1], safeSpec.position[2]);
+        instance.quaternion.set(
+          safeSpec.quaternion[0],
+          safeSpec.quaternion[1],
+          safeSpec.quaternion[2],
+          safeSpec.quaternion[3]
+        );
+        instance.scale.set(safeSpec.scale[0], safeSpec.scale[1], safeSpec.scale[2]);
         instance.visible = true;
 
         bindBone.add(instance);
-        cachedInstances.set(cacheKey, instance);
+        cachedInstances.set(cacheKey, { instance, rawMaxDim });
 
         if (currentWeaponObj && currentWeaponObj !== instance) {
           currentWeaponObj.visible = false;

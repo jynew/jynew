@@ -2394,14 +2394,20 @@ export function resolveLocalProjectAssetUrlSync(
       .join('/');
     return appendLocalAssetRev(`/__jyx3_fs__/asset/${token}/${encodedRel}`);
   }
-  const cacheKey = `${modId || binding?.modId || 'default'}::${
+  const effectiveModId = modId || binding?.modId || 'default';
+  const cacheKey = `${effectiveModId}::${
     binding?.backend === 'disk-path'
       ? binding.projectPath
       : binding?.backend === 'fs-handle'
         ? binding.handleKey
         : 'idb'
   }::${normRel}`;
-  return activeBlobUrlCache.get(cacheKey) ?? trimmed;
+  const cachedBlob = activeBlobUrlCache.get(cacheKey);
+  if (cachedBlob) return cachedBlob;
+  if (isTauriRuntime() && tauriStagedAssetModCache.get(effectiveModId) === true) {
+    return buildTauriStagedModAssetUrl(effectiveModId, normRel);
+  }
+  return trimmed;
 }
 
 export function setActiveModAssetContext(
@@ -2430,6 +2436,9 @@ export function setActiveModAssetContext(
     return;
   }
   activeAssetContext = { binding, modId };
+  if (isTauriRuntime() && modId && !(binding?.backend === 'disk-path' && binding.format === 'directory')) {
+    void hasTauriStagedAssets(modId);
+  }
   const asyncFn = (rawUrl: string) =>
     resolveLocalProjectAssetUrl(activeAssetContext.binding, activeAssetContext.modId, rawUrl);
   const syncFn = (rawUrl: string) =>
@@ -2454,6 +2463,10 @@ export function guessAssetMimeType(relPath: string): string {
   if (lower.endsWith('.m4a')) return 'audio/mp4';
   if (lower.endsWith('.mp4')) return 'video/mp4';
   if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.woff2')) return 'font/woff2';
+  if (lower.endsWith('.woff')) return 'font/woff';
+  if (lower.endsWith('.ttf')) return 'font/ttf';
+  if (lower.endsWith('.otf')) return 'font/otf';
   return 'application/octet-stream';
 }
 

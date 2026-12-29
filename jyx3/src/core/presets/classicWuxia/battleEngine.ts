@@ -820,7 +820,13 @@ function applyDamageMpDeltas(
 ): void {
   const caps = getModRules().attrCaps;
   const maxMpDelta = finiteInt(extra.casterMaxMpDelta) ?? 0;
-  if (maxMpDelta !== 0) caster.role.maxMp = Math.max(0, Math.min(caps.maxMp, caster.role.maxMp + maxMpDelta));
+  if (maxMpDelta !== 0) {
+    const casterMaxMpCap =
+      caster.team === 'player'
+        ? Math.max(caster.role.maxMp, caps.maxMp)
+        : Number.MAX_SAFE_INTEGER;
+    caster.role.maxMp = Math.max(0, Math.min(casterMaxMpCap, caster.role.maxMp + maxMpDelta));
+  }
   const tMax = Math.max(target.role.maxMp, targetMaxMp ?? target.role.maxMp);
   const cMax = Math.max(caster.role.maxMp, (casterMaxMp ?? caster.role.maxMp) + maxMpDelta);
   const tDelta = finiteInt(extra.targetMpDelta) ?? 0;
@@ -2804,6 +2810,14 @@ function executeSkillImpl(
       if (target.team === caster.team) continue;
       const drainRaw = Math.max(0, params.killMp + randInt(0, 2) - randInt(0, 2));
       const drained = Math.min(target.role.mp, drainRaw);
+      const drainMaxMpCap =
+        caster.team === 'player'
+          ? Math.max(caster.role.maxMp, getModRules().attrCaps.maxMp)
+          : Number.MAX_SAFE_INTEGER;
+      const drainEffMaxMpCap =
+        caster.team === 'player'
+          ? Math.max(casterEff.maxMp, getModRules().attrCaps.maxMp)
+          : Number.MAX_SAFE_INTEGER;
       if (hooks?.hasHook('battle.calcSkillDamage')) {
         let addMax = 0;
         let casterGain = 0;
@@ -2811,7 +2825,7 @@ function executeSkillImpl(
           const halfAdd = Math.floor(params.addMp / 2);
           addMax = halfAdd >= 2 ? randInt(0, halfAdd - 1) : 0;
           const addMpVal = Math.max(0, params.addMp + randInt(0, 2) - randInt(0, 2));
-          const maxCasterMp = Math.min(9999, casterEff.maxMp + addMax);
+          const maxCasterMp = Math.min(drainEffMaxMpCap, casterEff.maxMp + addMax);
           casterGain = Math.min(maxCasterMp, Math.max(0, caster.role.mp + addMpVal)) - caster.role.mp;
         }
         const defaults: DamageHookResult = {
@@ -2859,7 +2873,7 @@ function executeSkillImpl(
         }
         const maxDelta = finiteInt(res.casterMaxMpDelta) ?? 0;
         if (maxDelta !== 0) {
-          caster.role.maxMp = Math.max(0, Math.min(9999, getModRules().attrCaps.maxMp, caster.role.maxMp + maxDelta));
+          caster.role.maxMp = Math.max(0, Math.min(drainMaxMpCap, caster.role.maxMp + maxDelta));
         }
         const tBefore = target.role.mp;
         const targetDrainEff = getEffectiveStats(target.role, itemsById, hooks);
@@ -2874,7 +2888,11 @@ function executeSkillImpl(
         const cDelta = finiteInt(res.casterMpDelta) ?? 0;
         if (cDelta !== 0 || params.addMp > 0) {
           const cBefore = caster.role.mp;
-          caster.role.mp = Math.max(0, Math.min(Math.min(9999, casterEff.maxMp + maxDelta), caster.role.mp + cDelta));
+          const casterMpCap = Math.max(
+            caster.role.maxMp,
+            Math.min(drainEffMaxMpCap, casterEff.maxMp + maxDelta)
+          );
+          caster.role.mp = Math.max(0, Math.min(casterMpCap, caster.role.mp + cDelta));
           const deltaMp = caster.role.mp - cBefore;
           if (deltaMp >= 0) {
             popups.push({ id: `mpa_${Date.now()}_${caster.unitId}_${isExtraCast ? 1 : 0}`, col: caster.col, row: caster.row, text: t('内力+{deltaMp}', { deltaMp }), tone: 'mp' });
@@ -3029,9 +3047,12 @@ function executeSkillImpl(
       if (params.addMp > 0) {
         const halfAdd = Math.floor(params.addMp / 2);
         const addMax = halfAdd >= 2 ? randInt(0, halfAdd - 1) : 0;
-        caster.role.maxMp = Math.min(9999, caster.role.maxMp + addMax);
+        caster.role.maxMp = Math.min(drainMaxMpCap, caster.role.maxMp + addMax);
         const addMpVal = Math.max(0, params.addMp + randInt(0, 2) - randInt(0, 2));
-        const maxCasterMp = Math.min(9999, casterEff.maxMp + addMax);
+        const maxCasterMp = Math.max(
+          caster.role.maxMp,
+          Math.min(drainEffMaxMpCap, casterEff.maxMp + addMax)
+        );
         const finalMp = Math.min(maxCasterMp, Math.max(0, caster.role.mp + addMpVal));
         const deltaMp = finalMp - caster.role.mp;
         caster.role.mp = finalMp;
@@ -3689,11 +3710,15 @@ export function executeItemInBattle(
       hurtAfterHp = Math.max(0, prevHurt - Math.floor(item.hpRestore / 4));
       baseHpDelta = Math.min(eff.maxHp, prevHp + add) - prevHp;
     }
+    const targetMaxHpCap =
+      target.team === 'player' ? Math.max(prevMaxHp, caps.maxHp) : Number.MAX_SAFE_INTEGER;
+    const targetMaxMpCap =
+      target.team === 'player' ? Math.max(prevMaxMp, caps.maxMp) : Number.MAX_SAFE_INTEGER;
     const base = {
       hp: baseHpDelta,
-      maxHp: Math.min(caps.maxHp, prevMaxHp + item.maxHp) - prevMaxHp,
+      maxHp: Math.min(targetMaxHpCap, prevMaxHp + item.maxHp) - prevMaxHp,
       mp: Math.min(eff.maxMp + item.maxMp, prevMp + item.mpRestore) - prevMp,
-      maxMp: Math.min(9999, prevMaxMp + item.maxMp) - prevMaxMp,
+      maxMp: Math.min(targetMaxMpCap, prevMaxMp + item.maxMp) - prevMaxMp,
       tili: Math.min(maxTiliCap, prevTili + item.tiliRestore) - prevTili,
       hurt: Math.max(0, hurtAfterHp - item.hurtRestore) - prevHurt,
       poison: Math.max(0, prevPoison - Math.floor(item.poisonRestore / 2)) - prevPoison,
@@ -3732,10 +3757,16 @@ export function executeItemInBattle(
     const finalHurtDelta = finiteInt(res.hurt) ?? base.hurt;
     const finalPoisonDelta = finiteInt(res.poison) ?? base.poison;
 
-    target.role.maxHp = Math.max(1, Math.min(caps.maxHp, prevMaxHp + finalMaxHpDelta));
-    target.role.maxMp = Math.max(0, Math.min(9999, prevMaxMp + finalMaxMpDelta));
-    target.role.hp = Math.max(0, Math.min(eff.maxHp + Math.max(0, finalMaxHpDelta), prevHp + finalHpDelta));
-    target.role.mp = Math.max(0, Math.min(eff.maxMp + Math.max(0, finalMaxMpDelta), prevMp + finalMpDelta));
+    target.role.maxHp = Math.max(1, Math.min(targetMaxHpCap, prevMaxHp + finalMaxHpDelta));
+    target.role.maxMp = Math.max(0, Math.min(targetMaxMpCap, prevMaxMp + finalMaxMpDelta));
+    target.role.hp = Math.max(
+      0,
+      Math.min(Math.max(target.role.maxHp, eff.maxHp + Math.max(0, finalMaxHpDelta)), prevHp + finalHpDelta)
+    );
+    target.role.mp = Math.max(
+      0,
+      Math.min(Math.max(target.role.maxMp, eff.maxMp + Math.max(0, finalMaxMpDelta)), prevMp + finalMpDelta)
+    );
     target.role.tili = Math.max(0, Math.min(maxTiliCap, prevTili + finalTiliDelta));
     target.role.hurt = Math.max(0, Math.min(caps.hurt, prevHurt + finalHurtDelta));
     target.role.poison = Math.max(0, Math.min(caps.poison, prevPoison + finalPoisonDelta));

@@ -3,7 +3,14 @@ import { fetchWithRetry } from '../../platform/resilientFetch';
 import { validateMod } from '../mod/validateMod';
 import type { ModPackage } from '../schema/modSchema';
 import type { ModCatalogEntry } from './modSourceSchema';
-import { planGltfDependencies, planModAssets, urlDirectory, type PlannedModAsset } from './modAssetPlan';
+import {
+  planGlbDependencies,
+  planGltfDependencies,
+  planModAssets,
+  planSceneMetaDependencies,
+  urlDirectory,
+  type PlannedModAsset,
+} from './modAssetPlan';
 
 /**
  * "Full" load mode: downloads a remote MOD (package JSON and every file it uses) into local
@@ -288,13 +295,21 @@ export async function installOrUpdateMod(opts: InstallModOptions): Promise<Insta
       blob = await resp.blob();
       validators = readValidators(resp);
     }
-    if (/\.gltf$/i.test(asset.localPath)) {
-      for (const dep of planGltfDependencies(await blob.text(), asset.url, asset.localPath)) {
+    const enqueueDeps = (deps: PlannedModAsset[]) => {
+      for (const dep of deps) {
         if (!seen.has(dep.localPath)) {
           seen.add(dep.localPath);
           queue.push(dep);
         }
       }
+    };
+    if (/\.gltf$/i.test(asset.localPath)) {
+      enqueueDeps(planGltfDependencies(await blob.text(), asset.url, asset.localPath));
+    } else if (/\.meta\.json$/i.test(asset.localPath)) {
+      enqueueDeps(planSceneMetaDependencies(await blob.text(), asset.url, asset.localPath));
+    } else if (/\.glb$/i.test(asset.localPath)) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      enqueueDeps(planGlbDependencies(bytes, asset.url, asset.localPath));
     }
     await storage.putFile(installKey, generation, asset.localPath, blob);
     files.push({ path: asset.localPath, url: asset.url, sizeBytes: blob.size, ...validators });

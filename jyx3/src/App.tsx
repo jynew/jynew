@@ -17,6 +17,8 @@ import { ModStoreHub } from './ui/store/ModStoreHub';
 import { useT } from './ui/common/useI18n';
 import { SoftwareCursorOverlay } from './ui/common/SoftwareCursorOverlay';
 import { ChunkErrorBoundary, lazyWithRetry } from './platform/lazyWithRetry';
+import { isLocalModAssetPath, resolveModAssetUrlAsync } from './assets/assetResolver';
+import { withBasePath } from './platform/basePath';
 
 const LazyEditorShell = lazyWithRetry(() => import('./ui/editor/EditorShell'));
 const LazyGamePlayView = lazyWithRetry(() =>
@@ -155,13 +157,68 @@ function ensureAppBooted(): Promise<void> {
 }
 
 export const App: React.FC = () => {
-  const { appMode, toasts, routeHydrated } = useGameStore();
+  const { appMode, toasts, routeHydrated, activeMod } = useGameStore();
   const t = useT();
   const initialRoute = useMemo(() => getInitialAppRoute(), []);
 
   useEffect(() => {
     void ensureAppBooted();
   }, []);
+
+  // Apply optional per-MOD custom UI font (`mod.meta.uiFontUrl`) only while on Title / Playing screens.
+  const activeUiFontUrl =
+    appMode === 'title' || appMode === 'playing' ? activeMod?.meta?.uiFontUrl?.trim() || '' : '';
+  const activeModId = activeMod?.meta?.id || '';
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const rootStyle = document.documentElement.style;
+    if (!activeUiFontUrl) {
+      rootStyle.removeProperty('--app-font-sans');
+      rootStyle.removeProperty('--song');
+      return;
+    }
+    let cancelled = false;
+    let loadedFace: FontFace | null = null;
+    const safeId = activeModId.replace(/[^a-zA-Z0-9_-]/g, '_') || 'mod';
+    const family = `jyx3-mod-font-${safeId}`;
+    void (async () => {
+      try {
+        const raw = isLocalModAssetPath(activeUiFontUrl)
+          ? await resolveModAssetUrlAsync(activeUiFontUrl)
+          : activeUiFontUrl;
+        if (cancelled || !raw || isLocalModAssetPath(raw)) return;
+        const finalUrl = withBasePath(raw);
+        if (typeof FontFace === 'undefined' || !document.fonts) return;
+        const face = new FontFace(family, `url("${finalUrl}")`);
+        await face.load();
+        if (cancelled) return;
+        document.fonts.add(face);
+        loadedFace = face;
+        rootStyle.setProperty(
+          '--app-font-sans',
+          `"${family}", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif`
+        );
+        rootStyle.setProperty(
+          '--song',
+          `"${family}", "Source Han Serif SC", "Noto Serif SC", "STSong", "SimSun", serif`
+        );
+      } catch {
+        // Ignore broken/missing MOD font gracefully
+      }
+    })();
+    return () => {
+      cancelled = true;
+      rootStyle.removeProperty('--app-font-sans');
+      rootStyle.removeProperty('--song');
+      if (loadedFace && document.fonts) {
+        try {
+          document.fonts.delete(loadedFace);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [activeUiFontUrl, activeModId]);
 
   if (!routeHydrated && initialRoute.mode !== 'store') {
     if (initialRoute.mode === 'editor') {

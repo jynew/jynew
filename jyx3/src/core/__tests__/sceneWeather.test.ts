@@ -14,6 +14,7 @@ describe('sdk.game.setSceneWeather sanitizing', () => {
         saturation: 0.8,
         tint: '#DFE6EE',
         sunElevation: 30,
+        unknownField: 123,
       })
     ).toEqual({
       particleMode: 'rain',
@@ -23,6 +24,7 @@ describe('sdk.game.setSceneWeather sanitizing', () => {
       exposure: 0.5,
       saturation: 0.8,
       tint: '#DFE6EE',
+      sunElevation: 30,
     });
   });
 

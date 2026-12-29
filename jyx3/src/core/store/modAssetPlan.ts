@@ -24,10 +24,11 @@ export const MOD_URL_FIELD_KEYS: ReadonlySet<string> = new Set([
   'logoUrl',
   'posterUrl',
   'loadingImages',
+  'uiFontUrl',
 ]);
 
 const ASSET_EXTENSION_RE =
-  /\.(png|jpe?g|webp|gif|svg|avif|bmp|glb|gltf|bin|fbx|obj|mtl|tga|ktx2|dds|hdr|mp3|ogg|oga|wav|m4a|aac|flac|webm|mp4)$/i;
+  /\.(png|jpe?g|webp|gif|svg|avif|bmp|glb|gltf|bin|fbx|obj|mtl|tga|ktx2|dds|hdr|mp3|ogg|oga|wav|m4a|aac|flac|webm|mp4|woff2?|ttf|otf)$/i;
 
 /** Local folder for files that were not under the MOD's own `assets/` tree. */
 export const REMOTE_ASSET_DIR = 'assets/_remote';
@@ -191,6 +192,125 @@ export function planGltfDependencies(
     const local = normalizeModAssetPath(`${dir}${decodeURIComponent(uri)}`);
     if (local) out.push({ url: u.href, localPath: local });
   }
+  return out;
+}
+
+function resolveRelativeModAssetPath(baseLocalPath: string, relUri: string): string | null {
+  const cleanRel = decodeURIComponent(relUri.split(/[?#]/)[0]).replace(/\\/g, '/');
+  const normDirect = normalizeModAssetPath(cleanRel);
+  if (normDirect) return normDirect;
+  const baseParts = baseLocalPath.replace(/\\/g, '/').split('/').slice(0, -1);
+  for (const seg of cleanRel.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (baseParts.length === 0) return null;
+      baseParts.pop();
+    } else {
+      baseParts.push(seg);
+    }
+  }
+  return normalizeModAssetPath(baseParts.join('/'));
+}
+
+/**
+ * External assets referenced by a `.meta.json` scene metadata file (`terrainSplat` control maps,
+ * tile layers, and 6-face `skybox` cubemaps).
+ */
+export function planSceneMetaDependencies(
+  metaText: string,
+  metaUrl: string,
+  metaLocalPath: string
+): PlannedModAsset[] {
+  let json: {
+    terrainSplat?: { splatUrls?: string[]; layers?: Array<{ url?: string }> };
+    skybox?: { baseUrl?: string };
+  };
+  try {
+    json = JSON.parse(metaText);
+  } catch {
+    return [];
+  }
+  const refs: string[] = [];
+  for (const s of json.terrainSplat?.splatUrls ?? []) {
+    if (typeof s === 'string' && s.trim()) refs.push(s.trim());
+  }
+  for (const layer of json.terrainSplat?.layers ?? []) {
+    if (typeof layer?.url === 'string' && layer.url.trim()) refs.push(layer.url.trim());
+  }
+  if (typeof json.skybox?.baseUrl === 'string' && json.skybox.baseUrl.trim()) {
+    const base = json.skybox.baseUrl.trim().replace(/\/+$/, '');
+    for (const face of ['px.jpg', 'nx.jpg', 'py.jpg', 'ny.jpg', 'pz.jpg', 'nz.jpg']) {
+      refs.push(`${base}/${face}`);
+    }
+  }
+  const out: PlannedModAsset[] = [];
+  const seen = new Set<string>();
+  for (const ref of refs) {
+    if (/^(data:|blob:|\/)/i.test(ref)) continue;
+    const local = resolveRelativeModAssetPath(metaLocalPath, ref);
+    if (!local || seen.has(local)) continue;
+    const u = tryUrl(ref, metaUrl);
+    if (!u) continue;
+    seen.add(local);
+    out.push({ url: u.href, localPath: local });
+  }
+  return out;
+}
+
+/**
+ * External buffers/images referenced by a binary `.glb` JSON chunk (e.g. shared `../shared/tex/*.webp`),
+ * plus optional companion `.terrain-v1.bin` sidecar heightmap for scene GLBs.
+ */
+export function planGlbDependencies(
+  glbBytes: Uint8Array,
+  glbUrl: string,
+  glbLocalPath: string
+): PlannedModAsset[] {
+  const out: PlannedModAsset[] = [];
+  const seen = new Set<string>();
+  const addRef = (uri: string) => {
+    if (!uri || /^(data:|blob:|\/)/i.test(uri)) return;
+    const u = tryUrl(uri, glbUrl);
+    if (!u) return;
+    const local = /^[a-z]+:/i.test(uri)
+      ? remoteAssetLocalPath(u.href)
+      : resolveRelativeModAssetPath(glbLocalPath, uri);
+    if (!local || seen.has(local)) return;
+    seen.add(local);
+    out.push({ url: u.href, localPath: local });
+  };
+
+  if (glbBytes.byteLength >= 20) {
+    const dv = new DataView(glbBytes.buffer, glbBytes.byteOffset, glbBytes.byteLength);
+    const magic = dv.getUint32(0, true);
+    const chunkLen = dv.getUint32(12, true);
+    const chunkType = dv.getUint32(16, true);
+    if (magic === 0x46546c67 && chunkType === 0x4e4f534a && 20 + chunkLen <= glbBytes.byteLength) {
+      try {
+        const jsonText = new TextDecoder().decode(glbBytes.subarray(20, 20 + chunkLen));
+        const json = JSON.parse(jsonText) as {
+          buffers?: Array<{ uri?: string }>;
+          images?: Array<{ uri?: string }>;
+        };
+        for (const ref of [...(json.buffers ?? []), ...(json.images ?? [])]) {
+          if (typeof ref?.uri === 'string') addRef(ref.uri);
+        }
+      } catch {
+        // ignore malformed JSON chunk
+      }
+    }
+  }
+
+  // Optional world-terrain binary height sidecar next to scene `.glb` files (404-tolerant in installer)
+  if (/\.glb$/i.test(glbLocalPath) && glbLocalPath.includes('/scenes/')) {
+    const binLocal = glbLocalPath.replace(/\.glb$/i, '.terrain-v1.bin');
+    const binUrl = glbUrl.replace(/\.glb(?=[?#]|$)/i, '.terrain-v1.bin');
+    if (binLocal !== glbLocalPath && !seen.has(binLocal)) {
+      seen.add(binLocal);
+      out.push({ url: binUrl, localPath: binLocal });
+    }
+  }
+
   return out;
 }
 

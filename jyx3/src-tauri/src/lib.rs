@@ -1717,6 +1717,14 @@ fn guess_asset_mime(rel_path: &str) -> &'static str {
         "video/mp4"
     } else if lower.ends_with(".webm") {
         "video/webm"
+    } else if lower.ends_with(".woff2") {
+        "font/woff2"
+    } else if lower.ends_with(".woff") {
+        "font/woff"
+    } else if lower.ends_with(".ttf") {
+        "font/ttf"
+    } else if lower.ends_with(".otf") {
+        "font/otf"
     } else {
         "application/octet-stream"
     }

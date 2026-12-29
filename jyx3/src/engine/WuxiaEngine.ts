@@ -1000,28 +1000,34 @@ export class WuxiaEngine {
   /** Path lookups per composed scene; its node index does not change once composed. */
   private readonly sceneNodePathCache = new WeakMap<object, Map<string, THREE.Object3D[]>>();
 
+  private normalizeSceneObjPath(rawPath: string): string {
+    return rawPath.replace(/^\/+|\/+$/g, '').replace(/\/{2,}/g, '/');
+  }
+
   private findSceneNodesByPath(rawPath: string): THREE.Object3D[] {
-    if (!this.composedScene || !rawPath) return [];
+    const cleanPath = this.normalizeSceneObjPath(rawPath);
+    if (!this.composedScene || !cleanPath) return [];
     let cache = this.sceneNodePathCache.get(this.composedScene);
     if (!cache) {
       cache = new Map();
       this.sceneNodePathCache.set(this.composedScene, cache);
     }
-    let found = cache.get(rawPath);
+    let found = cache.get(cleanPath);
     if (!found) {
-      found = this.lookupSceneNodesByPath(rawPath);
-      cache.set(rawPath, found);
+      found = this.lookupSceneNodesByPath(cleanPath);
+      cache.set(cleanPath, found);
     }
     return found.slice();
   }
 
   private lookupSceneNodesByPath(rawPath: string): THREE.Object3D[] {
-    if (!this.composedScene) return [];
+    const cleanPath = this.normalizeSceneObjPath(rawPath);
+    if (!this.composedScene || !cleanPath) return [];
     const out: THREE.Object3D[] = [];
     const seen = new Set<THREE.Object3D>();
     const variants = [
-      rawPath,
-      rawPath.startsWith('Level/') ? rawPath.slice(6) : `Level/${rawPath}`,
+      cleanPath,
+      cleanPath.startsWith('Level/') ? cleanPath.slice(6) : `Level/${cleanPath}`,
     ];
     for (const v of variants) {
       const list =
@@ -1042,9 +1048,9 @@ export class WuxiaEngine {
       }
     }
     if (out.length === 0) {
-      const suffix = `/${rawPath}`;
+      const suffix = `/${cleanPath}`;
       for (const [p, node] of this.composedScene.nodeByPath.entries()) {
-        if ((p === rawPath || p.endsWith(suffix)) && !seen.has(node)) {
+        if ((p === cleanPath || p.endsWith(suffix)) && !seen.has(node)) {
           seen.add(node);
           out.push(node);
         }
@@ -1138,25 +1144,21 @@ export class WuxiaEngine {
     if (!paths || paths.length === 0 || !this.currentSceneDef) return undefined;
     const scId = this.currentSceneDef.id;
     const prefix = `${scId}:`;
+    // Deduplicate legacy keys with trailing/duplicate slashes (e.g. "NPC/others" vs "NPC/others/"),
+    // keeping the latest entry in insertion order so older saves self-heal immediately.
+    const canonicalStates = new Map<string, boolean>();
+    for (const [fullKey, val] of Object.entries(this.sceneObjectStates)) {
+      if (!fullKey.startsWith(prefix)) continue;
+      const canon = this.normalizeSceneObjPath(fullKey.slice(prefix.length)).replace(/^Level\//, '');
+      if (canon) canonicalStates.set(canon, val);
+    }
     let anySelfState: boolean | undefined;
     let blockedByAncestor = false;
     for (const rawPath of paths) {
-      const cleanPath = rawPath.replace(/^Level\//, '');
-      let selfState: boolean | undefined;
-      const exactKeys = [
-        `${prefix}${rawPath}`,
-        `${prefix}${cleanPath}`,
-        `${prefix}Level/${cleanPath}`,
-      ];
-      for (const k of exactKeys) {
-        if (k in this.sceneObjectStates) {
-          selfState = this.sceneObjectStates[k];
-        }
-      }
+      const cleanPath = this.normalizeSceneObjPath(rawPath).replace(/^Level\//, '');
+      let selfState: boolean | undefined = canonicalStates.get(cleanPath);
       let ancFalse = false;
-      for (const [fullKey, val] of Object.entries(this.sceneObjectStates)) {
-        if (!fullKey.startsWith(prefix)) continue;
-        const objPath = fullKey.slice(prefix.length).replace(/^Level\//, '');
+      for (const [objPath, val] of canonicalStates.entries()) {
         if (cleanPath === objPath || cleanPath.endsWith(`/${objPath}`)) {
           if (selfState === undefined) selfState = val;
         } else if (
@@ -1871,17 +1873,20 @@ export class WuxiaEngine {
     }
 
     // Apply ReplaceSceneObject overrides (e.g. 83_shengtang book144..157, FightForTop NPC hiding).
-    // Sort by segment depth ascending so deeper child overrides always override parent container states.
+    // Deduplicate canonical paths (so legacy saves containing both "NPC/others": true and
+    // "NPC/others/": false settle to the latest value) and sort by segment depth ascending.
     if (this.composedScene && this.currentSceneDef) {
       const prefix = `${this.currentSceneDef.id}:`;
-      const ordered = Object.entries(this.sceneObjectStates)
-        .filter(([fullKey]) => fullKey.startsWith(prefix))
-        .map(([fullKey, visible]) => {
-          const objPath = fullKey.slice(prefix.length);
-          const depth = objPath.replace(/^Level\//, '').split('/').length;
-          return { objPath, visible, depth };
-        })
-        .sort((a, b) => a.depth - b.depth);
+      const mergedByCanon = new Map<string, { objPath: string; visible: boolean; depth: number }>();
+      for (const [fullKey, visible] of Object.entries(this.sceneObjectStates)) {
+        if (!fullKey.startsWith(prefix)) continue;
+        const cleanObjPath = this.normalizeSceneObjPath(fullKey.slice(prefix.length));
+        if (!cleanObjPath) continue;
+        const canonKey = cleanObjPath.replace(/^Level\//, '');
+        const depth = canonKey.split('/').filter(Boolean).length;
+        mergedByCanon.set(canonKey, { objPath: cleanObjPath, visible, depth });
+      }
+      const ordered = Array.from(mergedByCanon.values()).sort((a, b) => a.depth - b.depth);
       for (const { objPath, visible } of ordered) {
         const nodes = this.findSceneNodesByPath(objPath);
         for (const node of nodes) {

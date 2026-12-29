@@ -663,6 +663,16 @@ export const SceneVfxEmitterSchema = z.object({
 });
 export type SceneVfxEmitter = z.infer<typeof SceneVfxEmitterSchema>;
 
+export const SceneVariantSchema = z.object({
+  sceneGltfUrl: z.string().optional(),
+  sceneMetaUrl: z.string().optional(),
+  theme: SceneThemeSchema.optional(),
+  atmosphere: SceneAtmosphereSchema.optional(),
+  ambientColor: z.string().optional(),
+  fogColor: z.string().optional(),
+});
+export type SceneVariantDef = z.infer<typeof SceneVariantSchema>;
+
 export const SceneDefSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -670,6 +680,8 @@ export const SceneDefSchema = z.object({
   unitySceneName: z.string().optional(),
   sceneGltfUrl: z.string().optional(),
   sceneMetaUrl: z.string().optional(),
+  /** Optional named visual variants (e.g. `{ night: { sceneGltfUrl, sceneMetaUrl } }`) switchable via `sdk.game.setSceneWeather({ sceneVariant })`. */
+  variants: z.record(z.string(), SceneVariantSchema).optional(),
   isWorldMap: z.boolean().default(false),
   isBattleScene: z.boolean().optional(),
   hasPointLight: z.boolean().optional(),
@@ -840,6 +852,8 @@ export const ModMetaSchema = z.object({
   loadingImages: z.array(z.string().min(1)).optional(),
   /** Optional custom tips cycled on the full-screen MOD preload screen. */
   loadingTips: z.array(z.string().min(1)).optional(),
+  /** Optional custom UI font file (URL or MOD-relative `assets/...` .woff2/.ttf/.otf) applied while playing this MOD. */
+  uiFontUrl: z.string().min(1).optional(),
 });
 export type ModMeta = z.infer<typeof ModMetaSchema>;
 
@@ -921,6 +935,10 @@ export const ModAssetFormatSchema = z.enum([
   'ogg',
   'mp4',
   'webm',
+  'woff2',
+  'woff',
+  'ttf',
+  'otf',
 ]);
 export type ModAssetFormat = z.infer<typeof ModAssetFormatSchema>;
 

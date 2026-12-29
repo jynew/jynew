@@ -239,6 +239,10 @@ export function inferAssetFormatFromPath(raw: string): ModAssetFormat | null {
   if (clean.endsWith('.ogg')) return 'ogg';
   if (clean.endsWith('.mp4')) return 'mp4';
   if (clean.endsWith('.webm')) return 'webm';
+  if (clean.endsWith('.woff2')) return 'woff2';
+  if (clean.endsWith('.woff')) return 'woff';
+  if (clean.endsWith('.ttf')) return 'ttf';
+  if (clean.endsWith('.otf')) return 'otf';
   return null;
 }
 
