@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Plus, RotateCcw, Search, Sparkles, Trash2, Wind } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Film, Play, Plus, RotateCcw, Search, Sparkles, Trash2, UserCheck, Wind } from 'lucide-react';
 import {
   getFallbackItemIconUrl,
   getFallbackPortraitUrl,
@@ -11,7 +11,10 @@ import { getAffectedCells } from '../../core/battle/battleEngine';
 import { createSplitNode, createTabsNode } from '../../core/editor/dockLayout';
 import type {
   BattleGridConfig,
+  CustomSkillMotionClips,
+  HumanoidAvatarConfig,
   ItemType,
+  ModelProfile,
   ModelStyle,
   SkillCategory,
   SkillCoverType,
@@ -20,6 +23,14 @@ import type {
   SpringBoneConfig,
   SpringColliderConfig,
 } from '../../core/schema/modSchema';
+import {
+  HUMANOID_BONE_GROUPS,
+  HUMANOID_BONE_KEYS,
+  HUMANOID_BONE_LABELS,
+  autoDetectHumanoidBoneMap,
+  type HumanoidBoneKey,
+} from '../../engine/character/HumanoidRetargeter';
+import { loadJyx2MotionBank, peekJyx2MotionBank } from '../../engine/character/Jyx2MotionBank';
 import type { SpringBoneCandidate } from '../../engine/character/SpringBoneSolver';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
@@ -90,17 +101,62 @@ const REQUIRED_STATS = [
 const EMPTY_SPRING_BONES: SpringBoneConfig[] = [];
 const EMPTY_SPRING_COLLIDERS: SpringColliderConfig[] = [];
 
+const CHARACTER_CLIP_SLOTS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: 'idle', label: '待机 (idle)' },
+  { key: 'walk', label: '行走 (walk)' },
+  { key: 'run', label: '奔跑 (run)' },
+  { key: 'battle_idle', label: '战斗待机 (battle_idle)' },
+  { key: 'attack', label: '攻击 (attack)' },
+  { key: 'hit', label: '受击 (hit)' },
+  { key: 'die', label: '倒地 (die)' },
+  { key: 'stun', label: '眩晕 (stun)' },
+  { key: 'use_item', label: '使用物品 (use_item)' },
+  { key: 'anqi', label: '暗器 (anqi)' },
+];
+
+const SKILL_CLIP_SLOTS: ReadonlyArray<{ key: keyof CustomSkillMotionClips; label: string }> = [
+  { key: 'attack', label: '攻击' },
+  { key: 'idle', label: '待机' },
+  { key: 'move', label: '移动' },
+  { key: 'hurt', label: '受击' },
+  { key: 'stun', label: '眩晕' },
+];
+
+const DEFAULT_PREVIEW_CLIPS: ReadonlyArray<{ id: number; label: string }> = [
+  { id: 0, label: '站立待机' },
+  { id: 1, label: '地图行走' },
+  { id: 2, label: '战斗待机' },
+  { id: 3, label: '受击' },
+  { id: 4, label: '眩晕' },
+  { id: 5, label: '暗器' },
+  { id: 6, label: '使用物品' },
+  { id: 7, label: '倒地' },
+  { id: 9, label: '世界待机' },
+];
+
 export const CharactersEditor: React.FC = () => {
   useLocale();
   const { mod, selectedCharacterId, setSelectedCharacterId, mutateMod } =
     useEditorStore();
   const [springPanelOpen, setSpringPanelOpen] = useState(false);
+  const [clipMapPanelOpen, setClipMapPanelOpen] = useState(false);
+  const [avatarPanelOpen, setAvatarPanelOpen] = useState(false);
   const [inspectedBones, setInspectedBones] = useState<{
     url: string;
     allBones: string[];
     candidates: SpringBoneCandidate[];
     bodyColliders: SpringColliderConfig[];
   }>({ url: '', allBones: [], candidates: [], bodyColliders: [] });
+  const [inspectedClips, setInspectedClips] = useState<{ url: string; clips: string[] }>({
+    url: '',
+    clips: [],
+  });
+  const [selectedClipOverride, setSelectedClipOverride] = useState('');
+  const [newSkillBindId, setNewSkillBindId] = useState('');
+  const [previewBuiltInClipId, setPreviewBuiltInClipId] = useState<number | null>(null);
+  const [showCalibratedTPose, setShowCalibratedTPose] = useState(false);
+  const [selectedOffsetBone, setSelectedOffsetBone] = useState<HumanoidBoneKey>('leftUpperArm');
+  const [motionBankClips, setMotionBankClips] = useState<Array<{ id: number; name: string }>>([]);
   const [newSpringBoneName, setNewSpringBoneName] = useState('');
   const [newColliderBoneName, setNewColliderBoneName] = useState('');
   const ch =
@@ -111,29 +167,43 @@ export const CharactersEditor: React.FC = () => {
   const modelProfile = modelUrlKey ? mod.modelProfiles?.[modelUrlKey] : undefined;
   const springBones = modelProfile?.springBones ?? EMPTY_SPRING_BONES;
   const springColliders = modelProfile?.springColliders ?? EMPTY_SPRING_COLLIDERS;
+  const clipMap = modelProfile?.clipMap;
+  const skillClipMap = modelProfile?.skillClipMap;
+  const humanoidAvatar = modelProfile?.humanoidAvatar;
   const activeBoneInfo = inspectedBones.url === modelUrlKey ? inspectedBones : null;
+  const activeClipList = inspectedClips.url === modelUrlKey ? inspectedClips.clips : [];
 
-  const mutateModelSpringProfile = (
-    updater: (state: {
-      springBones: SpringBoneConfig[];
-      springColliders: SpringColliderConfig[];
-    }) => void,
+  const mutateModelProfile = (
+    updater: (profile: ModelProfile) => void,
     coalesceKey?: string
   ) => {
     if (!modelUrlKey) return;
     mutateMod(
       (d) => {
         const profiles = d.modelProfiles ?? {};
-        const prev = profiles[modelUrlKey] ?? {};
-        const nextBones = [...(prev.springBones ?? [])];
-        const nextColliders = [...(prev.springColliders ?? [])];
-        updater({ springBones: nextBones, springColliders: nextColliders });
-        const nextProfile = { ...prev };
-        if (nextBones.length > 0) nextProfile.springBones = nextBones;
-        else delete nextProfile.springBones;
-        if (nextColliders.length > 0) nextProfile.springColliders = nextColliders;
-        else delete nextProfile.springColliders;
-
+        const nextProfile: ModelProfile = JSON.parse(
+          JSON.stringify(profiles[modelUrlKey] ?? {})
+        );
+        updater(nextProfile);
+        if (nextProfile.springBones && nextProfile.springBones.length === 0) {
+          delete nextProfile.springBones;
+        }
+        if (nextProfile.springColliders && nextProfile.springColliders.length === 0) {
+          delete nextProfile.springColliders;
+        }
+        if (nextProfile.clipMap && Object.keys(nextProfile.clipMap).length === 0) {
+          delete nextProfile.clipMap;
+        }
+        if (nextProfile.skillClipMap && Object.keys(nextProfile.skillClipMap).length === 0) {
+          delete nextProfile.skillClipMap;
+        }
+        if (
+          nextProfile.humanoidAvatar &&
+          Object.keys(nextProfile.humanoidAvatar.boneMap ?? {}).length === 0 &&
+          !nextProfile.humanoidAvatar.enabled
+        ) {
+          delete nextProfile.humanoidAvatar;
+        }
         if (Object.keys(nextProfile).length > 0) {
           profiles[modelUrlKey] = nextProfile;
           d.modelProfiles = profiles;
@@ -147,6 +217,38 @@ export const CharactersEditor: React.FC = () => {
       true,
       coalesceKey
     );
+  };
+
+  const mutateModelSpringProfile = (
+    updater: (state: {
+      springBones: SpringBoneConfig[];
+      springColliders: SpringColliderConfig[];
+    }) => void,
+    coalesceKey?: string
+  ) => {
+    mutateModelProfile((profile) => {
+      const nextBones = [...(profile.springBones ?? [])];
+      const nextColliders = [...(profile.springColliders ?? [])];
+      updater({ springBones: nextBones, springColliders: nextColliders });
+      if (nextBones.length > 0) profile.springBones = nextBones;
+      else delete profile.springBones;
+      if (nextColliders.length > 0) profile.springColliders = nextColliders;
+      else delete profile.springColliders;
+    }, coalesceKey);
+  };
+
+  const ensureMotionBankClips = () => {
+    if (motionBankClips.length > 0) return;
+    const apply = (bank: NonNullable<ReturnType<typeof peekJyx2MotionBank>>) => {
+      const items = Object.entries(bank.index.clips)
+        .map(([id, take]) => ({ id: Number(id), name: take.name }))
+        .filter((x) => Number.isFinite(x.id))
+        .sort((a, b) => a.id - b.id);
+      setMotionBankClips(items);
+    };
+    const cached = peekJyx2MotionBank();
+    if (cached) apply(cached);
+    else void loadJyx2MotionBank().then((b) => { if (b) apply(b); });
   };
 
   const headPrefix = mod.jyx2Meta?.assetHeadPrefix ?? 'head';
@@ -287,6 +389,13 @@ export const CharactersEditor: React.FC = () => {
                 onBonesInspected={(info) => {
                   setInspectedBones({ url: modelUrlKey, ...info });
                 }}
+                onClipsInspected={(clips) => {
+                  setInspectedClips({ url: modelUrlKey, clips });
+                }}
+                selectedClipOverride={selectedClipOverride}
+                avatarConfig={humanoidAvatar}
+                previewBuiltInClipId={previewBuiltInClipId}
+                showCalibratedTPose={showCalibratedTPose}
               />
             </div>
 
@@ -777,6 +886,588 @@ export const CharactersEditor: React.FC = () => {
                         ))}
                       </div>
                     )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Custom Animation Clip Mapping (#1560) */}
+          {modelUrlKey && (
+            <div className="rounded-2xl border border-stone-800 bg-stone-900">
+              <button
+                type="button"
+                onClick={() => setClipMapPanelOpen((v) => !v)}
+                className="flex w-full items-center justify-between px-4 py-3 text-left transition hover:bg-stone-800/60"
+              >
+                <div className="flex items-center gap-2">
+                  {clipMapPanelOpen ? (
+                    <ChevronDown className="h-4 w-4 text-sky-400" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-stone-400" />
+                  )}
+                  <Film className="h-4 w-4 text-sky-400" />
+                  <span className="font-bold text-sky-200">
+                    {tr('自定义动画映射 (GLB 动作槽位)')}
+                  </span>
+                  <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
+                    {Object.keys(clipMap ?? {}).length} {tr('个槽位')} · {activeClipList.length} {tr('个片段')}
+                  </span>
+                </div>
+                <span className="text-[10px] text-stone-400">
+                  {tr('按模型路径保存在 data/model-profiles.json')}
+                </span>
+              </button>
+
+              {clipMapPanelOpen && (
+                <div className="space-y-4 border-t border-stone-800 p-4">
+                  <div className="text-[11px] text-stone-400">
+                    {tr('为自定义 GLB 模型的动作槽位指定具体动画片段名，未指定时自动按名称推断。')}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {CHARACTER_CLIP_SLOTS.map((slot) => {
+                      const val = clipMap?.[slot.key] ?? '';
+                      return (
+                        <div
+                          key={slot.key}
+                          className="flex items-center gap-1.5 rounded-lg border border-stone-800 bg-stone-950/70 px-2.5 py-1.5"
+                        >
+                          <span className="w-32 shrink-0 text-[10px] text-stone-300">
+                            {tr(slot.label)}
+                          </span>
+                          {activeClipList.length > 0 ? (
+                            <select
+                              value={val}
+                              onChange={(e) => {
+                                const next = e.target.value;
+                                mutateModelProfile((p) => {
+                                  const map = { ...(p.clipMap ?? {}) };
+                                  if (next) map[slot.key] = next;
+                                  else delete map[slot.key];
+                                  if (Object.keys(map).length > 0) p.clipMap = map;
+                                  else delete p.clipMap;
+                                });
+                              }}
+                              className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-100"
+                            >
+                              <option value="">{tr('自动推断')}</option>
+                              {activeClipList.map((cn) => (
+                                <option key={cn} value={cn}>
+                                  {cn}
+                                </option>
+                              ))}
+                              {val && !activeClipList.includes(val) && (
+                                <option value={val}>{val}</option>
+                              )}
+                            </select>
+                          ) : (
+                            <input
+                              value={val}
+                              onChange={(e) => {
+                                const next = e.target.value.trim();
+                                mutateModelProfile((p) => {
+                                  const map = { ...(p.clipMap ?? {}) };
+                                  if (next) map[slot.key] = next;
+                                  else delete map[slot.key];
+                                  if (Object.keys(map).length > 0) p.clipMap = map;
+                                  else delete p.clipMap;
+                                });
+                              }}
+                              placeholder={tr('片段名（留空自动）')}
+                              className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-100"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            disabled={!val}
+                            onClick={() => {
+                              setShowCalibratedTPose(false);
+                              setPreviewBuiltInClipId(null);
+                              setSelectedClipOverride('');
+                              requestAnimationFrame(() => setSelectedClipOverride(val));
+                            }}
+                            className="flex shrink-0 items-center gap-0.5 rounded border border-sky-700/60 bg-sky-950/40 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/50 disabled:opacity-40"
+                          >
+                            <Play className="h-2.5 w-2.5" /> {tr('试播')}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Per-skill custom GLB clip bindings */}
+                  <div className="space-y-2 border-t border-stone-800/80 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-sky-200">
+                        {tr('武功专属动作绑定')}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={newSkillBindId}
+                          onChange={(e) => setNewSkillBindId(e.target.value)}
+                          className="rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[10px] text-stone-200"
+                        >
+                          <option value="">{tr('选择要绑定的武功…')}</option>
+                          {mod.skills.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.id})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!newSkillBindId}
+                          onClick={() => {
+                            if (!newSkillBindId) return;
+                            mutateModelProfile((p) => {
+                              const map = { ...(p.skillClipMap ?? {}) };
+                              if (!map[newSkillBindId]) map[newSkillBindId] = {};
+                              p.skillClipMap = map;
+                            });
+                            setNewSkillBindId('');
+                          }}
+                          className="rounded border border-sky-600/60 bg-sky-500/15 px-2 py-1 text-[10px] text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                        >
+                          + {tr('添加绑定')}
+                        </button>
+                      </div>
+                    </div>
+                    {skillClipMap && Object.keys(skillClipMap).length > 0 && (
+                      <div className="space-y-2">
+                        {Object.entries(skillClipMap).map(([sid, clips]) => {
+                          const sDef = mod.skills.find((s) => s.id === sid);
+                          return (
+                            <div
+                              key={sid}
+                              className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-950/70 p-2.5"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold text-amber-200">
+                                  {sDef?.name ?? sid}{' '}
+                                  <span className="font-mono text-[10px] text-stone-500">({sid})</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    mutateModelProfile((p) => {
+                                      if (!p.skillClipMap) return;
+                                      const next = { ...p.skillClipMap };
+                                      delete next[sid];
+                                      if (Object.keys(next).length > 0) p.skillClipMap = next;
+                                      else delete p.skillClipMap;
+                                    })
+                                  }
+                                  className="rounded border border-rose-900/60 bg-rose-950/40 px-1.5 py-0.5 text-[10px] text-rose-300"
+                                >
+                                  {tr('移除')}
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                                {SKILL_CLIP_SLOTS.map((slot) => {
+                                  const v = clips[slot.key] ?? '';
+                                  return (
+                                    <label key={slot.key} className="space-y-0.5 text-[10px] text-stone-400">
+                                      <span>{tr(slot.label)}</span>
+                                      {activeClipList.length > 0 ? (
+                                        <select
+                                          value={v}
+                                          onChange={(e) => {
+                                            const next = e.target.value;
+                                            mutateModelProfile((p) => {
+                                              const map = { ...(p.skillClipMap ?? {}) };
+                                              const entry = { ...(map[sid] ?? {}) };
+                                              if (next) entry[slot.key] = next;
+                                              else delete entry[slot.key];
+                                              map[sid] = entry;
+                                              p.skillClipMap = map;
+                                            });
+                                          }}
+                                          className="w-full rounded border border-stone-700 bg-stone-900 px-1 py-0.5 text-[10px] text-stone-100"
+                                        >
+                                          <option value="">{tr('默认')}</option>
+                                          {activeClipList.map((cn) => (
+                                            <option key={cn} value={cn}>{cn}</option>
+                                          ))}
+                                          {v && !activeClipList.includes(v) && (
+                                            <option value={v}>{v}</option>
+                                          )}
+                                        </select>
+                                      ) : (
+                                        <input
+                                          value={v}
+                                          onChange={(e) => {
+                                            const next = e.target.value.trim();
+                                            mutateModelProfile((p) => {
+                                              const map = { ...(p.skillClipMap ?? {}) };
+                                              const entry = { ...(map[sid] ?? {}) };
+                                              if (next) entry[slot.key] = next;
+                                              else delete entry[slot.key];
+                                              map[sid] = entry;
+                                              p.skillClipMap = map;
+                                            });
+                                          }}
+                                          placeholder={tr('默认')}
+                                          className="w-full rounded border border-stone-700 bg-stone-900 px-1 py-0.5 text-[10px] text-stone-100"
+                                        />
+                                      )}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Humanoid Avatar Bone Mapping & Built-in Motion Retargeting (#1561) */}
+          {modelUrlKey && (
+            <div className="rounded-2xl border border-stone-800 bg-stone-900">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !avatarPanelOpen;
+                  setAvatarPanelOpen(next);
+                  if (next) ensureMotionBankClips();
+                }}
+                className="flex w-full items-center justify-between px-4 py-3 text-left transition hover:bg-stone-800/60"
+              >
+                <div className="flex items-center gap-2">
+                  {avatarPanelOpen ? (
+                    <ChevronDown className="h-4 w-4 text-violet-400" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-stone-400" />
+                  )}
+                  <UserCheck className="h-4 w-4 text-violet-400" />
+                  <span className="font-bold text-violet-200">
+                    {tr('人形骨骼映射 (Humanoid Avatar)')}
+                  </span>
+                  <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
+                    {Object.keys(humanoidAvatar?.boneMap ?? {}).length}/{HUMANOID_BONE_KEYS.length}{' '}
+                    {tr('已映射')}
+                  </span>
+                </div>
+                <span className="text-[10px] text-stone-400">
+                  {tr('映射后可共用内置动作库 (motion.bin)')}
+                </span>
+              </button>
+
+              {avatarPanelOpen && (
+                <div className="space-y-4 border-t border-stone-800 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-stone-200">
+                      <input
+                        type="checkbox"
+                        checked={humanoidAvatar?.enabled !== false}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          mutateModelProfile((p) => {
+                            const prev: HumanoidAvatarConfig = p.humanoidAvatar ?? {
+                              enabled: true,
+                              boneMap: {},
+                              autoAlignTPose: true,
+                            };
+                            p.humanoidAvatar = { ...prev, enabled };
+                          });
+                        }}
+                        className="accent-violet-400"
+                      />
+                      {tr('启用人形骨骼重定向')}
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!activeBoneInfo || activeBoneInfo.allBones.length === 0}
+                        onClick={() => {
+                          if (!activeBoneInfo) return;
+                          const detected = autoDetectHumanoidBoneMap(activeBoneInfo.allBones);
+                          mutateModelProfile((p) => {
+                            const prev: HumanoidAvatarConfig = p.humanoidAvatar ?? {
+                              enabled: true,
+                              boneMap: {},
+                              autoAlignTPose: true,
+                            };
+                            p.humanoidAvatar = {
+                              ...prev,
+                              enabled: true,
+                              boneMap: detected as Record<string, string>,
+                            };
+                          });
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-violet-500/60 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-40"
+                      >
+                        <Sparkles className="h-3 w-3" /> {tr('自动识别骨骼')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCalibratedTPose(false);
+                          setPreviewBuiltInClipId(null);
+                          mutateModelProfile((p) => {
+                            delete p.humanoidAvatar;
+                          });
+                        }}
+                        className="rounded-lg border border-rose-800/60 bg-rose-950/35 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-900/50"
+                      >
+                        {tr('清空映射')}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* T-Pose Calibration & Built-in Clip Preview */}
+                  <div className="space-y-2.5 rounded-xl border border-stone-800 bg-stone-950/60 p-3">
+                    <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                      <label className="flex cursor-pointer items-center gap-1.5 text-stone-200">
+                        <input
+                          type="checkbox"
+                          checked={humanoidAvatar?.autoAlignTPose !== false}
+                          onChange={(e) => {
+                            const autoAlignTPose = e.target.checked;
+                            mutateModelProfile((p) => {
+                              const prev: HumanoidAvatarConfig = p.humanoidAvatar ?? {
+                                enabled: true,
+                                boneMap: {},
+                                autoAlignTPose: true,
+                              };
+                              p.humanoidAvatar = { ...prev, autoAlignTPose };
+                            });
+                          }}
+                          className="accent-violet-400"
+                        />
+                        {tr('自动对齐 T-Pose')}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewBuiltInClipId(null);
+                          setShowCalibratedTPose((v) => !v);
+                        }}
+                        className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                          showCalibratedTPose
+                            ? 'border-violet-400 bg-violet-500/25 text-violet-100'
+                            : 'border-stone-700 bg-stone-900 text-stone-300'
+                        }`}
+                      >
+                        {showCalibratedTPose ? tr('退出 T-Pose 预览') : tr('预览校准 T-Pose')}
+                      </button>
+                      <label className="flex items-center gap-1 text-[10px] text-stone-300">
+                        <span>{tr('朝向偏移(°)')}</span>
+                        <input
+                          type="number"
+                          min={-180}
+                          max={180}
+                          step={15}
+                          value={humanoidAvatar?.facingYawDeg ?? ''}
+                          placeholder={tr('自动')}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            mutateModelProfile((p) => {
+                              const prev: HumanoidAvatarConfig = p.humanoidAvatar ?? {
+                                enabled: true,
+                                boneMap: {},
+                                autoAlignTPose: true,
+                              };
+                              const next = { ...prev };
+                              if (raw === '') delete next.facingYawDeg;
+                              else next.facingYawDeg = Math.max(-180, Math.min(180, Number(raw) || 0));
+                              p.humanoidAvatar = next;
+                            }, `avatar-yaw:${modelUrlKey}`);
+                          }}
+                          className="w-16 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-mono text-stone-100"
+                        />
+                      </label>
+                    </div>
+
+                    {/* Built-in motion.bin live preview */}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="text-stone-400">{tr('内置动作试播')}</span>
+                      <select
+                        value={previewBuiltInClipId ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === '') {
+                            setPreviewBuiltInClipId(null);
+                          } else {
+                            setShowCalibratedTPose(false);
+                            setPreviewBuiltInClipId(Number(raw));
+                          }
+                        }}
+                        className="min-w-[160px] rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[10px] text-stone-100"
+                      >
+                        <option value="">{tr('选择内置动作试播…')}</option>
+                        {DEFAULT_PREVIEW_CLIPS.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            #{c.id} · {tr(c.label)}
+                          </option>
+                        ))}
+                        {motionBankClips.map((c) => (
+                          <option key={`bank-${c.id}`} value={c.id}>
+                            #{c.id} · {c.name}
+                          </option>
+                        ))}
+                      </select>
+                      {previewBuiltInClipId !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewBuiltInClipId(null)}
+                          className="rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-stone-300 hover:bg-stone-800"
+                        >
+                          {tr('停止预览')}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Manual per-bone T-Pose XYZ offset sliders */}
+                    <div className="space-y-1.5 border-t border-stone-800/80 pt-2">
+                      <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                        <span className="text-stone-400">{tr('骨骼 T-Pose 微调')}</span>
+                        <select
+                          value={selectedOffsetBone}
+                          onChange={(e) => setSelectedOffsetBone(e.target.value as HumanoidBoneKey)}
+                          className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-stone-200"
+                        >
+                          {HUMANOID_BONE_KEYS.map((k) => (
+                            <option key={k} value={k}>
+                              {tr(HUMANOID_BONE_LABELS[k])}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mutateModelProfile((p) => {
+                              if (!p.humanoidAvatar?.tPoseOffsets) return;
+                              const next = { ...p.humanoidAvatar.tPoseOffsets };
+                              delete next[selectedOffsetBone];
+                              p.humanoidAvatar = {
+                                ...p.humanoidAvatar,
+                                tPoseOffsets: Object.keys(next).length > 0 ? next : undefined,
+                              };
+                            })
+                          }
+                          className="flex items-center gap-0.5 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-stone-300 hover:bg-stone-800"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" /> {tr('重置')}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(['X', 'Y', 'Z'] as const).map((axis, axisIdx) => {
+                          const cur = humanoidAvatar?.tPoseOffsets?.[selectedOffsetBone] ?? [0, 0, 0];
+                          return (
+                            <label key={axis} className="space-y-0.5 text-[10px] text-stone-400">
+                              <div className="flex justify-between font-mono">
+                                <span>{axis}</span>
+                                <span>{cur[axisIdx]}°</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={-90}
+                                max={90}
+                                step={1}
+                                value={cur[axisIdx]}
+                                onChange={(e) => {
+                                  const deg = Number(e.target.value);
+                                  mutateModelProfile((p) => {
+                                    const prev: HumanoidAvatarConfig = p.humanoidAvatar ?? {
+                                      enabled: true,
+                                      boneMap: {},
+                                      autoAlignTPose: true,
+                                    };
+                                    const offsets = { ...(prev.tPoseOffsets ?? {}) };
+                                    const tuple: [number, number, number] = [
+                                      ...(offsets[selectedOffsetBone] ?? [0, 0, 0]),
+                                    ] as [number, number, number];
+                                    tuple[axisIdx] = deg;
+                                    offsets[selectedOffsetBone] = tuple;
+                                    p.humanoidAvatar = { ...prev, tPoseOffsets: offsets };
+                                  }, `avatar-off:${modelUrlKey}:${selectedOffsetBone}:${axisIdx}`);
+                                }}
+                                className="w-full accent-violet-400"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Grouped Bone Mapping Dropdowns */}
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    {HUMANOID_BONE_GROUPS.map((group) => (
+                      <div
+                        key={group.label}
+                        className="space-y-1.5 rounded-xl border border-stone-800 bg-stone-950/50 p-2.5"
+                      >
+                        <div className="text-[10px] font-bold text-violet-300">
+                          {tr(group.label)}
+                        </div>
+                        {group.keys.map((key) => {
+                          const val = humanoidAvatar?.boneMap?.[key] ?? '';
+                          return (
+                            <div key={key} className="flex items-center gap-1.5">
+                              <span className="w-28 shrink-0 truncate text-[10px] text-stone-300">
+                                {tr(HUMANOID_BONE_LABELS[key])}
+                              </span>
+                              {activeBoneInfo && activeBoneInfo.allBones.length > 0 ? (
+                                <select
+                                  value={val}
+                                  onChange={(e) => {
+                                    const next = e.target.value;
+                                    mutateModelProfile((p) => {
+                                      const prev: HumanoidAvatarConfig = p.humanoidAvatar ?? {
+                                        enabled: true,
+                                        boneMap: {},
+                                        autoAlignTPose: true,
+                                      };
+                                      const boneMap = { ...(prev.boneMap ?? {}) };
+                                      if (next) boneMap[key] = next;
+                                      else delete boneMap[key];
+                                      p.humanoidAvatar = { ...prev, boneMap };
+                                    });
+                                  }}
+                                  className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-100"
+                                >
+                                  <option value="">{tr('未映射')}</option>
+                                  {activeBoneInfo.allBones.map((bn) => (
+                                    <option key={bn} value={bn}>
+                                      {bn}
+                                    </option>
+                                  ))}
+                                  {val && !activeBoneInfo.allBones.includes(val) && (
+                                    <option value={val}>{val}</option>
+                                  )}
+                                </select>
+                              ) : (
+                                <input
+                                  value={val}
+                                  onChange={(e) => {
+                                    const next = e.target.value.trim();
+                                    mutateModelProfile((p) => {
+                                      const prev: HumanoidAvatarConfig = p.humanoidAvatar ?? {
+                                        enabled: true,
+                                        boneMap: {},
+                                        autoAlignTPose: true,
+                                      };
+                                      const boneMap = { ...(prev.boneMap ?? {}) };
+                                      if (next) boneMap[key] = next;
+                                      else delete boneMap[key];
+                                      p.humanoidAvatar = { ...prev, boneMap };
+                                    });
+                                  }}
+                                  placeholder={tr('未映射')}
+                                  className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-100"
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1758,6 +2449,51 @@ export const SkillsEditor: React.FC = () => {
                       })
                     }
                   />
+                </div>
+                <div className="space-y-2 border-t border-stone-800/80 pt-3">
+                  <div className="text-[11px] font-semibold text-sky-200">
+                    {tr('招式动作绑定')}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {SKILL_CLIP_SLOTS.map((slot) => (
+                      <label key={slot.key} className="space-y-0.5 text-[10px] text-stone-400">
+                        <span>{tr(slot.label)}</span>
+                        <input
+                          value={skill.customMotionClips?.[slot.key] ?? ''}
+                          placeholder={tr('GLB 片段名')}
+                          onChange={(e) => {
+                            const val = e.target.value.trim();
+                            mutateMod((d) => {
+                              const s = d.skills.find((x) => x.id === skill.id);
+                              if (!s) return;
+                              const next = { ...(s.customMotionClips ?? {}) };
+                              if (val) next[slot.key] = val;
+                              else delete next[slot.key];
+                              s.customMotionClips = Object.keys(next).length > 0 ? next : undefined;
+                            });
+                          }}
+                          className="w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-1 text-[10px] text-stone-100"
+                        />
+                        <input
+                          type="number"
+                          value={skill.motion?.[slot.key] ?? ''}
+                          placeholder={tr('动作库ID')}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            mutateMod((d) => {
+                              const s = d.skills.find((x) => x.id === skill.id);
+                              if (!s) return;
+                              const next = { ...(s.motion ?? {}) };
+                              if (raw === '') delete next[slot.key];
+                              else next[slot.key] = Number(raw);
+                              s.motion = Object.keys(next).length > 0 ? next : undefined;
+                            });
+                          }}
+                          className="w-full rounded border border-stone-800 bg-stone-950/70 px-1.5 py-0.5 font-mono text-[10px] text-stone-300"
+                        />
+                      </label>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

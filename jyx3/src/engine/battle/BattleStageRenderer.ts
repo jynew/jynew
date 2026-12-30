@@ -1173,7 +1173,13 @@ export class BattleStageRenderer {
 
   private bindSkillMotion(entry: BattleUnitEntry): void {
     const skill = entry.skillId !== undefined ? this.skills.get(entry.skillId) : undefined;
-    entry.sampledAttack = entry.gltf?.equipBattleSkill?.(this.modId, entry.skillId, skill?.name, skill?.motion);
+    entry.sampledAttack = entry.gltf?.equipBattleSkill?.(
+      this.modId,
+      entry.skillId,
+      skill?.name,
+      skill?.motion,
+      skill?.customMotionClips
+    );
   }
 
   public switchUnitSkillStance(

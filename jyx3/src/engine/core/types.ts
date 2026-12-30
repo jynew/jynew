@@ -461,7 +461,8 @@ export interface AnimatedCharacterHandle {
     modId: string,
     id?: string,
     name?: string,
-    motion?: Partial<Record<'idle' | 'move' | 'attack' | 'hurt' | 'stun', number>>
+    motion?: Partial<Record<'idle' | 'move' | 'attack' | 'hurt' | 'stun', number>>,
+    customMotionClips?: Partial<Record<'idle' | 'move' | 'attack' | 'hurt' | 'stun', string>>
   ) => boolean;
   bindStoryController?: (path: string) => { loop: boolean; duration: number } | undefined;
   setLocomotion?: (sprinting: boolean, speedRatio: number, turnAmount: number) => void;

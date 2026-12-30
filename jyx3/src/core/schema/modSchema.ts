@@ -70,6 +70,15 @@ export const SkillLevelEntrySchema = z.object({
 });
 export type SkillLevelEntry = z.infer<typeof SkillLevelEntrySchema>;
 
+export const CustomSkillMotionClipsSchema = z.object({
+  idle: z.string().min(1).optional(),
+  move: z.string().min(1).optional(),
+  attack: z.string().min(1).optional(),
+  hurt: z.string().min(1).optional(),
+  stun: z.string().min(1).optional(),
+});
+export type CustomSkillMotionClips = z.infer<typeof CustomSkillMotionClipsSchema>;
+
 export const SkillDefSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -115,6 +124,11 @@ export const SkillDefSchema = z.object({
       stun: z.number().int().optional(),
     })
     .optional(),
+  /**
+   * Custom GLB animation clip names for this skill's battle stance (idle/move/attack/hurt/stun),
+   * used by custom-rig characters (#1560).
+   */
+  customMotionClips: CustomSkillMotionClipsSchema.optional(),
 });
 export type SkillDef = z.infer<typeof SkillDefSchema>;
 
@@ -1212,6 +1226,22 @@ export const SpringBoneConfigSchema = z.object({
 });
 export type SpringBoneConfig = z.infer<typeof SpringBoneConfigSchema>;
 
+export const HumanoidAvatarConfigSchema = z.object({
+  /** Enable runtime retargeting of built-in motion.bin clips via this humanoid bone map (#1561). */
+  enabled: z.boolean().default(true),
+  /** Canonical humanoid bone key (e.g. `hips`, `leftUpperArm`) -> GLB bone/node name. */
+  boneMap: z.record(z.string(), z.string()).default({}),
+  /** Auto-align limb rest directions to canonical T-Pose before computing retarget deltas. */
+  autoAlignTPose: z.boolean().default(true),
+  /** Per-bone manual Euler XYZ offset (degrees) layered on top of T-Pose calibration. */
+  tPoseOffsets: z
+    .record(z.string(), z.tuple([z.number(), z.number(), z.number()]))
+    .optional(),
+  /** Manual forward-facing yaw override in degrees (when omitted, inferred from arm span). */
+  facingYawDeg: z.number().min(-180).max(180).optional(),
+});
+export type HumanoidAvatarConfig = z.infer<typeof HumanoidAvatarConfigSchema>;
+
 export const ModelProfileSchema = z.object({
   /**
    * Built-in motion bank rig whose animations drive this model (e.g. `"Heyunduo"`). The model's
@@ -1230,6 +1260,12 @@ export const ModelProfileSchema = z.object({
   springBones: z.array(SpringBoneConfigSchema).optional(),
   /** Body sphere/capsule colliders preventing spring bones from clipping through the character. */
   springColliders: z.array(SpringColliderConfigSchema).optional(),
+  /** Character animation slot -> GLB clip name overrides (#1560). */
+  clipMap: z.record(z.string(), z.string()).optional(),
+  /** Per-skill custom GLB animation overrides for this model (skillId -> stance clips) (#1560). */
+  skillClipMap: z.record(z.string(), CustomSkillMotionClipsSchema).optional(),
+  /** Unity-Avatar-style humanoid bone mapping for sharing built-in motion.bin clips (#1561). */
+  humanoidAvatar: HumanoidAvatarConfigSchema.optional(),
 });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
 

@@ -705,6 +705,26 @@
                 "type": "integer"
               }
             }
+          },
+          "customMotionClips": {
+            "type": "object",
+            "properties": {
+              "idle": {
+                "type": "string"
+              },
+              "move": {
+                "type": "string"
+              },
+              "attack": {
+                "type": "string"
+              },
+              "hurt": {
+                "type": "string"
+              },
+              "stun": {
+                "type": "string"
+              }
+            }
           }
         },
         "required": [
@@ -3247,6 +3267,77 @@
               "required": [
                 "boneName"
               ]
+            }
+          },
+          "clipMap": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "skillClipMap": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "idle": {
+                  "type": "string"
+                },
+                "move": {
+                  "type": "string"
+                },
+                "attack": {
+                  "type": "string"
+                },
+                "hurt": {
+                  "type": "string"
+                },
+                "stun": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "humanoidAvatar": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              },
+              "boneMap": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "default": {}
+              },
+              "autoAlignTPose": {
+                "type": "boolean",
+                "default": true
+              },
+              "tPoseOffsets": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "facingYawDeg": {
+                "type": "number"
+              }
             }
           }
         }

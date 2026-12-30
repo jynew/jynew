@@ -45,17 +45,52 @@ function resolveClip(actions: ActionTable, key: CharacterClipKey) {
 
 const stride = (name: string) => name === 'walk' || name === 'run';
 
+export function findClipByName(clips: THREE.AnimationClip[], targetName: string): THREE.AnimationClip | undefined {
+  const trimmed = targetName.trim();
+  if (!trimmed) return undefined;
+  const exact = clips.find((c) => c.name === trimmed);
+  if (exact) return exact;
+  const lower = trimmed.toLowerCase();
+  const byLower = clips.find((c) => c.name.toLowerCase() === lower);
+  if (byLower) return byLower;
+  const norm = lower.split('|').pop()!.replace(/[\s_-]/g, '');
+  return clips.find((c) => c.name.toLowerCase().split('|').pop()!.replace(/[\s_-]/g, '') === norm);
+}
+
+/** Applies explicit `ModelProfile.clipMap` slot -> GLB clip name overrides onto an action table (#1560). */
+export function applyCharacterClipMap(
+  mixer: THREE.AnimationMixer | null,
+  clips: THREE.AnimationClip[],
+  actions: ActionTable,
+  clipMap?: Record<string, string>
+): void {
+  if (!mixer || !clipMap || clips.length === 0) return;
+  for (const [slot, clipName] of Object.entries(clipMap)) {
+    if (!clipName) continue;
+    const clip = findClipByName(clips, clipName);
+    if (clip) {
+      actions[slot as CharacterClipKey] = mixer.clipAction(clip);
+    }
+  }
+}
+
 /** A short blend starts from the actual pose, including an interrupted blend.
  * Restarting the same action with fadeIn would expose the bind pose for a frame. */
-export function createCharacterMotion(root: THREE.Object3D, clips: THREE.AnimationClip[]) {
-  const mixer = clips.length ? new THREE.AnimationMixer(root) : null;
+export function createCharacterMotion(
+  root: THREE.Object3D,
+  clips: THREE.AnimationClip[],
+  clipMap?: Record<string, string>,
+  forceMixer = false
+) {
+  const mixer = clips.length || forceMixer ? new THREE.AnimationMixer(root) : null;
   const actions: ActionTable = {};
-  if (mixer) {
+  if (mixer && clips.length) {
     for (const clip of clips) {
       const name = clip.name.toLowerCase().split('|').pop()!.replace(/[\s_-]/g, '');
       const key = classify(name);
       if (key && (!actions[key] || name === key)) actions[key] = mixer.clipAction(clip);
     }
+    applyCharacterClipMap(mixer, clips, actions, clipMap);
     actions.idle ??= mixer.clipAction(clips[0]);
     actions.idle.play();
   }

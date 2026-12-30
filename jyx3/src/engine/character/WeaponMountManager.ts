@@ -20,6 +20,7 @@ import {
   registerWeaponOverlayTarget,
   resolveModAssetUrlAsync,
 } from '../../assets/assetResolver';
+import { getModelProfile } from '../../assets/modelProfiles';
 import { loadCachedTexture, loadNativeModelAsset, markSharedModelSubtree } from '../core/AssetCache';
 import { applyNativeWuxiaMaterials } from '../pipeline/NativeMaterialSystem';
 import { withBasePath } from '../../platform/basePath';
@@ -576,6 +577,12 @@ export function createCharacterWeaponController(
       if (seq !== mountSeq || !catalog) return;
 
       const modelUrl = opts.modelUrl ?? defaultModelUrl;
+      const avatarRightHand = modelUrl
+        ? getModelProfile(modelUrl)?.humanoidAvatar?.boneMap?.rightHand
+        : undefined;
+      const avatarBone = avatarRightHand
+        ? findCharacterBindBone(modelRoot, avatarRightHand)
+        : null;
       let resolved = resolveWeaponMountWithSource(catalog, effectiveCode, {
         roleName: opts.roleName,
         modelUrl,
@@ -584,7 +591,16 @@ export function createCharacterWeaponController(
 
       let spec: Jyx2WeaponMountSpec | null = resolved?.spec ?? null;
       let source: WeaponMountResolutionSource | 'auto' = resolved?.source ?? 'auto';
-      let bindBone = spec ? findCharacterBindBone(modelRoot, spec.bindBone) : null;
+      let bindBone =
+        avatarBone && source !== 'byCharacterId'
+          ? avatarBone
+          : spec
+            ? findCharacterBindBone(modelRoot, spec.bindBone)
+            : null;
+      if (avatarBone && source !== 'byCharacterId' && (!spec || !findCharacterBindBone(modelRoot, spec.bindBone))) {
+        spec = buildAutoRightHandMountSpec(avatarBone, effectiveCode, catalog);
+        source = 'auto';
+      }
 
       // Reject cross-skeleton-family `byRoleName` matches (e.g. a Mixamo custom model named
       // "小龙女" or "张三丰" accidentally inheriting a QuickRig grip & scale).
@@ -617,7 +633,7 @@ export function createCharacterWeaponController(
       }
 
       if (!spec || !bindBone) {
-        bindBone = findCharacterBindBone(modelRoot);
+        bindBone = avatarBone ?? findCharacterBindBone(modelRoot);
         if (!bindBone) {
           // Non-humanoid creature (bear/wolf/spider/etc.) — no hand bone to mount a weapon
           hideCurrent();

@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import { isLocalModAssetPath, resolveModAssetUrlAsync } from '../../assets/assetResolver';
 import { getModelProfile, stripModelVariant } from '../../assets/modelProfiles';
-import type { ModelProfile } from '../../core/schema/modSchema';
+import type { CustomSkillMotionClips, ModelProfile } from '../../core/schema/modSchema';
 import { loadCachedTexture, loadNativeModelAsset } from '../core/AssetCache';
 import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
-import { createCharacterMotion } from './CharacterMotion';
+import {
+  applyCharacterClipMap,
+  createCharacterMotion,
+  findClipByName,
+} from './CharacterMotion';
+import { connectAvatarMotions } from './HumanoidRetargeter';
 import {
   connectJyx2Motions,
   jyx2ModelName,
@@ -95,10 +100,15 @@ export async function loadNativeCharacter(
 ): Promise<AnimatedCharacterHandle> {
   const profile = getModelProfile(modelUrl);
   const model = profile?.motionRig ?? jyx2ModelName(modelUrl);
+  const avatarCfg = profile?.humanoidAvatar;
+  const hasAvatar = Boolean(
+    avatarCfg && avatarCfg.enabled !== false && Object.keys(avatarCfg.boneMap ?? {}).length >= 3
+  );
+  const needsBank = Boolean(model || hasAvatar);
   // Never block character GLB visibility on the 3.7 MB motion.bin download (even in battle on slow
   // mobile networks): mount the character immediately and hot-attach the JYX2 motion bank on arrival.
-  const bankNow = model ? peekJyx2MotionBank() : null;
-  if (model && !bankNow) {
+  const bankNow = needsBank ? peekJyx2MotionBank() : null;
+  if (needsBank && !bankNow) {
     void loadJyx2MotionBank();
   }
   const [loaded, bank, materialTextures] = await Promise.all([
@@ -166,13 +176,59 @@ export async function loadNativeCharacter(
   ringMesh.visible = false;
   wrapper.add(ringMesh);
 
-  const motion = createCharacterMotion(cloned, loaded.animations);
+  const motion = createCharacterMotion(cloned, loaded.animations, profile?.clipMap, needsBank);
   const { mixer, actions } = motion;
-  let source = model && bank && mixer ? connectJyx2Motions(model, bank, mixer, actions) : null;
+  const baseBuiltInActions: Partial<Record<CharacterClipKey, THREE.AnimationAction>> = { ...actions };
+  let source =
+    bank && mixer
+      ? model
+        ? connectJyx2Motions(model, bank, mixer, actions)
+        : hasAvatar && avatarCfg
+          ? connectAvatarMotions(cloned, avatarCfg, bank, mixer, actions)
+          : null
+      : null;
+  if (source) applyCharacterClipMap(mixer, loaded.animations, actions, profile?.clipMap);
   if (source?.locomotion) motion.play('idle', false, undefined, { fadeDuration: 0 });
   let turn = 0;
   let preferredIdleClip: string | undefined;
   let customLoopAction: THREE.AnimationAction | null = null;
+  let lastEquipArgs: Parameters<typeof equipBattleSkill> | null = null;
+
+  const equipBattleSkill = (
+    modId: string,
+    id?: string,
+    name?: string,
+    skillMotion?: Partial<Record<'idle' | 'move' | 'attack' | 'hurt' | 'stun', number>>,
+    customMotionClips?: CustomSkillMotionClips
+  ): boolean => {
+    lastEquipArgs = [modId, id, name, skillMotion, customMotionClips];
+    let sampledAttack = false;
+    if (source) {
+      sampledAttack = source.equip(modId, id, name, skillMotion);
+    } else {
+      // Restore custom GLB base slots before applying skill overrides
+      for (const k of ['battle_idle', 'run', 'attack', 'hit', 'stun'] as const) {
+        if (baseBuiltInActions[k]) actions[k] = baseBuiltInActions[k];
+        else delete actions[k];
+      }
+    }
+    applyCharacterClipMap(mixer, loaded.animations, actions, profile?.clipMap);
+    const perModel = id ? profile?.skillClipMap?.[id] : undefined;
+    const pickClip = (k: keyof CustomSkillMotionClips) => perModel?.[k] ?? customMotionClips?.[k];
+    const bindCustom = (slot: CharacterClipKey, clipName?: string): boolean => {
+      if (!mixer || !clipName) return false;
+      const clip = findClipByName(loaded.animations, clipName);
+      if (!clip) return false;
+      actions[slot] = mixer.clipAction(clip);
+      return true;
+    };
+    bindCustom('battle_idle', pickClip('idle'));
+    bindCustom('run', pickClip('move'));
+    bindCustom('hit', pickClip('hurt'));
+    bindCustom('stun', pickClip('stun'));
+    const customAttackBound = bindCustom('attack', pickClip('attack'));
+    return customAttackBound || sampledAttack;
+  };
 
   const applyIdleAnimation = (clipName?: string) => {
     preferredIdleClip = clipName?.trim() || undefined;
@@ -282,7 +338,7 @@ export async function loadNativeCharacter(
         if (r.uHitFlash) r.uHitFlash.value = 1.0;
       }
     },
-    equipBattleSkill: source?.equip,
+    equipBattleSkill: mixer ? equipBattleSkill : undefined,
     bindStoryController: source?.controller,
     play(name, once, cb, options) {
       if (name === 'die') source?.die();
@@ -331,15 +387,22 @@ export async function loadNativeCharacter(
     },
   };
 
-  if (model && !bank && mixer) {
+  if (needsBank && !bank && mixer) {
     void loadJyx2MotionBank().then((loadedBank: Jyx2MotionBank | null) => {
       if (!loadedBank || !wrapper.parent) return;
       if (opts.battle && urlModel) {
         loadedBank.applyBattleTransform(urlModel, cloned);
       }
-      source = connectJyx2Motions(model, loadedBank, mixer, actions);
-      handle.equipBattleSkill = source.equip;
+      source = model
+        ? connectJyx2Motions(model, loadedBank, mixer, actions)
+        : hasAvatar && avatarCfg
+          ? connectAvatarMotions(cloned, avatarCfg, loadedBank, mixer, actions)
+          : null;
+      if (!source) return;
+      applyCharacterClipMap(mixer, loaded.animations, actions, profile?.clipMap);
+      handle.equipBattleSkill = equipBattleSkill;
       handle.bindStoryController = source.controller;
+      if (lastEquipArgs) equipBattleSkill(...lastEquipArgs);
       if (source.locomotion) {
         if (preferredIdleClip) {
           applyIdleAnimation(preferredIdleClip);

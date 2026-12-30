@@ -38,12 +38,23 @@ import { withBasePath } from '../../platform/basePath';
 import { getAffectedCells } from '../../core/battle/battleEngine';
 import type {
   BattleGridConfig,
+  HumanoidAvatarConfig,
   ModelStyle,
   SkillDef,
   SkillVfxLayer,
   SpringBoneConfig,
   SpringColliderConfig,
 } from '../../core/schema/modSchema';
+import {
+  DONOR_RIG_NAME,
+  applyCalibratedTPoseToObject,
+  captureRestPose,
+  computeCalibratedTPose,
+  restoreRestPose,
+  retargetJyx2ClipToAvatar,
+  type CapturedRestPose,
+} from '../../engine/character/HumanoidRetargeter';
+import { loadJyx2MotionBank, peekJyx2MotionBank } from '../../engine/character/Jyx2MotionBank';
 import {
   collectModelBoneNames,
   createSpringBoneSolver,
@@ -299,6 +310,11 @@ export const Model3DInteractivePreview: React.FC<{
     candidates: SpringBoneCandidate[];
     bodyColliders: SpringColliderConfig[];
   }) => void;
+  onClipsInspected?: (clipNames: string[]) => void;
+  selectedClipOverride?: string;
+  avatarConfig?: HumanoidAvatarConfig;
+  previewBuiltInClipId?: number | null;
+  showCalibratedTPose?: boolean;
 }> = ({
   url,
   modelStyle = 'hero',
@@ -308,11 +324,19 @@ export const Model3DInteractivePreview: React.FC<{
   springBones,
   springColliders,
   onBonesInspected,
+  onClipsInspected,
+  selectedClipOverride,
+  avatarConfig,
+  previewBuiltInClipId,
+  showCalibratedTPose,
 }) => {
   useLocale();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const actionsRef = useRef<Array<{ name: string; action: THREE.AnimationAction }>>([]);
+  const retargetActionRef = useRef<THREE.AnimationAction | null>(null);
+  const restPoseRef = useRef<CapturedRestPose | null>(null);
+  const poseDirtyRef = useRef(false);
   const loadedRootRef = useRef<THREE.Object3D | null>(null);
   const springSolverRef = useRef<SpringBoneSolverHandle | null>(null);
   const springCfgRef = useRef<{
@@ -322,6 +346,9 @@ export const Model3DInteractivePreview: React.FC<{
   springCfgRef.current = { bones: springBones, colliders: springColliders };
   const onBonesInspectedRef = useRef(onBonesInspected);
   onBonesInspectedRef.current = onBonesInspected;
+  const onClipsInspectedRef = useRef(onClipsInspected);
+  onClipsInspectedRef.current = onClipsInspected;
+  const [modelReadyTick, setModelReadyTick] = useState(0);
   const autoRotateRef = useRef(true);
   const testSwayRef = useRef(false);
 
@@ -500,15 +527,21 @@ export const Model3DInteractivePreview: React.FC<{
           action: mixer.clipAction(clip),
         }));
         actionsRef.current = list;
-        setClipNames(list.map((x) => x.name));
+        const names = list.map((x) => x.name);
+        setClipNames(names);
+        onClipsInspectedRef.current?.(names);
         const preferred =
           list.find((x) => /idle|stand|breath/i.test(x.name)) ?? list[0];
         if (preferred) {
           preferred.action.play();
           setActiveClip(preferred.name);
         }
+      } else {
+        onClipsInspectedRef.current?.([]);
       }
       loadedRootRef.current = root;
+      restPoseRef.current = captureRestPose(root);
+      poseDirtyRef.current = false;
       springSolverRef.current?.dispose();
       springSolverRef.current = createSpringBoneSolver(
         root,
@@ -522,6 +555,7 @@ export const Model3DInteractivePreview: React.FC<{
           bodyColliders: detectCandidateBodyColliders(root),
         });
       }
+      setModelReadyTick((n) => n + 1);
       setLoading(false);
     };
 
@@ -589,6 +623,9 @@ export const Model3DInteractivePreview: React.FC<{
       springSolverRef.current?.dispose();
       springSolverRef.current = null;
       loadedRootRef.current = null;
+      restPoseRef.current = null;
+      retargetActionRef.current = null;
+      poseDirtyRef.current = false;
       mixerRef.current?.stopAllAction();
       mixerRef.current = null;
       actionsRef.current = [];
@@ -599,6 +636,15 @@ export const Model3DInteractivePreview: React.FC<{
 
   const selectClip = (name: string) => {
     setActiveClip(name);
+    if (retargetActionRef.current) {
+      retargetActionRef.current.stop();
+      retargetActionRef.current = null;
+    }
+    const root = loadedRootRef.current;
+    if (poseDirtyRef.current && root && restPoseRef.current) {
+      restoreRestPose(root, restPoseRef.current);
+      poseDirtyRef.current = false;
+    }
     for (const item of actionsRef.current) {
       if (item.name === name) {
         item.action.reset().fadeIn(0.12).play();
@@ -607,6 +653,85 @@ export const Model3DInteractivePreview: React.FC<{
       }
     }
   };
+
+  useEffect(() => {
+    if (!selectedClipOverride) return;
+    const match = actionsRef.current.find((a) => a.name === selectedClipOverride);
+    if (match) selectClip(match.name);
+  }, [selectedClipOverride, modelReadyTick]);
+
+  useEffect(() => {
+    const root = loadedRootRef.current;
+    const rest = restPoseRef.current;
+    if (!root || !rest) return;
+
+    const mappedCount = Object.keys(avatarConfig?.boneMap ?? {}).length;
+    const canRetarget = Boolean(avatarConfig && mappedCount >= 3);
+    let cancelled = false;
+
+    const stopAllAndRestore = () => {
+      if (retargetActionRef.current) {
+        retargetActionRef.current.stop();
+        const prevClip = retargetActionRef.current.getClip();
+        mixerRef.current?.uncacheClip(prevClip);
+        retargetActionRef.current = null;
+      }
+      mixerRef.current?.stopAllAction();
+      restoreRestPose(root, rest);
+      poseDirtyRef.current = false;
+    };
+
+    if (showCalibratedTPose && canRetarget && avatarConfig) {
+      stopAllAndRestore();
+      const calibrated = computeCalibratedTPose(root, avatarConfig);
+      applyCalibratedTPoseToObject(root, calibrated);
+      poseDirtyRef.current = true;
+      return;
+    }
+
+    if (
+      previewBuiltInClipId !== null &&
+      previewBuiltInClipId !== undefined &&
+      canRetarget &&
+      avatarConfig
+    ) {
+      stopAllAndRestore();
+      const applyBank = (bank: NonNullable<ReturnType<typeof peekJyx2MotionBank>>) => {
+        if (cancelled) return;
+        const donor = bank.clip(DONOR_RIG_NAME, previewBuiltInClipId);
+        if (!donor) return;
+        const retargeted = retargetJyx2ClipToAvatar(donor, root, avatarConfig);
+        if (!mixerRef.current) {
+          mixerRef.current = new THREE.AnimationMixer(root);
+        }
+        const act = mixerRef.current.clipAction(retargeted);
+        act.setLoop(THREE.LoopRepeat, Infinity);
+        act.reset().play();
+        retargetActionRef.current = act;
+        poseDirtyRef.current = true;
+      };
+      const cached = peekJyx2MotionBank();
+      if (cached) {
+        applyBank(cached);
+      } else {
+        void loadJyx2MotionBank().then((bank) => {
+          if (bank) applyBank(bank);
+        });
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (poseDirtyRef.current || retargetActionRef.current) {
+      stopAllAndRestore();
+      const resume =
+        actionsRef.current.find((a) => a.name === activeClip) ??
+        actionsRef.current.find((a) => /idle|stand|breath/i.test(a.name)) ??
+        actionsRef.current[0];
+      resume?.action.reset().play();
+    }
+  }, [avatarConfig, previewBuiltInClipId, showCalibratedTPose, modelReadyTick]);
 
   return (
     <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-950">
