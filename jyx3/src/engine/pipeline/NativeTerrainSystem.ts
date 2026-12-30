@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
   buildTerrainHeightDeltaGrid,
+  getEffectiveTerrainLayers,
+  hasAnyTerrainPaintWeights,
   packTerrainSplatBuffers,
   sampleTerrainHeightDeltaFast,
 } from '../../core/editor/terrainBrush';
@@ -9,7 +11,10 @@ import { loadCachedTexture, retainSceneTextures } from '../core/AssetCache';
 import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
 import { updateRockFloor } from './RockFooting';
 import { terrainGrid } from './TerrainGrid';
-import { getTerrainPaintAtlasTexture } from '../wuxiaTextures';
+import {
+  createCustomTerrainPaintAtlasTexture,
+  getTerrainPaintAtlasTexture,
+} from '../wuxiaTextures';
 import {
   patchStylizedWuxiaLambert,
   type NativeShaderUniformRef,
@@ -467,6 +472,8 @@ interface EditableTerrainState {
   uniforms: EditableTerrainUniforms;
   heightDirtyApplied: boolean;
   lastHeightSig: string;
+  lastAtlasSig: string;
+  customAtlasHandle: { texture: THREE.CanvasTexture; dispose: () => void } | null;
 }
 
 export interface ApplyTerrainEditsOptions {
@@ -481,7 +488,7 @@ export interface ApplyTerrainEditsOptions {
 }
 
 function createPackedSplatDataTexture(texSize: number): THREE.DataTexture {
-  const width = texSize * 2;
+  const width = texSize * 4;
   const buf = new Uint8Array(width * texSize * 4);
   const tex = new THREE.DataTexture(buf, width, texSize, THREE.RGBAFormat);
   tex.colorSpace = THREE.NoColorSpace;
@@ -601,7 +608,7 @@ export function attachEditableTerrainOverlay(terrainMesh: THREE.Mesh): void {
         : null;
 
     mat.customProgramCacheKey = () =>
-      `${prevCacheKey ? prevCacheKey() : mat.type}::jyx3_editable_terrain_v1`;
+      `${prevCacheKey ? prevCacheKey() : mat.type}::jyx3_editable_terrain_v2`;
 
     mat.onBeforeCompile = (shader, renderer) => {
       prevCompile(shader, renderer);
@@ -643,9 +650,9 @@ uniform float uEditActive;
 
 vec3 jyxSampleEditLayer( vec2 tileUv, float col, float row ) {
   vec2 f = fract( tileUv );
-  vec2 origin = vec2( col * 0.25, row * 0.5 );
-  vec2 span = vec2( 0.25 - 1.0 / 1024.0, 0.5 - 1.0 / 512.0 );
-  vec2 uv = origin + vec2( 0.5 / 1024.0, 0.5 / 512.0 ) + f * span;
+  vec2 origin = vec2( col * 0.25, row * 0.25 );
+  vec2 span = vec2( 0.25 - 1.0 / 1024.0, 0.25 - 1.0 / 1024.0 );
+  vec2 uv = origin + vec2( 0.5 / 1024.0, 0.5 / 1024.0 ) + f * span;
   return texture2D( uEditAtlas, uv ).rgb;
 }
 `
@@ -658,10 +665,15 @@ if ( uEditActive > 0.5 ) {
   vec2 jyxUv01 = ( vJyxEditWorldPos.xz - uEditBounds.xy ) / jyxSpan;
   if ( jyxUv01.x >= 0.0 && jyxUv01.x <= 1.0 && jyxUv01.y >= 0.0 && jyxUv01.y <= 1.0 ) {
     vec2 jyxSplatUv = ( jyxUv01 * ( uEditTexSize - 1.0 ) + 0.5 ) / uEditTexSize;
-    vec4 jyxW0 = texture2D( uEditSplat, vec2( jyxSplatUv.x * 0.5, jyxSplatUv.y ) );
-    vec4 jyxW1 = texture2D( uEditSplat, vec2( 0.5 + jyxSplatUv.x * 0.5, jyxSplatUv.y ) );
-    float jyxAlpha = clamp( jyxW1.b, 0.0, 1.0 );
-    float jyxWSum = jyxW0.r + jyxW0.g + jyxW0.b + jyxW0.a + jyxW1.r + jyxW1.g;
+    vec4 jyxW0 = texture2D( uEditSplat, vec2( jyxSplatUv.x * 0.25, jyxSplatUv.y ) );
+    vec4 jyxW1 = texture2D( uEditSplat, vec2( 0.25 + jyxSplatUv.x * 0.25, jyxSplatUv.y ) );
+    vec4 jyxW2 = texture2D( uEditSplat, vec2( 0.50 + jyxSplatUv.x * 0.25, jyxSplatUv.y ) );
+    vec4 jyxW3 = texture2D( uEditSplat, vec2( 0.75 + jyxSplatUv.x * 0.25, jyxSplatUv.y ) );
+    float jyxAlpha = clamp( jyxW3.b, 0.0, 1.0 );
+    float jyxWSum = jyxW0.r + jyxW0.g + jyxW0.b + jyxW0.a
+                  + jyxW1.r + jyxW1.g + jyxW1.b + jyxW1.a
+                  + jyxW2.r + jyxW2.g + jyxW2.b + jyxW2.a
+                  + jyxW3.r + jyxW3.g;
     if ( jyxAlpha > 0.004 && jyxWSum > 0.004 ) {
       float jyxScale = uEditTileRepeat / max( jyxSpan.x, jyxSpan.y );
       vec2 jyxTileUv = vJyxEditWorldPos.xz * jyxScale;
@@ -672,6 +684,14 @@ if ( uEditActive > 0.5 ) {
       if ( jyxW0.a > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 3.0, 0.0 ) * jyxW0.a;
       if ( jyxW1.r > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 0.0, 1.0 ) * jyxW1.r;
       if ( jyxW1.g > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 1.0, 1.0 ) * jyxW1.g;
+      if ( jyxW1.b > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 2.0, 1.0 ) * jyxW1.b;
+      if ( jyxW1.a > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 3.0, 1.0 ) * jyxW1.a;
+      if ( jyxW2.r > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 0.0, 2.0 ) * jyxW2.r;
+      if ( jyxW2.g > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 1.0, 2.0 ) * jyxW2.g;
+      if ( jyxW2.b > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 2.0, 2.0 ) * jyxW2.b;
+      if ( jyxW2.a > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 3.0, 2.0 ) * jyxW2.a;
+      if ( jyxW3.r > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 0.0, 3.0 ) * jyxW3.r;
+      if ( jyxW3.g > 0.002 ) jyxPaintRgb += jyxSampleEditLayer( jyxTileUv, 1.0, 3.0 ) * jyxW3.g;
       jyxPaintRgb /= jyxWSum;
       diffuseColor.rgb = mix( diffuseColor.rgb, jyxPaintRgb, jyxAlpha );
       // The first editor brush is grass. Fade the native weights at the
@@ -698,6 +718,8 @@ if ( uEditActive > 0.5 ) {
     uniforms,
     heightDirtyApplied: false,
     lastHeightSig: '',
+    lastAtlasSig: '',
+    customAtlasHandle: null,
   } satisfies EditableTerrainState;
 }
 
@@ -734,7 +756,27 @@ export function applyTerrainEditsToMesh(
 
   const posAttr = terrainMesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   const hasHeights = Boolean(edits?.heightDeltas && Object.keys(edits.heightDeltas).length > 0);
-  const hasSplats = Boolean(edits?.splatWeights && Object.keys(edits.splatWeights).length > 0);
+  const hasSplats = hasAnyTerrainPaintWeights(edits);
+
+  // Sync custom atlas texture slots (built-in overrides + custom layers) without adding GPU samplers
+  const effectiveLayers = getEffectiveTerrainLayers(edits);
+  const slotUrls = effectiveLayers.map((l) => l.textureUrl);
+  const hasAnyCustomTex = slotUrls.some((u) => Boolean(u && u.trim()));
+  const nextAtlasSig = hasAnyCustomTex ? slotUrls.map((u) => u?.trim() ?? '').join('\n') : '';
+  if (nextAtlasSig !== state.lastAtlasSig) {
+    state.lastAtlasSig = nextAtlasSig;
+    if (state.customAtlasHandle) {
+      state.customAtlasHandle.dispose();
+      state.customAtlasHandle = null;
+    }
+    if (hasAnyCustomTex) {
+      const handle = createCustomTerrainPaintAtlasTexture(slotUrls);
+      state.customAtlasHandle = handle;
+      state.uniforms.uEditAtlas.value = handle.texture;
+    } else {
+      state.uniforms.uEditAtlas.value = getTerrainPaintAtlasTexture();
+    }
+  }
 
   let heightWorkNeeded = opts?.heightsDirty !== false;
   if (heightWorkNeeded && !opts?.dirtyRect) {
@@ -832,12 +874,14 @@ export function applyTerrainEditsToMesh(
 
     const dest = state.splatTex.image.data as Uint8Array;
     const rowBytes = packed.texSize * 4;
-    const strideBytes = packed.texSize * 2 * 4;
+    const strideBytes = packed.texSize * 4 * 4;
     for (let row = 0; row < packed.texSize; row++) {
       const srcOffset = row * rowBytes;
       const dstOffset = row * strideBytes;
       dest.set(packed.splat0.subarray(srcOffset, srcOffset + rowBytes), dstOffset);
       dest.set(packed.splat1.subarray(srcOffset, srcOffset + rowBytes), dstOffset + rowBytes);
+      dest.set(packed.splat2.subarray(srcOffset, srcOffset + rowBytes), dstOffset + rowBytes * 2);
+      dest.set(packed.splat3.subarray(srcOffset, srcOffset + rowBytes), dstOffset + rowBytes * 3);
     }
     state.splatTex.needsUpdate = true;
 
@@ -856,6 +900,10 @@ export function applyTerrainEditsToMesh(
 export function disposeEditableTerrainOverlay(terrainMesh: THREE.Mesh | null): void {
   const state = terrainMesh?.userData?.__jyx3TerrainEditable as EditableTerrainState | undefined;
   if (!state) return;
+  if (state.customAtlasHandle) {
+    state.customAtlasHandle.dispose();
+    state.customAtlasHandle = null;
+  }
   state.splatTex.dispose();
   delete terrainMesh!.userData.__jyx3TerrainEditable;
 }

@@ -29,7 +29,11 @@ import {
   Zap,
 } from 'lucide-react';
 import type { FoliageBrushMode } from '../../../core/editor/foliageBrush';
-import { TERRAIN_LAYERS, type TerrainBrushMode } from '../../../core/editor/terrainBrush';
+import {
+  TERRAIN_LAYERS,
+  type ResolvedTerrainLayer,
+  type TerrainBrushMode,
+} from '../../../core/editor/terrainBrush';
 import type { PropKind, SceneDef } from '../../../core/schema/modSchema';
 import type {
   EditorCameraState,
@@ -88,7 +92,8 @@ interface SceneViewportPanelProps {
   terrainBrushMode: TerrainBrushMode;
   terrainBrushRadius: number;
   terrainBrushStrength: number;
-  terrainBrushLayer: (typeof TERRAIN_LAYERS)[number]['id'];
+  terrainBrushLayer: string;
+  terrainLayers?: ResolvedTerrainLayer[];
   terrainHeightCount: number;
   terrainSplatCount: number;
 
@@ -129,7 +134,7 @@ interface SceneViewportPanelProps {
 
   onSetTerrainBrushRadius: (r: number) => void;
   onSetTerrainBrushStrength: (s: number) => void;
-  onSelectTerrainLayer: (layer: (typeof TERRAIN_LAYERS)[number]['id']) => void;
+  onSelectTerrainLayer: (layer: string) => void;
   onSetTerrainBrushMode: (mode: TerrainBrushMode) => void;
 
   onSetFoliageBrushMode: (mode: FoliageBrushMode) => void;
@@ -180,6 +185,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
   terrainBrushRadius,
   terrainBrushStrength,
   terrainBrushLayer,
+  terrainLayers,
   terrainHeightCount,
   terrainSplatCount,
   foliageBrushMode,
@@ -794,7 +800,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                       : terrainBrushMode === 'smooth'
                         ? tr('平滑')
                         : terrainBrushMode === 'paint'
-                          ? tr('地表刷 ({val})', { val: tr(TERRAIN_LAYERS.find((l) => l.id === terrainBrushLayer)?.label ?? terrainBrushLayer) })
+                          ? tr('地表刷 ({val})', { val: tr((terrainLayers ?? TERRAIN_LAYERS).find((l) => l.id === terrainBrushLayer)?.label ?? terrainBrushLayer) })
                           : terrainBrushMode === 'blend'
                             ? tr('混合过渡')
                             : tr('擦除恢复')}
@@ -836,7 +842,7 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
             </div>
             {(terrainBrushMode === 'paint' || terrainBrushMode === 'blend') && (
               <div className="flex flex-wrap items-center justify-center gap-1 border-t border-stone-800 pt-1">
-                {TERRAIN_LAYERS.map((layer) => (
+                {(terrainLayers ?? TERRAIN_LAYERS).map((layer) => (
                   <button
                     key={layer.id}
                     type="button"

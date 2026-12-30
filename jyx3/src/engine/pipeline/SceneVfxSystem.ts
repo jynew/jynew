@@ -100,6 +100,134 @@ function inspectMaskMode(img: HTMLImageElement): number {
   }
 }
 
+const BUTTERFLY_VERTEX_SHADER = /* glsl */ `
+uniform float uTime;
+attribute float aPhase;
+attribute float aFlapSpeed;
+attribute vec3 aColor;
+varying vec2 vUv;
+varying vec3 vColor;
+
+void main() {
+  vUv = uv;
+  vColor = aColor;
+  vec3 pos = position;
+  float side = abs(pos.x) > 0.0005 ? sign(pos.x) : 0.0;
+  if (side != 0.0) {
+    float wingDist = abs(pos.x);
+    float flap = 0.25 + sin(uTime * aFlapSpeed + aPhase) * 0.95;
+    float c = cos(flap);
+    float s = sin(flap);
+    pos.x = side * wingDist * c;
+    pos.y += wingDist * s;
+  }
+  vec4 mvPosition = vec4(pos, 1.0);
+  #ifdef USE_INSTANCING
+    mvPosition = instanceMatrix * mvPosition;
+  #endif
+  mvPosition = modelViewMatrix * mvPosition;
+  gl_Position = projectionMatrix * mvPosition;
+}
+`;
+
+const BUTTERFLY_FRAGMENT_SHADER = /* glsl */ `
+uniform sampler2D uMap;
+uniform float uHasMap;
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+varying vec3 vColor;
+
+void main() {
+  if (uHasMap > 0.5) {
+    vec4 t = texture2D(uMap, vUv);
+    float a = t.a * uOpacity;
+    if (a <= 0.05) discard;
+    gl_FragColor = vec4(t.rgb * vColor * uColor, a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
+  // Procedural twin-lobe butterfly wing silhouette (x: 0=body hinge -> 1=wing tip, y: 0=bottom -> 1=top)
+  vec2 p = vUv;
+  vec2 fore = vec2((p.x - 0.52) / 0.48, (p.y - 0.64) / 0.34);
+  vec2 hind = vec2((p.x - 0.38) / 0.34, (p.y - 0.28) / 0.26);
+  float dFore = length(fore + vec2(0.0, (p.x - 0.3) * -0.18));
+  float dHind = length(hind);
+  float mask = smoothstep(1.02, 0.86, min(dFore, dHind));
+  // Subtle dark outer margin & wing veins for readability over flowers
+  float edgeShade = mix(0.55, 1.0, smoothstep(1.0, 0.48, min(dFore, dHind)));
+  float bodyMask = smoothstep(0.08, 0.0, p.x) * smoothstep(0.18, 0.35, p.y) * smoothstep(0.82, 0.65, p.y);
+  float alpha = max(mask, bodyMask) * uOpacity;
+  if (alpha <= 0.04) discard;
+  vec3 tint = mix(vColor * uColor * edgeShade, vec3(0.14, 0.10, 0.08), bodyMask);
+  gl_FragColor = vec4(tint, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+const BUTTERFLY_PALETTE = [
+  '#ffd859', // golden yellow
+  '#ff9e5e', // peach orange
+  '#9be2ff', // pale sky blue
+  '#fff7dc', // ivory white
+  '#e5b8ff', // soft lilac
+  '#ffb7d5', // blossom pink
+];
+
+function createButterflyGeometry(count: number): {
+  geo: THREE.BufferGeometry;
+  phaseAttr: THREE.InstancedBufferAttribute;
+  flapSpeedAttr: THREE.InstancedBufferAttribute;
+  colorAttr: THREE.InstancedBufferAttribute;
+} {
+  // Two hinged quads meeting at x=0 (centerline body), facing upward (+Y)
+  const positions = new Float32Array([
+    // Right wing (+X): v0(hinge-back), v1(tip-back), v2(tip-front), v3(hinge-front)
+    0, 0, -0.5,   0.55, 0, -0.5,   0.55, 0, 0.5,   0, 0, 0.5,
+    // Left wing (-X)
+    0, 0, -0.5,  -0.55, 0, -0.5,  -0.55, 0, 0.5,   0, 0, 0.5,
+  ]);
+  const uvs = new Float32Array([
+    // Right wing: u=0 at hinge, u=1 at tip, v=0 at back, v=1 at front
+    0, 0,   1, 0,   1, 1,   0, 1,
+    // Left wing: mirrored along X (u=0 at hinge, u=1 at tip)
+    0, 0,   1, 0,   1, 1,   0, 1,
+  ]);
+  const indices = [
+    0, 2, 1,  0, 3, 2,
+    4, 5, 6,  4, 6, 7,
+  ];
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  const phaseAttr = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+  const flapSpeedAttr = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+  const colorAttr = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
+  geo.setAttribute('aPhase', phaseAttr);
+  geo.setAttribute('aFlapSpeed', flapSpeedAttr);
+  geo.setAttribute('aColor', colorAttr);
+  return { geo, phaseAttr, flapSpeedAttr, colorAttr };
+}
+
+interface ButterflyParticle {
+  angle: number;
+  freqX: number;
+  freqZ: number;
+  freqY: number;
+  ampX: number;
+  ampZ: number;
+  baseY: number;
+  ampY: number;
+  phaseX: number;
+  phaseZ: number;
+  phaseY: number;
+  speed: number;
+  sizeMul: number;
+}
+
 interface SmokeParticle {
   age: number;
   life: number;
@@ -115,15 +243,18 @@ interface SmokeParticle {
 
 interface EmitterHandle {
   def: SceneVfxEmitter;
+  kind: 'smoke' | 'butterflies';
   group: THREE.Group;
   inst: THREE.InstancedMesh;
   mat: THREE.ShaderMaterial;
-  geo: THREE.PlaneGeometry;
-  alphaAttr: THREE.InstancedBufferAttribute;
+  geo: THREE.BufferGeometry;
+  alphaAttr?: THREE.InstancedBufferAttribute;
   placeholderTex: THREE.DataTexture;
   tex: THREE.Texture | null;
   ownedTex: boolean;
   particles: SmokeParticle[];
+  butterflies: ButterflyParticle[];
+  elapsed: number;
   visibleByNode: boolean;
   disposed: boolean;
 }
@@ -189,6 +320,10 @@ export class SceneVfxSystem {
 
   private addEmitter(def: SceneVfxEmitter): void {
     if (this.emitters.has(def.id)) return;
+    if (def.kind === 'butterflies') {
+      this.addButterflyEmitter(def);
+      return;
+    }
     const group = new THREE.Group();
     group.name = `SceneVfx_${def.id}`;
     group.position.set(def.position.x, def.position.y, def.position.z);
@@ -253,6 +388,7 @@ export class SceneVfxSystem {
 
     const handle: EmitterHandle = {
       def,
+      kind: 'smoke',
       group,
       inst,
       mat,
@@ -262,12 +398,130 @@ export class SceneVfxSystem {
       tex: null,
       ownedTex: false,
       particles,
+      butterflies: [],
+      elapsed: 0,
       visibleByNode: true,
       disposed: false,
     };
     this.emitters.set(def.id, handle);
     this.updateEmitter(handle, 0, null);
     this.loadTextureAsync(handle, def.textureUrl || DEFAULT_SMOKE_TEXTURE);
+  }
+
+  private addButterflyEmitter(def: SceneVfxEmitter): void {
+    const group = new THREE.Group();
+    group.name = `SceneVfx_${def.id}`;
+    group.position.set(def.position.x, def.position.y, def.position.z);
+
+    const maxParticles = Math.max(1, Math.min(120, Math.floor(def.maxParticles ?? 16)));
+    const { geo, phaseAttr, flapSpeedAttr, colorAttr } = createButterflyGeometry(maxParticles);
+    const placeholderTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    placeholderTex.needsUpdate = true;
+
+    const baseOpacity = Math.max(0, Math.min(1, def.opacity ?? 0.95));
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: BUTTERFLY_VERTEX_SHADER,
+      fragmentShader: BUTTERFLY_FRAGMENT_SHADER,
+      uniforms: {
+        uTime: { value: 0 },
+        uMap: { value: placeholderTex },
+        uHasMap: { value: 0.0 },
+        uColor: { value: new THREE.Color(def.color || '#ffffff') },
+        uOpacity: { value: baseOpacity },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const inst = new THREE.InstancedMesh(geo, mat, maxParticles);
+    inst.name = `SceneVfxMesh_${def.id}`;
+    inst.frustumCulled = false;
+    inst.renderOrder = 7;
+    inst.raycast = () => {};
+
+    const rand = makeSeededRand(hashString(def.id));
+    const spread = Math.max(0.8, def.spread ?? 5);
+    const baseSpeed = Math.max(0.15, def.speed ?? 1.0);
+    const butterflies: ButterflyParticle[] = [];
+    const tmpColor = new THREE.Color();
+
+    for (let i = 0; i < maxParticles; i++) {
+      phaseAttr.setX(i, rand() * Math.PI * 2);
+      flapSpeedAttr.setX(i, 12 + rand() * 8);
+      tmpColor.set(BUTTERFLY_PALETTE[Math.floor(rand() * BUTTERFLY_PALETTE.length)]);
+      colorAttr.setXYZ(i, tmpColor.r, tmpColor.g, tmpColor.b);
+
+      butterflies.push({
+        angle: rand() * Math.PI * 2,
+        freqX: 0.35 + rand() * 0.55,
+        freqZ: 0.3 + rand() * 0.5,
+        freqY: 1.1 + rand() * 1.1,
+        ampX: spread * (0.28 + rand() * 0.72),
+        ampZ: spread * (0.28 + rand() * 0.72),
+        baseY: 0.55 + rand() * 1.4,
+        ampY: 0.22 + rand() * 0.45,
+        phaseX: rand() * Math.PI * 2,
+        phaseZ: rand() * Math.PI * 2,
+        phaseY: rand() * Math.PI * 2,
+        speed: baseSpeed * (0.65 + rand() * 0.7),
+        sizeMul: 0.78 + rand() * 0.55,
+      });
+    }
+    phaseAttr.needsUpdate = true;
+    flapSpeedAttr.needsUpdate = true;
+    colorAttr.needsUpdate = true;
+
+    group.add(inst);
+    this.root.add(group);
+
+    const handle: EmitterHandle = {
+      def,
+      kind: 'butterflies',
+      group,
+      inst,
+      mat,
+      geo,
+      placeholderTex,
+      tex: null,
+      ownedTex: false,
+      particles: [],
+      butterflies,
+      elapsed: 0,
+      visibleByNode: true,
+      disposed: false,
+    };
+    this.emitters.set(def.id, handle);
+    this.updateButterflyEmitter(handle, 0);
+    if (def.textureUrl) {
+      this.loadTextureAsync(handle, def.textureUrl);
+    }
+  }
+
+  private updateButterflyEmitter(handle: EmitterHandle, dt: number): void {
+    handle.elapsed += dt;
+    const t = handle.elapsed;
+    handle.mat.uniforms.uTime.value = t;
+    const baseSize = Math.max(0.08, handle.def.size ?? 0.32);
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < handle.butterflies.length; i++) {
+      const b = handle.butterflies[i];
+      const u = t * b.speed;
+      const x = Math.sin(u * b.freqX + b.phaseX) * b.ampX;
+      const z = Math.cos(u * b.freqZ + b.phaseZ) * b.ampZ;
+      const y = b.baseY + Math.sin(u * b.freqY + b.phaseY) * b.ampY;
+      // Tangent direction for smooth flight heading
+      const vx = Math.cos(u * b.freqX + b.phaseX) * b.ampX * b.freqX;
+      const vz = -Math.sin(u * b.freqZ + b.phaseZ) * b.ampZ * b.freqZ;
+      const yaw = Math.atan2(vx, vz);
+      this.tmpPos.set(x, y, z);
+      this.tmpQuat.setFromAxisAngle(yAxis, yaw);
+      const s = baseSize * b.sizeMul;
+      this.tmpScale.set(s, s, s);
+      this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+      handle.inst.setMatrixAt(i, this.tmpMat);
+    }
+    handle.inst.instanceMatrix.needsUpdate = true;
   }
 
   private loadTextureAsync(handle: EmitterHandle, rawUrl: string): void {
@@ -304,6 +558,8 @@ export class SceneVfxSystem {
   private updateEmitter(handle: EmitterHandle, dt: number, camera: THREE.Camera | null): void {
     const baseSize = Math.max(0.05, handle.def.size ?? 1.0);
     const camQuat = camera ? camera.quaternion : null;
+    const alphaAttr = handle.alphaAttr;
+    if (!alphaAttr) return;
     for (let i = 0; i < handle.particles.length; i++) {
       const p = handle.particles[i];
       p.age += dt;
@@ -313,7 +569,7 @@ export class SceneVfxSystem {
         this.tmpPos.set(0, 0, 0);
         this.tmpMat.compose(this.tmpPos, this.tmpQuat.identity(), this.tmpScale);
         handle.inst.setMatrixAt(i, this.tmpMat);
-        handle.alphaAttr.setX(i, 0);
+        alphaAttr.setX(i, 0);
         continue;
       }
       const t = Math.max(0, Math.min(1, p.age / p.life));
@@ -337,10 +593,10 @@ export class SceneVfxSystem {
       }
       this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
       handle.inst.setMatrixAt(i, this.tmpMat);
-      handle.alphaAttr.setX(i, alphaCurve);
+      alphaAttr.setX(i, alphaCurve);
     }
     handle.inst.instanceMatrix.needsUpdate = true;
-    handle.alphaAttr.needsUpdate = true;
+    alphaAttr.needsUpdate = true;
   }
 
   public update(dt: number, camera: THREE.Camera | null): void {
@@ -348,7 +604,11 @@ export class SceneVfxSystem {
     const clamped = Math.min(dt, 0.1);
     for (const handle of this.emitters.values()) {
       if (!handle.group.visible) continue;
-      this.updateEmitter(handle, clamped, camera);
+      if (handle.kind === 'butterflies') {
+        this.updateButterflyEmitter(handle, clamped);
+      } else {
+        this.updateEmitter(handle, clamped, camera);
+      }
     }
   }
 

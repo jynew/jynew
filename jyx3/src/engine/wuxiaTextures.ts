@@ -1,9 +1,16 @@
 import * as THREE from 'three';
+import {
+  isLocalModAssetPath,
+  resolveModAssetUrlAsync,
+  resolveModAssetUrlSync,
+} from '../assets/assetResolver';
 import type { SceneTheme } from '../core/schema/modSchema';
+import { withBasePath } from '../platform/basePath';
 
 let cachedToonGradient: THREE.DataTexture | null = null;
 const cachedTerrain = new Map<string, THREE.CanvasTexture>();
 let cachedTerrainPaintAtlas: THREE.CanvasTexture | null = null;
+let cachedTerrainPaintAtlasCanvas: HTMLCanvasElement | null = null;
 let cachedSkyTex: THREE.CanvasTexture | null = null;
 
 export function getToonGradientMap(): THREE.DataTexture {
@@ -134,9 +141,12 @@ export function getSkyHorizonTexture(theme: SceneTheme): THREE.CanvasTexture {
 }
 
 /**
- * Generates a cached 1024x512 (4 cols x 2 rows of 256x256 seamless tiles)
- * texture atlas for the 6 built-in Wuxia terrain brush surface layers:
- *   (0,0)=grass, (1,0)=dirt, (2,0)=stone, (3,0)=sand, (0,1)=rock, (1,1)=snow
+ * Generates a cached 1024x1024 (4 cols x 4 rows of 256x256 seamless tiles)
+ * texture atlas for up to 14 terrain brush surface layers (6 built-in + 8 custom):
+ *   Row 0: (0,0)=grass, (1,0)=dirt, (2,0)=stone, (3,0)=sand
+ *   Row 1: (0,1)=rock,  (1,1)=snow, (2,1)=custom0, (3,1)=custom1
+ *   Row 2: (0..3,2)=custom2..custom5
+ *   Row 3: (0..1,3)=custom6..custom7
  * Uses a single sampler so it stays well within WebGL's 16-sampler limit even
  * on JYX2 8-layer splat terrains.
  */
@@ -146,7 +156,7 @@ export function getTerrainPaintAtlasTexture(): THREE.CanvasTexture {
   const tile = 256;
   const canvas = document.createElement('canvas');
   canvas.width = tile * 4; // 1024
-  canvas.height = tile * 2; // 512
+  canvas.height = tile * 4; // 1024
   const ctx = canvas.getContext('2d')!;
 
   const hash = (n: number) => {
@@ -391,6 +401,79 @@ export function getTerrainPaintAtlasTexture(): THREE.CanvasTexture {
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
+  cachedTerrainPaintAtlasCanvas = canvas;
   cachedTerrainPaintAtlas = tex;
   return tex;
+}
+
+/**
+ * Creates a cloned 1024x1024 (4x4) terrain paint atlas with custom image URLs
+ * asynchronously composited into any specified slot (`0..13`), keeping total
+ * GPU samplers unchanged.
+ */
+export function createCustomTerrainPaintAtlasTexture(
+  slotTextureUrls: Array<string | undefined>
+): { texture: THREE.CanvasTexture; dispose: () => void } {
+  // Ensure base procedural atlas canvas exists
+  getTerrainPaintAtlasTexture();
+  const tile = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = tile * 4;
+  canvas.height = tile * 4;
+  const ctx = canvas.getContext('2d')!;
+  if (cachedTerrainPaintAtlasCanvas) {
+    ctx.drawImage(cachedTerrainPaintAtlasCanvas, 0, 0);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = false;
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+
+  let disposed = false;
+
+  if (typeof Image !== 'undefined') {
+    for (let slot = 0; slot < Math.min(14, slotTextureUrls.length); slot++) {
+      const rawUrl = slotTextureUrls[slot]?.trim();
+      if (!rawUrl) continue;
+      const col = slot % 4;
+      const row = Math.floor(slot / 4);
+      void (async () => {
+        try {
+          const sync = resolveModAssetUrlSync(rawUrl);
+          const resolved = isLocalModAssetPath(sync)
+            ? await resolveModAssetUrlAsync(rawUrl)
+            : sync;
+          const finalUrl = withBasePath(resolved);
+          if (disposed) return;
+          const img = await new Promise<HTMLImageElement | null>((resolve) => {
+            const im = new Image();
+            im.crossOrigin = 'anonymous';
+            im.onload = () => resolve(im);
+            im.onerror = () => resolve(null);
+            im.src = finalUrl;
+          });
+          if (disposed || !img || img.naturalWidth === 0) return;
+          ctx.clearRect(col * tile, row * tile, tile, tile);
+          ctx.drawImage(img, col * tile, row * tile, tile, tile);
+          texture.needsUpdate = true;
+        } catch {
+          // Keep procedural fallback tile if image fails to load.
+        }
+      })();
+    }
+  }
+
+  return {
+    texture,
+    dispose: () => {
+      disposed = true;
+      texture.dispose();
+    },
+  };
 }

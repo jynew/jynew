@@ -2200,7 +2200,6 @@ public static class Jyx3GltfSceneExporter
     private static bool ShouldSkipTransform(Transform t, bool isBattle, bool isWorldMap, HashSet<Transform> keepInactiveTransforms)
     {
         if (SkippedNodeNames.Contains(t.name)) return true;
-        if (!isWorldMap && t.name.Equals("PlayerBoat", StringComparison.OrdinalIgnoreCase)) return true;
         if (t.GetComponent<Terrain>() != null) return true; // Handled separately
         if (t.GetComponent<Camera>() != null) return true;
         if (t.GetComponent<Canvas>() != null) return true;
@@ -2868,21 +2867,21 @@ public static class Jyx3GltfSceneExporter
         }
         sb.Append($"  \"dynamicMarkers\": [\n{string.Join(",\n", markersJson)}\n  ],\n");
 
-        // WorldMap Boat & SecretNav triggers
+        // Boat spawn (any scene containing a PlayerBoat transform, plus WorldMap SecretNav triggers)
+        var boatGo = GameObject.Find("PlayerBoat");
+        if (boatGo != null)
+        {
+            Vector3 bp = ToGltfPos(boatGo.transform.position);
+            float bRot = -boatGo.transform.eulerAngles.y * Mathf.Deg2Rad;
+            sb.Append($"  \"boatSpawn\": {{\"nodePath\": {EscJson(GetTransformPath(boatGo.transform))}, \"x\": {F(bp.x)}, \"y\": {F(bp.y)}, \"z\": {F(bp.z)}, \"rotY\": {F(bRot)}}},\n");
+        }
+        else if (isWorldMap)
+        {
+            sb.Append("  \"boatSpawn\": null,\n");
+        }
+
         if (isWorldMap)
         {
-            var boatGo = GameObject.Find("PlayerBoat");
-            if (boatGo != null)
-            {
-                Vector3 bp = ToGltfPos(boatGo.transform.position);
-                float bRot = -boatGo.transform.eulerAngles.y * Mathf.Deg2Rad;
-                sb.Append($"  \"boatSpawn\": {{\"nodePath\": {EscJson(GetTransformPath(boatGo.transform))}, \"x\": {F(bp.x)}, \"y\": {F(bp.y)}, \"z\": {F(bp.z)}, \"rotY\": {F(bRot)}}},\n");
-            }
-            else
-            {
-                sb.Append("  \"boatSpawn\": null,\n");
-            }
-
             var secretJson = new List<string>();
             foreach (var sn in UnityEngine.Object.FindObjectsOfType<SecretNav>(true))
             {

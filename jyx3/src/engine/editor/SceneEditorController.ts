@@ -15,7 +15,6 @@ import type {
   GridCellType,
   ModelStyle,
   SceneDef,
-  TerrainPaintLayerId,
   WalkableAreaConfig,
 } from '../../core/schema/modSchema';
 import type { CameraRig } from '../camera/CameraRig';
@@ -200,7 +199,7 @@ export class SceneEditorController {
   private terrainBrushMode: EditorTerrainBrushMode = 'off';
   private terrainBrushRadius = 4;
   private terrainBrushStrength = 0.55;
-  private terrainBrushLayer: TerrainPaintLayerId = 'dirt';
+  private terrainBrushLayer: string = 'dirt';
   private terrainBrushProfile: TerrainBrushProfileOptions = {
     shape: 'dome',
     falloffCurve: 'smooth',
@@ -799,7 +798,7 @@ export class SceneEditorController {
     return this.terrainBrushStrength;
   }
 
-  public getTerrainBrushLayer(): TerrainPaintLayerId {
+  public getTerrainBrushLayer(): string {
     return this.terrainBrushLayer;
   }
 
@@ -1146,7 +1145,7 @@ export class SceneEditorController {
     radius: number,
     isEditor: boolean,
     strength?: number,
-    layer?: TerrainPaintLayerId,
+    layer?: string,
     profile?: TerrainBrushProfileOptions
   ): void {
     this.isEditorActive = isEditor;

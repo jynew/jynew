@@ -64,6 +64,7 @@ const CATEGORY_LABELS: Record<ModAssetCategory, string> = {
   vfx: '技能特效',
   ui: '界面图片',
   video: '过场视频',
+  terrain: '自定义地形贴图',
 };
 
 const MODEL_CATEGORIES: Array<Extract<ModAssetCategory, 'prop' | 'character' | 'chest'>> = [

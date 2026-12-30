@@ -270,6 +270,7 @@ export function inferAssetCategoryFromPath(relPath: string): ModAssetCategory {
   if (norm.startsWith('assets/vfx/')) return 'vfx';
   if (norm.startsWith('assets/ui/')) return 'ui';
   if (norm.startsWith('assets/video/')) return 'video';
+  if (norm.startsWith('assets/terrain/')) return 'terrain';
   const fmt = inferAssetFormatFromPath(norm);
   if (fmt && isVideoAssetFormat(fmt)) return 'video';
   if (fmt && isAudioAssetFormat(fmt)) return 'audio';

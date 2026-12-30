@@ -43,7 +43,6 @@ import type {
   SceneWaterConfig,
   TerrainBounds,
   TerrainEditConfig,
-  TerrainPaintLayerId,
   WalkableAreaConfig,
 } from '../core/schema/modSchema';
 import { overridesNodeTransform, resolvePropCollidable } from '../core/schema/modSchema';
@@ -65,6 +64,7 @@ import {
 import {
   disposeObjectSubtree,
   fetchChestClips,
+  loadNativeModelAsset,
   waitAnimationFrames,
   waitForPendingTextures,
 } from './core/AssetCache';
@@ -245,7 +245,9 @@ export class WuxiaEngine {
     allNodes?: THREE.Object3D[];
   }> = [];
   private boatNode: THREE.Object3D | null = null;
+  private ownedBoatNode: THREE.Object3D | null = null;
   private boatInitialTransform: { x: number; y: number; z: number; rotY: number } | null = null;
+  private boatMinShoreY: number | null = null;
   private onBoat = false;
   private savedWorldBoat: EngineWorldBoatState | null = null;
   private lastBoatPromptKey = '';
@@ -953,8 +955,16 @@ export class WuxiaEngine {
     return this.onBoat;
   }
 
+  private getBoatMinShoreY(): number {
+    if (this.boatMinShoreY !== null) return this.boatMinShoreY;
+    if (this.currentSceneDef?.isWorldMap) {
+      return Math.max(4.95, (this.boatInitialTransform?.y ?? 4.85) + 0.08);
+    }
+    return (this.boatInitialTransform?.y ?? 0) + 0.15;
+  }
+
   public toggleBoat(): boolean {
-    if (!this.currentSceneDef?.isWorldMap || !this.boatNode || this.mode !== 'explore') {
+    if (!this.boatNode || this.mode !== 'explore') {
       return false;
     }
     if (!this.onBoat) {
@@ -973,9 +983,9 @@ export class WuxiaEngine {
     }
 
     const nav = this.player.getNavMesh();
-    const shore = nav?.samplePosition(this.player.pos, 2.6, NAV_AREA_NORMAL);
-    const minShoreY = (this.boatInitialTransform?.y ?? 4.85) + 0.08;
-    if (shore && shore.y >= Math.max(4.95, minShoreY)) {
+    const minShoreY = this.getBoatMinShoreY();
+    const shore = nav?.samplePosition(this.player.pos, 2.6, NAV_AREA_NORMAL, minShoreY);
+    if (shore && shore.y >= minShoreY) {
       this.onBoat = false;
       this.player.setAreaMask(NAV_AREA_NORMAL);
       this.player.setVisible(true);
@@ -2089,6 +2099,52 @@ export class WuxiaEngine {
                 this.player.setAreaMask(initMask);
               }
             }
+            if (sceneDef.isWorldMap && composed.worldTreeColliders?.length) {
+              const exclusions: Array<{ x: number; z: number }> = [
+                { x: sceneDef.spawnPoint.x, z: sceneDef.spawnPoint.z },
+              ];
+              for (const p of sceneDef.portals) exclusions.push({ x: p.position.x, z: p.position.z });
+              for (const p of composed.meta.portals ?? []) exclusions.push({ x: p.x, z: p.z });
+              const bs = sceneDef.boatSpawn ?? composed.meta.boatSpawn;
+              if (bs) exclusions.push({ x: bs.x, z: bs.z });
+              const existingObs = composed.meta.navObstacles ?? [];
+              const treeObs: Jyx2NavObstacleMeta[] = [];
+              const secretMask = NAV_AREA_NORMAL | (1 << 4);
+              for (let i = 0; i < composed.worldTreeColliders.length; i++) {
+                const t = composed.worldTreeColliders[i];
+                // Skip trees already carved out of Unity NavMesh (e.g. base JYX2 1000_daditu)
+                if (!nav.samplePosition({ x: t.x, y: t.y, z: t.z }, 0.25, secretMask)) continue;
+                let skip = false;
+                for (let j = 0; j < exclusions.length; j++) {
+                  if (Math.hypot(t.x - exclusions[j].x, t.z - exclusions[j].z) < 1.2) {
+                    skip = true;
+                    break;
+                  }
+                }
+                if (skip) continue;
+                for (let j = 0; j < existingObs.length; j++) {
+                  const eo = existingObs[j];
+                  if (Math.hypot(t.x - eo.center[0], t.z - eo.center[2]) < 0.8) {
+                    skip = true;
+                    break;
+                  }
+                }
+                if (skip) continue;
+                treeObs.push({
+                  nodePath: `__worldTree_${i}`,
+                  shape: 'capsule',
+                  carve: true,
+                  activeByDefault: true,
+                  center: [t.x, t.y, t.z],
+                  halfExtents: [t.radius, 1.5, t.radius],
+                  axisX: [1, 0],
+                  axisZ: [0, 1],
+                });
+              }
+              if (treeObs.length > 0) {
+                nav.addStaticObstacles(treeObs);
+              }
+            }
             this.player.setNavMesh(nav);
             this.syncNavObstacles();
     if (this.composedScene && this.currentSceneDef && !this.currentSceneDef.isWorldMap) {
@@ -2191,19 +2247,49 @@ export class WuxiaEngine {
           });
         }
 
-        // Locate PlayerBoat on WorldMap
-        if (sceneDef.isWorldMap && composed.meta?.boatSpawn?.nodePath) {
-          const bNode = this.findSceneNodesByPath(composed.meta.boatSpawn.nodePath)[0] ?? null;
+        // Locate or spawn PlayerBoat (WorldMap or any scene declaring boatSpawn)
+        const activeBoatSpec = sceneDef.boatSpawn ?? composed.meta?.boatSpawn ?? null;
+        if (activeBoatSpec?.nodePath) {
+          const bNode = this.findSceneNodesByPath(activeBoatSpec.nodePath)[0] ?? null;
           this.boatNode = bNode;
           if (bNode) {
             this.boatInitialTransform = {
-              x: composed.meta.boatSpawn.x,
-              y: composed.meta.boatSpawn.y,
-              z: composed.meta.boatSpawn.z,
-              rotY: composed.meta.boatSpawn.rotY,
+              x: activeBoatSpec.x,
+              y: activeBoatSpec.y,
+              z: activeBoatSpec.z,
+              rotY: activeBoatSpec.rotY ?? 0,
             };
-            this.applySavedBoatState();
+            this.boatMinShoreY = sceneDef.boatSpawn?.minShoreY ?? null;
+            if (sceneDef.isWorldMap) this.applySavedBoatState();
           }
+        } else if (sceneDef.boatSpawn?.modelUrl) {
+          const boatCfg = sceneDef.boatSpawn;
+          const boatUrl = boatCfg.modelUrl!;
+          this.boatInitialTransform = {
+            x: boatCfg.x,
+            y: boatCfg.y,
+            z: boatCfg.z,
+            rotY: boatCfg.rotY ?? 0,
+          };
+          this.boatMinShoreY = boatCfg.minShoreY ?? null;
+          void loadNativeModelAsset(boatUrl)
+            .then((asset) => {
+              if (this.disposed || this.loadSeq !== mySeq) return;
+              const wrapper = new THREE.Group();
+              wrapper.name = 'ScenePlayerBoat';
+              wrapper.add(asset.root);
+              wrapper.position.set(boatCfg.x, boatCfg.y, boatCfg.z);
+              wrapper.rotation.y = boatCfg.rotY ?? 0;
+              if (boatCfg.scale && boatCfg.scale !== 1) wrapper.scale.setScalar(boatCfg.scale);
+              this.worldGroup.add(wrapper);
+              this.ownedBoatNode = wrapper;
+              this.boatNode = wrapper;
+              this.applyCurrentQuality(wrapper);
+              if (sceneDef.isWorldMap) this.applySavedBoatState();
+            })
+            .catch(() => {
+              // Optional boat model failed to load; leave boat disabled gracefully.
+            });
         }
 
         this.applyCurrentQuality(this.worldGroup);
@@ -2848,9 +2934,17 @@ export class WuxiaEngine {
     this.interactProxyRings = [];
     this.chestLids.clear();
     this.activeChestAnims = [];
+    if (this.ownedBoatNode) {
+      this.ownedBoatNode.parent?.remove(this.ownedBoatNode);
+      disposeObjectSubtree(this.ownedBoatNode);
+      this.ownedBoatNode = null;
+    }
     this.boatNode = null;
     this.boatInitialTransform = null;
+    this.boatMinShoreY = null;
     this.onBoat = false;
+    this.player.setAreaMask(NAV_AREA_NORMAL);
+    this.player.setVisible(this.mode === 'explore');
     this.lastBoatPromptKey = '';
     this.callbacks.onBoatPrompt?.(null);
     this.occlusionCache.clear();
@@ -4028,7 +4122,7 @@ export class WuxiaEngine {
     mode: EditorTerrainBrushMode,
     radius: number,
     strength?: number,
-    layer?: TerrainPaintLayerId,
+    layer?: string,
     profile?: TerrainBrushProfileOptions
   ): void {
     this.editor.setTerrainBrushMode(mode, radius, this.mode === 'editor', strength, layer, profile);
@@ -5770,11 +5864,11 @@ export class WuxiaEngine {
             ? { moved: false }
             : this.player.update(dt, elapsed, this.currentSceneDef, this.cameraRig.yaw, this.inputBlocked, windStrength);
 
-        // Sync WorldMap PlayerBoat & SecretNav regions
-        if (this.currentSceneDef.isWorldMap) {
-          if (this.onBoat && this.boatNode) {
-            this.boatNode.position.set(this.player.pos.x, this.boatInitialTransform?.y ?? this.player.pos.y, this.player.pos.z);
-            this.boatNode.rotation.y = this.player.rotY;
+        // Sync PlayerBoat (any scene) & WorldMap SecretNav regions
+        if (this.onBoat && this.boatNode) {
+          this.boatNode.position.set(this.player.pos.x, this.boatInitialTransform?.y ?? this.player.pos.y, this.player.pos.z);
+          this.boatNode.rotation.y = this.player.rotY;
+          if (this.currentSceneDef.isWorldMap) {
             const movedDist = Math.hypot(
               this.player.pos.x - this.lastEmittedBoat.x,
               this.player.pos.z - this.lastEmittedBoat.z
@@ -5782,7 +5876,8 @@ export class WuxiaEngine {
             if (!Number.isFinite(movedDist) || movedDist > 0.35 || !this.lastEmittedBoat.onBoat) {
               this.emitBoatStateNow();
             }
-          } else if (this.composedScene?.meta?.secretNavs?.length) {
+          }
+        } else if (this.currentSceneDef.isWorldMap && this.composedScene?.meta?.secretNavs?.length) {
             let bestTriggerDist = Infinity;
             let bestTriggerMask: number | null = null;
             let bestVolumeDist = Infinity;
@@ -5820,7 +5915,6 @@ export class WuxiaEngine {
             if (bestMask !== null && this.player.getAreaMask() !== bestMask) {
               this.player.setAreaMask(bestMask);
             }
-          }
         }
         if (this.inputBlocked) {
           if (!isScriptedWalking) this.player.gltfHandleUpdateOnly(dt, elapsed, windStrength);
@@ -6435,8 +6529,8 @@ export class WuxiaEngine {
       return dot >= 0.25;
     };
 
-    // WorldMap boat prompt check
-    if (this.currentSceneDef.isWorldMap && this.boatNode) {
+    // Boat prompt check (WorldMap or any scene with a boat)
+    if (this.boatNode) {
       let nextPrompt: BoatPromptInfo | null = null;
       if (!this.onBoat) {
         const bp = new THREE.Vector3();
@@ -6446,9 +6540,9 @@ export class WuxiaEngine {
         }
       } else {
         const nav = this.player.getNavMesh();
-        const shore = nav?.samplePosition(this.player.pos, 2.5, NAV_AREA_NORMAL);
-        const minShoreY = (this.boatInitialTransform?.y ?? 4.85) + 0.08;
-        if (shore && shore.y >= Math.max(4.95, minShoreY)) {
+        const minShoreY = this.getBoatMinShoreY();
+        const shore = nav?.samplePosition(this.player.pos, 2.5, NAV_AREA_NORMAL, minShoreY);
+        if (shore && shore.y >= minShoreY) {
           nextPrompt = { mode: 'disembark', label: t('上岸') };
         }
       }

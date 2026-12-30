@@ -1973,6 +1973,18 @@ const messages: TranslationCatalog = {
   "选择自定义 3D 植被模型": "Select Custom 3D Foliage Model",
   "全部类别": "All Categories",
   "特效": "VFX",
+  "已使用自定义贴图": "Using custom texture",
+  "自定义地表贴图": "Custom terrain texture",
+  "当前层自定义贴图": "Active Layer Custom Texture",
+  "恢复内置纹理": "Restore Built-in Texture",
+  "删除自定义层": "Delete Custom Layer",
+  "地表层名称": "Layer name",
+  "贴图文件": "Texture file",
+  "新增自定义地表层": "Add Custom Terrain Layer",
+  "自定义地表层": "Custom Terrain Layer",
+  "添加地表层": "Add Layer",
+  "地形材质贴图": "Terrain Material Texture",
+  "自定义地形贴图": "Custom Terrain Texture",
 };
 
 export default messages;

@@ -5,9 +5,23 @@
 
 import type {
   TerrainBounds,
+  TerrainCustomLayer,
   TerrainEditConfig,
   TerrainPaintLayerId,
 } from '../schema/modSchema';
+
+export const MAX_CUSTOM_TERRAIN_LAYERS = 8;
+export const MAX_TOTAL_TERRAIN_LAYERS = 14;
+
+export interface ResolvedTerrainLayer {
+  id: string;
+  label: string;
+  swatch: string;
+  desc: string;
+  builtin: boolean;
+  textureUrl?: string;
+  slot: number;
+}
 
 export type TerrainBrushMode =
   | 'off'
@@ -226,6 +240,37 @@ export const TERRAIN_LAYERS: Array<{
 
 export const TERRAIN_LAYER_IDS: TerrainPaintLayerId[] = TERRAIN_LAYERS.map((l) => l.id);
 
+export function getEffectiveTerrainLayers(
+  edits?: TerrainEditConfig | null
+): ResolvedTerrainLayer[] {
+  const out: ResolvedTerrainLayer[] = TERRAIN_LAYERS.map((l, idx) => ({
+    id: l.id,
+    label: l.label,
+    swatch: l.swatch,
+    desc: l.desc,
+    builtin: true,
+    textureUrl: edits?.layerTextures?.[l.id] || undefined,
+    slot: idx,
+  }));
+  const seen = new Set<string>(TERRAIN_LAYER_IDS);
+  const custom: TerrainCustomLayer[] = edits?.customLayers ?? [];
+  for (const cl of custom) {
+    if (!cl || !cl.id || seen.has(cl.id)) continue;
+    if (out.length >= MAX_TOTAL_TERRAIN_LAYERS) break;
+    seen.add(cl.id);
+    out.push({
+      id: cl.id,
+      label: cl.label || cl.id,
+      swatch: cl.swatch || '#7a9a58',
+      desc: cl.desc || '自定义地表贴图',
+      builtin: false,
+      textureUrl: cl.textureUrl || undefined,
+      slot: out.length,
+    });
+  }
+  return out;
+}
+
 export interface TerrainBrushStrokeInput extends TerrainBrushProfileOptions {
   mode: Exclude<TerrainBrushMode, 'off'>;
   worldX: number;
@@ -233,8 +278,8 @@ export interface TerrainBrushStrokeInput extends TerrainBrushProfileOptions {
   radius: number;
   /** Brush intensity 0.05..1.0 */
   strength: number;
-  /** Active surface layer when mode === 'paint' */
-  layer?: TerrainPaintLayerId;
+  /** Active surface layer when mode === 'paint' (built-in or custom layer ID) */
+  layer?: string;
   /** Target height delta when mode === 'flatten' */
   flattenTargetDelta?: number;
 }
@@ -263,9 +308,19 @@ function hasOwnEntries(obj: Record<string, unknown> | undefined | null): boolean
   return false;
 }
 
+export function hasAnyTerrainPaintWeights(edits?: TerrainEditConfig | null): boolean {
+  if (!edits) return false;
+  return hasOwnEntries(edits.splatWeights);
+}
+
 export function hasAnyTerrainEdits(edits?: TerrainEditConfig | null): boolean {
   if (!edits) return false;
-  return hasOwnEntries(edits.heightDeltas) || hasOwnEntries(edits.splatWeights);
+  return (
+    hasOwnEntries(edits.heightDeltas) ||
+    hasOwnEntries(edits.splatWeights) ||
+    hasOwnEntries(edits.layerTextures) ||
+    Boolean(edits.customLayers && edits.customLayers.length > 0)
+  );
 }
 
 function terrainKey(gx: number, gz: number): string {
@@ -617,7 +672,9 @@ export function applyTerrainBrushStroke(
       ? (input.flattenTargetDelta ??
         sampleTerrainHeightDelta(edits, input.worldX, input.worldZ))
       : 0;
-  const activeLayer: TerrainPaintLayerId = input.layer ?? 'grass';
+  const activeLayer: string = input.layer ?? 'grass';
+  const activeLayerIds = getEffectiveTerrainLayers(edits).map((l) => l.id);
+  if (!activeLayerIds.includes(activeLayer)) activeLayerIds.push(activeLayer);
   const stampBoost = input.stampMode ? 3.2 : 1.0;
 
   let changed = false;
@@ -699,8 +756,10 @@ export function applyTerrainBrushStroke(
       } else if (input.mode === 'paint') {
         const cur = { ...(edits.splatWeights[key] ?? {}) };
         const addAmount = strength * 0.65 * falloff;
+        const cellLayerIds = new Set<string>(activeLayerIds);
+        for (const existingLid of Object.keys(cur)) cellLayerIds.add(existingLid);
         // Blend other layers softly downward while boosting activeLayer
-        for (const lid of TERRAIN_LAYER_IDS) {
+        for (const lid of cellLayerIds) {
           if (lid === activeLayer) continue;
           const v = cur[lid] ?? 0;
           if (v > 0) {
@@ -711,15 +770,15 @@ export function applyTerrainBrushStroke(
 
         // Normalize only if total exceeds 1.0 (keeping total <= 1.0 allows smooth blend over original ground!)
         let sum = 0;
-        for (const lid of TERRAIN_LAYER_IDS) sum += cur[lid] ?? 0;
+        for (const lid of cellLayerIds) sum += cur[lid] ?? 0;
         if (sum > 1) {
-          for (const lid of TERRAIN_LAYER_IDS) {
+          for (const lid of cellLayerIds) {
             if (cur[lid]) cur[lid] = cur[lid] / sum;
           }
         }
 
         const cleaned: Record<string, number> = {};
-        for (const lid of TERRAIN_LAYER_IDS) {
+        for (const lid of cellLayerIds) {
           const rounded = Number((cur[lid] ?? 0).toFixed(3));
           if (rounded >= 0.01) cleaned[lid] = rounded;
         }
@@ -732,7 +791,7 @@ export function applyTerrainBrushStroke(
         const alpha = clamp(strength * 0.7 * falloff, 0, 1);
         const cur = prevSplats[key] ?? {};
         const next: Record<string, number> = {};
-        for (const lid of TERRAIN_LAYER_IDS) {
+        for (const lid of activeLayerIds) {
           let sum = 0;
           let cnt = 0;
           for (let dz = -1; dz <= 1; dz++) {
@@ -806,49 +865,52 @@ export function applyTerrainBrushStroke(
 }
 
 /**
- * Packs sparse `edits.splatWeights` into two `(gridSize + 1) x (gridSize + 1)` RGBA
- * byte buffers ready for GPU `THREE.DataTexture` linear-filtered splat blending:
- * - `splat0`: `[grass, dirt, stone, sand]`
- * - `splat1`: `[rock, snow, totalAlpha, 255]`
+ * Packs sparse `edits.splatWeights` into four `(gridSize + 1) x (gridSize + 1)` RGBA
+ * byte buffers (supporting 6 built-in + up to 8 custom layers = 14 total layers):
+ * - `splat0`: slots 0..3 `[grass, dirt, stone, sand]`
+ * - `splat1`: slots 4..7 `[rock, snow, custom0, custom1]`
+ * - `splat2`: slots 8..11 `[custom2, custom3, custom4, custom5]`
+ * - `splat3`: `[custom6, custom7, totalAlpha, 255]`
  */
 export function packTerrainSplatBuffers(edits: TerrainEditConfig): {
   texSize: number;
   splat0: Uint8Array;
   splat1: Uint8Array;
+  splat2: Uint8Array;
+  splat3: Uint8Array;
+  layerCount: number;
 } {
   const N = edits.gridSize;
   const texSize = N + 1;
-  const splat0 = new Uint8Array(texSize * texSize * 4);
-  const splat1 = new Uint8Array(texSize * texSize * 4);
+  const byteLen = texSize * texSize * 4;
+  const splat0 = new Uint8Array(byteLen);
+  const splat1 = new Uint8Array(byteLen);
+  const splat2 = new Uint8Array(byteLen);
+  const splat3 = new Uint8Array(byteLen);
 
+  const layers = getEffectiveTerrainLayers(edits);
+  const slices = [splat0, splat1, splat2, splat3];
   const weights = edits.splatWeights ?? {};
   for (let gz = 0; gz < texSize; gz++) {
     for (let gx = 0; gx < texSize; gx++) {
       const idx = (gz * texSize + gx) * 4;
       const cell = weights[terrainKey(gx, gz)];
       if (!cell) {
-        splat1[idx + 3] = 255;
+        splat3[idx + 3] = 255;
         continue;
       }
-      const g = clamp(cell.grass ?? 0, 0, 1);
-      const d = clamp(cell.dirt ?? 0, 0, 1);
-      const s = clamp(cell.stone ?? 0, 0, 1);
-      const sd = clamp(cell.sand ?? 0, 0, 1);
-      const rk = clamp(cell.rock ?? 0, 0, 1);
-      const sn = clamp(cell.snow ?? 0, 0, 1);
-      const total = clamp(g + d + s + sd + rk + sn, 0, 1);
-
-      splat0[idx + 0] = Math.round(g * 255);
-      splat0[idx + 1] = Math.round(d * 255);
-      splat0[idx + 2] = Math.round(s * 255);
-      splat0[idx + 3] = Math.round(sd * 255);
-
-      splat1[idx + 0] = Math.round(rk * 255);
-      splat1[idx + 1] = Math.round(sn * 255);
-      splat1[idx + 2] = Math.round(total * 255);
-      splat1[idx + 3] = 255;
+      let sum = 0;
+      for (let i = 0; i < layers.length; i++) {
+        const w = clamp(cell[layers[i].id] ?? 0, 0, 1);
+        if (w <= 0) continue;
+        sum += w;
+        const slice = slices[i >> 2];
+        slice[idx + (i & 3)] = Math.round(w * 255);
+      }
+      splat3[idx + 2] = Math.round(clamp(sum, 0, 1) * 255);
+      splat3[idx + 3] = 255;
     }
   }
 
-  return { texSize, splat0, splat1 };
+  return { texSize, splat0, splat1, splat2, splat3, layerCount: layers.length };
 }

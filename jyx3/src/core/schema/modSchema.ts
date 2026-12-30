@@ -521,6 +521,15 @@ export const TerrainPaintLayerIdSchema = z.enum([
 ]);
 export type TerrainPaintLayerId = z.infer<typeof TerrainPaintLayerIdSchema>;
 
+export const TerrainCustomLayerSchema = z.object({
+  id: z.string().min(1).max(48),
+  label: z.string().min(1).max(40),
+  swatch: z.string().default('#7a9a58'),
+  textureUrl: z.string().min(1),
+  desc: z.string().optional(),
+});
+export type TerrainCustomLayer = z.infer<typeof TerrainCustomLayerSchema>;
+
 export const TerrainBoundsSchema = z.object({
   minX: z.number(),
   maxX: z.number(),
@@ -535,6 +544,10 @@ export const TerrainEditConfigSchema = z.object({
   heightDeltas: z.record(z.string(), z.number()).default({}),
   splatWeights: z.record(z.string(), z.record(z.string(), z.number())).default({}),
   tileRepeat: z.number().min(2).max(40).default(10),
+  /** Optional custom texture URL overrides for built-in layers (`grass`, `dirt`, `stone`, `sand`, `rock`, `snow`). */
+  layerTextures: z.record(z.string(), z.string()).optional(),
+  /** Optional custom terrain paint layers (max 8, alongside the 6 built-in layers). */
+  customLayers: z.array(TerrainCustomLayerSchema).max(8).optional(),
 });
 export type TerrainEditConfig = z.infer<typeof TerrainEditConfigSchema>;
 
@@ -652,7 +665,7 @@ export type SceneAtmosphere = z.infer<typeof SceneAtmosphereSchema>;
 
 export const SceneVfxEmitterSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['smoke']).default('smoke'),
+  kind: z.enum(['smoke', 'butterflies']).default('smoke'),
   position: Vec3Schema,
   targetNodePath: z.string().optional(),
   color: z.string().default('#ffffff'),
@@ -660,12 +673,24 @@ export const SceneVfxEmitterSchema = z.object({
   size: z.number().min(0.05).max(10).default(1.0),
   speed: z.number().min(0).max(10).default(0.25),
   lifetime: z.number().min(0.2).max(30).default(6),
-  spread: z.number().min(0).max(5).default(0.15),
+  spread: z.number().min(0).max(20).default(0.15),
   maxParticles: z.number().int().min(1).max(120).default(30),
   textureUrl: z.string().optional(),
   prewarm: z.boolean().default(true),
 });
 export type SceneVfxEmitter = z.infer<typeof SceneVfxEmitterSchema>;
+
+export const SceneBoatSpawnSchema = z.object({
+  nodePath: z.string().optional(),
+  modelUrl: z.string().optional(),
+  x: z.number(),
+  y: z.number(),
+  z: z.number(),
+  rotY: z.number().default(0),
+  scale: z.number().positive().default(1),
+  minShoreY: z.number().optional(),
+});
+export type SceneBoatSpawn = z.infer<typeof SceneBoatSpawnSchema>;
 
 export const SceneVariantSchema = z.object({
   sceneGltfUrl: z.string().optional(),
@@ -693,6 +718,7 @@ export const SceneDefSchema = z.object({
   shadowOnlyNodePaths: z.array(z.string()).optional(),
   hiddenSelfNodePaths: z.array(z.string()).optional(),
   sceneVfx: z.array(SceneVfxEmitterSchema).optional(),
+  boatSpawn: SceneBoatSpawnSchema.optional(),
   theme: SceneThemeSchema.default('village'),
   atmosphere: SceneAtmosphereSchema.optional(),
   groundSize: z.number().min(20).max(320).default(64),
@@ -922,6 +948,7 @@ export const ModAssetCategorySchema = z.enum([
   'vfx',
   'ui',
   'video',
+  'terrain',
 ]);
 export type ModAssetCategory = z.infer<typeof ModAssetCategorySchema>;
 

@@ -1521,7 +1521,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
 export const ImageAssetField: React.FC<{
   label: string;
   value: string;
-  category: 'portrait' | 'icon' | 'ui' | 'vfx';
+  category: 'portrait' | 'icon' | 'ui' | 'vfx' | 'terrain';
   headPrefix?: string;
   fallbackName?: string;
   placeholder?: string;

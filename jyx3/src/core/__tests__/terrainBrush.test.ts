@@ -120,8 +120,8 @@ describe('terrainBrush pure engine', () => {
     // Check dirt channel (index 1 of splat0) at (14,16)
     const idxLeft = (16 * 33 + 14) * 4;
     expect(packed.splat0[idxLeft + 1]).toBeGreaterThan(100);
-    // Check totalAlpha (index 2 of splat1)
-    expect(packed.splat1[idxLeft + 2]).toBeGreaterThan(100);
+    // Check totalAlpha (index 2 of splat3 in 14-layer 4-slice packing)
+    expect(packed.splat3[idxLeft + 2]).toBeGreaterThan(100);
 
     // Erase restores to empty
     for (let i = 0; i < 12; i++) {

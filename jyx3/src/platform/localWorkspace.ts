@@ -3075,6 +3075,7 @@ export async function importModAssetFiles(
     vfx: 'vfx',
     ui: 'ui',
     video: 'video',
+    terrain: 'terrain',
   };
   const subFolder = folderMap[category] ?? 'ui';
 

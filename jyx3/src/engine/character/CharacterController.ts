@@ -18,6 +18,7 @@ const _tmpNormal = new THREE.Vector3();
 const NON_WALKABLE_MATERIAL_KINDS = new Set([
   'water',
   'grass',
+  'foliage',
   'billboard',
   'lightbeam',
   'ghost',
@@ -47,6 +48,7 @@ export function isWalkableSurfaceMesh(
   if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return false;
   if (!mesh.geometry?.getAttribute('position')) return false;
   if (
+    mesh.userData?.isNonWalkableSurface ||
     mesh.userData?.isLandscapeDetail ||
     mesh.userData?.isJyx2Outline ||
     mesh.userData?.isJyx2GhostDepth ||
@@ -70,6 +72,7 @@ export function isWalkableSurfaceMesh(
 
   let cur: THREE.Object3D | null = mesh;
   while (cur && cur !== stopAt) {
+    if (cur.userData?.isNonWalkableSurface) return false;
     const nm = (cur.name || '').trim();
     if (nm === 'NPC') return false;
     const ek = cur.userData?.entityKind;

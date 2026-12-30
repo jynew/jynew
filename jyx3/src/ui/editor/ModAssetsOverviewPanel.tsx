@@ -142,6 +142,11 @@ const UPLOAD_CATEGORY_OPTIONS: Array<{ value: ModAssetCategory; label: string; a
     label: '标题背景/Logo/UI 图片',
     accept: '.png,.jpg,.jpeg,.webp,.svg',
   },
+  {
+    value: 'terrain',
+    label: '地形自定义地表贴图 (.png/.jpg/.webp)',
+    accept: '.png,.jpg,.jpeg,.webp',
+  },
 ];
 
 interface UnifiedAssetCardItem extends InspectableAsset {

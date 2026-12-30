@@ -93,6 +93,28 @@ export function findAssetReferences(
         });
       }
     }
+    if (sc.terrainEdits?.layerTextures) {
+      for (const [lid, url] of Object.entries(sc.terrainEdits.layerTextures)) {
+        if (matchesStr(url)) {
+          hits.push({
+            section: t('场景'),
+            entityId: sc.id,
+            label: `${sc.name} / ${lid}`,
+            field: t('地形材质贴图'),
+          });
+        }
+      }
+    }
+    for (const cl of sc.terrainEdits?.customLayers ?? []) {
+      if (matchesStr(cl.textureUrl)) {
+        hits.push({
+          section: t('场景'),
+          entityId: sc.id,
+          label: `${sc.name} / ${cl.label || cl.id}`,
+          field: t('自定义地形贴图'),
+        });
+      }
+    }
   }
 
   for (const ch of mod.characters) {

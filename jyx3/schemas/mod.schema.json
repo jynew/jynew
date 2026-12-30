@@ -1130,7 +1130,8 @@
                 "kind": {
                   "type": "string",
                   "enum": [
-                    "smoke"
+                    "smoke",
+                    "butterflies"
                   ],
                   "default": "smoke"
                 },
@@ -1197,6 +1198,42 @@
                 "position"
               ]
             }
+          },
+          "boatSpawn": {
+            "type": "object",
+            "properties": {
+              "nodePath": {
+                "type": "string"
+              },
+              "modelUrl": {
+                "type": "string"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "z": {
+                "type": "number"
+              },
+              "rotY": {
+                "type": "number",
+                "default": 0
+              },
+              "scale": {
+                "type": "number",
+                "default": 1
+              },
+              "minShoreY": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "z"
+            ]
           },
           "theme": {
             "type": "string",
@@ -2223,6 +2260,41 @@
               "tileRepeat": {
                 "type": "number",
                 "default": 10
+              },
+              "layerTextures": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "customLayers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "swatch": {
+                      "type": "string",
+                      "default": "#7a9a58"
+                    },
+                    "textureUrl": {
+                      "type": "string"
+                    },
+                    "desc": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label",
+                    "textureUrl"
+                  ]
+                }
               }
             }
           },
@@ -3674,7 +3746,8 @@
               "audio",
               "vfx",
               "ui",
-              "video"
+              "video",
+              "terrain"
             ],
             "default": "prop"
           },

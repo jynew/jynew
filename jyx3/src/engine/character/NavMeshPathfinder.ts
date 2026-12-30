@@ -125,6 +125,9 @@ export class NavMeshPathfinder {
   private readonly grid = new Map<string, number[]>();
   private readonly stitchedPortals = new Map<string, [[number, number, number], [number, number, number]]>();
   private readonly obstacles: RuntimeNavObstacle[] = [];
+  private readonly obstacleGrid = new Map<string, number[]>();
+  private readonly obstacleCellSize = 4;
+  private obstacleGridDirty = true;
   private dynamicObstacles: RuntimeNavObstacle[] = [];
   private characterObstacles: RuntimeNavObstacle[] = [];
   private vacatedOpenings: VacatedNavOpening[] = [];
@@ -500,6 +503,73 @@ export class NavMeshPathfinder {
     return hintY;
   }
 
+  public addStaticObstacles(extra: Jyx2NavObstacleMeta[]): void {
+    if (!extra.length) return;
+    for (const o of extra) {
+      this.obstacles.push({ ...o, active: o.activeByDefault });
+    }
+    this.obstacleGridDirty = true;
+  }
+
+  private rebuildObstacleGridIfNeeded(): void {
+    if (!this.obstacleGridDirty) return;
+    this.obstacleGrid.clear();
+    const cs = this.obstacleCellSize;
+    for (let i = 0; i < this.obstacles.length; i++) {
+      const o = this.obstacles[i];
+      const maxR =
+        o.shape === 'capsule'
+          ? o.halfExtents[0]
+          : Math.hypot(o.halfExtents[0], o.halfExtents[2]);
+      const pad = maxR + DEFAULT_AGENT_RADIUS + 0.1;
+      const gx0 = Math.floor((o.center[0] - pad) / cs);
+      const gx1 = Math.floor((o.center[0] + pad) / cs);
+      const gz0 = Math.floor((o.center[2] - pad) / cs);
+      const gz1 = Math.floor((o.center[2] + pad) / cs);
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (let gz = gz0; gz <= gz1; gz++) {
+          const key = `${gx},${gz}`;
+          let bucket = this.obstacleGrid.get(key);
+          if (!bucket) {
+            bucket = [];
+            this.obstacleGrid.set(key, bucket);
+          }
+          bucket.push(i);
+        }
+      }
+    }
+    this.obstacleGridDirty = false;
+  }
+
+  private checkSingleObstacle(
+    o: RuntimeNavObstacle,
+    x: number,
+    z: number,
+    refY?: number,
+    inflateRadius = DEFAULT_AGENT_RADIUS
+  ): boolean {
+    if (!o.active || !o.carve) return false;
+    if (refY !== undefined) {
+      const minY = o.center[1] - o.halfExtents[1] - 0.5;
+      const maxY = o.center[1] + o.halfExtents[1] + 0.5;
+      if (refY + 1.8 < minY || refY > maxY) return false;
+    }
+    if (o.shape === 'capsule') {
+      const r = o.halfExtents[0] + inflateRadius;
+      const dx = x - o.center[0];
+      const dz = z - o.center[2];
+      return dx * dx + dz * dz < r * r;
+    }
+    const dx = x - o.center[0];
+    const dz = z - o.center[2];
+    const lx = dx * o.axisX[0] + dz * o.axisX[1];
+    const lz = dx * o.axisZ[0] + dz * o.axisZ[1];
+    return (
+      Math.abs(lx) < o.halfExtents[0] + inflateRadius &&
+      Math.abs(lz) < o.halfExtents[2] + inflateRadius
+    );
+  }
+
   private checkObstacleList(
     list: RuntimeNavObstacle[],
     x: number,
@@ -508,30 +578,7 @@ export class NavMeshPathfinder {
     inflateRadius = DEFAULT_AGENT_RADIUS
   ): boolean {
     for (let i = 0; i < list.length; i++) {
-      const o = list[i];
-      if (!o.active || !o.carve) continue;
-      if (refY !== undefined) {
-        const minY = o.center[1] - o.halfExtents[1] - 0.5;
-        const maxY = o.center[1] + o.halfExtents[1] + 0.5;
-        if (refY + 1.8 < minY || refY > maxY) continue;
-      }
-      if (o.shape === 'capsule') {
-        const r = o.halfExtents[0] + inflateRadius;
-        const dx = x - o.center[0];
-        const dz = z - o.center[2];
-        if (dx * dx + dz * dz < r * r) return true;
-      } else {
-        const dx = x - o.center[0];
-        const dz = z - o.center[2];
-        const lx = dx * o.axisX[0] + dz * o.axisX[1];
-        const lz = dx * o.axisZ[0] + dz * o.axisZ[1];
-        if (
-          Math.abs(lx) < o.halfExtents[0] + inflateRadius &&
-          Math.abs(lz) < o.halfExtents[2] + inflateRadius
-        ) {
-          return true;
-        }
-      }
+      if (this.checkSingleObstacle(list[i], x, z, refY, inflateRadius)) return true;
     }
     return false;
   }
@@ -542,8 +589,44 @@ export class NavMeshPathfinder {
     refY?: number,
     inflateRadius = DEFAULT_AGENT_RADIUS
   ): boolean {
-    if (this.obstacles.length > 0 && this.checkObstacleList(this.obstacles, x, z, refY, inflateRadius)) {
-      return true;
+    if (this.obstacles.length > 0) {
+      if (this.obstacles.length <= 24) {
+        if (this.checkObstacleList(this.obstacles, x, z, refY, inflateRadius)) return true;
+      } else {
+        this.rebuildObstacleGridIfNeeded();
+        const cs = this.obstacleCellSize;
+        const extraPad = Math.max(0, inflateRadius - DEFAULT_AGENT_RADIUS);
+        const gx0 = Math.floor((x - extraPad) / cs);
+        const gx1 = Math.floor((x + extraPad) / cs);
+        const gz0 = Math.floor((z - extraPad) / cs);
+        const gz1 = Math.floor((z + extraPad) / cs);
+        if (gx0 === gx1 && gz0 === gz1) {
+          const bucket = this.obstacleGrid.get(`${gx0},${gz0}`);
+          if (bucket) {
+            for (let i = 0; i < bucket.length; i++) {
+              if (this.checkSingleObstacle(this.obstacles[bucket[i]], x, z, refY, inflateRadius)) {
+                return true;
+              }
+            }
+          }
+        } else {
+          const seen = new Set<number>();
+          for (let gx = gx0; gx <= gx1; gx++) {
+            for (let gz = gz0; gz <= gz1; gz++) {
+              const bucket = this.obstacleGrid.get(`${gx},${gz}`);
+              if (!bucket) continue;
+              for (let i = 0; i < bucket.length; i++) {
+                const idx = bucket[i];
+                if (seen.has(idx)) continue;
+                seen.add(idx);
+                if (this.checkSingleObstacle(this.obstacles[idx], x, z, refY, inflateRadius)) {
+                  return true;
+                }
+              }
+            }
+          }
+        }
+      }
     }
     if (
       this.dynamicObstacles.length > 0 &&
@@ -659,10 +742,11 @@ export class NavMeshPathfinder {
     refY?: number,
     maxCellsRadius = 4,
     areaMask = NAV_AREA_NORMAL,
-    ignoreObstacles = false
+    ignoreObstacles = false,
+    minY?: number
   ): { triIdx: number; point: THREE.Vector3 } | null {
     const direct = this.sampleAt(x, z, refY, areaMask, ignoreObstacles);
-    if (direct.inside) {
+    if (direct.inside && (minY === undefined || direct.y >= minY)) {
       return { triIdx: direct.triIdx, point: new THREE.Vector3(x, direct.y, z) };
     }
 
@@ -685,6 +769,7 @@ export class NavMeshPathfinder {
           const t = this.tris[ti];
           if (((1 << t.area) & areaMask) === 0) continue;
           const cp = closestPointOnTriangleXZ(x, z, t);
+          if (minY !== undefined && cp.y < minY) continue;
           if (!ignoreObstacles && this.isBlockedByObstacle(cp.x, cp.z, cp.y)) continue;
           const dy = refY !== undefined ? Math.abs(cp.y - refY) : 0;
           const score = cp.distSq + dy * dy * 0.25;
@@ -706,19 +791,23 @@ export class NavMeshPathfinder {
   public samplePosition(
     pos: { x: number; y: number; z: number },
     maxDistance = 2.5,
-    areaMask = NAV_AREA_NORMAL
+    areaMask = NAV_AREA_NORMAL,
+    minY?: number
   ): { x: number; y: number; z: number; area: number } | null {
     const direct = this.sampleAt(pos.x, pos.z, pos.y, areaMask);
-    if (direct.inside) {
+    if (direct.inside && (minY === undefined || direct.y >= minY)) {
       const area = direct.triIdx >= 0 ? this.tris[direct.triIdx].area : 0;
       return { x: pos.x, y: direct.y, z: pos.z, area };
     }
-    if (this.hasDynamicWalkableEdits() || this.isBlockedByObstacle(pos.x, pos.z, pos.y)) {
+    if (
+      minY === undefined &&
+      (this.hasDynamicWalkableEdits() || this.isBlockedByObstacle(pos.x, pos.z, pos.y))
+    ) {
       const near = this.findNearestWalkablePoint(pos.x, pos.z, pos.y, maxDistance, areaMask);
       if (near) return { x: near.x, y: near.y, z: near.z, area: 0 };
     }
     const maxR = Math.max(1, Math.ceil(maxDistance / this.cellSize) + 1);
-    const nearest = this.findNearestTriangle(pos.x, pos.z, pos.y, maxR, areaMask);
+    const nearest = this.findNearestTriangle(pos.x, pos.z, pos.y, maxR, areaMask, false, minY);
     if (!nearest) return null;
     if (this.getManualCellOverride(nearest.point.x, nearest.point.z) === 'blocked') return null;
     const dist = Math.hypot(nearest.point.x - pos.x, nearest.point.z - pos.z);

@@ -42,8 +42,8 @@ import {
   type ShopDef,
   type SkillDef,
   type TerrainBounds,
+  type TerrainCustomLayer,
   type TerrainEditConfig,
-  type TerrainPaintLayerId,
   type WalkableAreaConfig,
 } from '../core/schema/modSchema';
 import { createBlankMod } from '../data/blankMod';
@@ -148,7 +148,7 @@ interface EditorStoreState {
   terrainBrushMode: TerrainBrushMode;
   terrainBrushRadius: number;
   terrainBrushStrength: number;
-  terrainBrushLayer: TerrainPaintLayerId;
+  terrainBrushLayer: string;
   terrainBrushProfile: TerrainBrushProfileOptions;
   terrainFlattenTarget: number | null;
   foliageBrushMode: FoliageBrushMode;
@@ -219,7 +219,7 @@ interface EditorStoreState {
   setTerrainBrushMode: (mode: TerrainBrushMode) => void;
   setTerrainBrushRadius: (radius: number) => void;
   setTerrainBrushStrength: (strength: number) => void;
-  setTerrainBrushLayer: (layer: TerrainPaintLayerId) => void;
+  setTerrainBrushLayer: (layer: string) => void;
   setTerrainBrushProfile: (patch: Partial<TerrainBrushProfileOptions>) => void;
   applyTerrainBrushPreset: (preset: TerrainBrushPreset) => void;
   setFoliageBrushMode: (mode: FoliageBrushMode) => void;
@@ -315,11 +315,21 @@ interface EditorStoreState {
       mode?: Exclude<TerrainBrushMode, 'off'>;
       radius?: number;
       strength?: number;
-      layer?: TerrainPaintLayerId;
+      layer?: string;
     }
   ) => TerrainEditConfig | null;
   commitTerrainEdits: (edits: TerrainEditConfig | undefined) => void;
   setTerrainTileRepeat: (repeat: number) => void;
+  setTerrainLayerTexture: (layerId: string, textureUrl: string | null, terrainBounds?: TerrainBounds | null) => void;
+  addCustomTerrainLayer: (
+    layer: { label: string; swatch: string; textureUrl: string; desc?: string },
+    terrainBounds?: TerrainBounds | null
+  ) => string | null;
+  updateCustomTerrainLayer: (
+    layerId: string,
+    patch: Partial<Pick<TerrainCustomLayer, 'label' | 'swatch' | 'textureUrl' | 'desc'>>
+  ) => void;
+  removeCustomTerrainLayer: (layerId: string) => void;
   clearTerrainHeightEdits: () => void;
   clearTerrainPaintEdits: () => void;
   clearAllTerrainEdits: () => void;
@@ -1526,6 +1536,147 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         true,
         `terrain-tile-repeat:${sceneId}`
       );
+    },
+
+    setTerrainLayerTexture: (layerId, textureUrl, terrainBounds) => {
+      const sceneId = get().selectedSceneId;
+      const trimmed = textureUrl?.trim() || '';
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        const fallbackHalf = (scene.groundSize || 64) * 0.5;
+        const baseEdits: TerrainEditConfig = scene.terrainEdits
+          ? {
+              ...scene.terrainEdits,
+              layerTextures: scene.terrainEdits.layerTextures
+                ? { ...scene.terrainEdits.layerTextures }
+                : undefined,
+              customLayers: scene.terrainEdits.customLayers
+                ? scene.terrainEdits.customLayers.map((c) => ({ ...c }))
+                : undefined,
+            }
+          : createDefaultTerrainEdits(
+              terrainBounds ?? {
+                minX: -fallbackHalf,
+                maxX: fallbackHalf,
+                minZ: -fallbackHalf,
+                maxZ: fallbackHalf,
+              }
+            );
+        const customIdx = baseEdits.customLayers?.findIndex((c) => c.id === layerId) ?? -1;
+        if (customIdx >= 0 && baseEdits.customLayers) {
+          if (!trimmed) return;
+          baseEdits.customLayers[customIdx] = {
+            ...baseEdits.customLayers[customIdx],
+            textureUrl: trimmed,
+          };
+        } else {
+          const nextMap = { ...(baseEdits.layerTextures ?? {}) };
+          if (trimmed) nextMap[layerId] = trimmed;
+          else delete nextMap[layerId];
+          if (Object.keys(nextMap).length > 0) baseEdits.layerTextures = nextMap;
+          else delete baseEdits.layerTextures;
+        }
+        if (hasAnyTerrainEdits(baseEdits)) scene.terrainEdits = baseEdits;
+        else delete scene.terrainEdits;
+      });
+    },
+
+    addCustomTerrainLayer: (layer, terrainBounds) => {
+      const state = get();
+      const sceneId = state.selectedSceneId;
+      const curScene = state.mod.scenes.find((s) => s.id === sceneId);
+      if (!curScene) return null;
+      const existing = curScene.terrainEdits?.customLayers ?? [];
+      if (existing.length >= 8) return null;
+      const textureUrl = layer.textureUrl.trim();
+      if (!textureUrl) return null;
+      const used = new Set(existing.map((c) => c.id));
+      let n = 1;
+      while (used.has(`custom_${n}`)) n++;
+      const newId = `custom_${n}`;
+      const newEntry: TerrainCustomLayer = {
+        id: newId,
+        label: layer.label.trim() || `自定义层 ${n}`,
+        swatch: layer.swatch || '#7a9a58',
+        textureUrl,
+        ...(layer.desc?.trim() ? { desc: layer.desc.trim() } : {}),
+      };
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene) return;
+        const fallbackHalf = (scene.groundSize || 64) * 0.5;
+        const baseEdits: TerrainEditConfig = scene.terrainEdits
+          ? {
+              ...scene.terrainEdits,
+              customLayers: [...(scene.terrainEdits.customLayers ?? []), newEntry],
+            }
+          : {
+              ...createDefaultTerrainEdits(
+                terrainBounds ?? {
+                  minX: -fallbackHalf,
+                  maxX: fallbackHalf,
+                  minZ: -fallbackHalf,
+                  maxZ: fallbackHalf,
+                }
+              ),
+              customLayers: [newEntry],
+            };
+        scene.terrainEdits = baseEdits;
+      });
+      set({ terrainBrushLayer: newId });
+      return newId;
+    },
+
+    updateCustomTerrainLayer: (layerId, patch) => {
+      const sceneId = get().selectedSceneId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.terrainEdits?.customLayers) return;
+        const idx = scene.terrainEdits.customLayers.findIndex((c) => c.id === layerId);
+        if (idx < 0) return;
+        const nextLayers = scene.terrainEdits.customLayers.slice();
+        const cur = nextLayers[idx];
+        nextLayers[idx] = {
+          ...cur,
+          ...(patch.label !== undefined ? { label: patch.label } : {}),
+          ...(patch.swatch !== undefined ? { swatch: patch.swatch } : {}),
+          ...(patch.textureUrl !== undefined && patch.textureUrl.trim()
+            ? { textureUrl: patch.textureUrl.trim() }
+            : {}),
+          ...(patch.desc !== undefined ? { desc: patch.desc || undefined } : {}),
+        };
+        scene.terrainEdits = { ...scene.terrainEdits, customLayers: nextLayers };
+      });
+    },
+
+    removeCustomTerrainLayer: (layerId) => {
+      const sceneId = get().selectedSceneId;
+      const wasSelected = get().terrainBrushLayer === layerId;
+      get().mutateMod((draft) => {
+        const scene = draft.scenes.find((s) => s.id === sceneId);
+        if (!scene?.terrainEdits) return;
+        const nextCustom = (scene.terrainEdits.customLayers ?? []).filter((c) => c.id !== layerId);
+        const nextSplats: Record<string, Record<string, number>> = {};
+        for (const [k, cell] of Object.entries(scene.terrainEdits.splatWeights ?? {})) {
+          if (!(layerId in cell)) {
+            nextSplats[k] = cell;
+            continue;
+          }
+          const copy = { ...cell };
+          delete copy[layerId];
+          if (Object.keys(copy).length > 0) nextSplats[k] = copy;
+        }
+        const next: TerrainEditConfig = {
+          ...scene.terrainEdits,
+          splatWeights: nextSplats,
+        };
+        if (nextCustom.length > 0) next.customLayers = nextCustom;
+        else delete next.customLayers;
+        if (hasAnyTerrainEdits(next)) scene.terrainEdits = next;
+        else delete scene.terrainEdits;
+      });
+      if (wasSelected) set({ terrainBrushLayer: 'grass' });
     },
 
     clearTerrainHeightEdits: () => {

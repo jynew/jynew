@@ -32,7 +32,10 @@ import {
 } from '../../core/editor/sceneLayouts';
 import { sortScriptKeys } from '../../core/editor/scriptWorkspace';
 import { countFoliageInstances } from '../../core/editor/foliageBrush';
-import type { TerrainBrushMode } from '../../core/editor/terrainBrush';
+import {
+  getEffectiveTerrainLayers,
+  type TerrainBrushMode,
+} from '../../core/editor/terrainBrush';
 import type {
   ModAssetCategory,
   PropKind,
@@ -274,6 +277,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     paintTerrainAt,
     commitTerrainEdits,
     setTerrainTileRepeat,
+    setTerrainLayerTexture,
+    addCustomTerrainLayer,
+    updateCustomTerrainLayer,
+    removeCustomTerrainLayer,
     clearTerrainHeightEdits,
     clearTerrainPaintEdits,
     clearAllTerrainEdits,
@@ -646,6 +653,22 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     terrainBrushLayer,
     terrainBrushProfile,
   ]);
+
+  const effectiveTerrainLayers = useMemo(
+    () => getEffectiveTerrainLayers(scene?.terrainEdits),
+    [scene?.terrainEdits]
+  );
+
+  const terrainAtlasSig = useMemo(() => {
+    const edits = scene?.terrainEdits;
+    if (!edits) return '';
+    return JSON.stringify([edits.layerTextures ?? null, edits.customLayers ?? null, edits.tileRepeat ?? 10]);
+  }, [scene?.terrainEdits?.layerTextures, scene?.terrainEdits?.customLayers, scene?.terrainEdits?.tileRepeat]);
+
+  useEffect(() => {
+    if (!rendererRef.current || !scene) return;
+    rendererRef.current.applyEditorTerrainEdits(scene.terrainEdits);
+  }, [terrainAtlasSig]);
 
   useEffect(() => {
     rendererRef.current?.setEditorFoliageBrush(foliageBrushMode, foliageBrushRadius, {
@@ -1429,6 +1452,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   terrainBrushRadius={terrainBrushRadius}
                   terrainBrushStrength={terrainBrushStrength}
                   terrainBrushLayer={terrainBrushLayer}
+                  terrainLayers={effectiveTerrainLayers}
                   terrainHeightCount={terrainHeightCount}
                   terrainSplatCount={terrainSplatCount}
                   foliageBrushMode={foliageBrushMode}
@@ -1719,6 +1743,14 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                     });
                   }}
                   onSetTerrainTileRepeat={setTerrainTileRepeat}
+                  onSetTerrainLayerTexture={(layerId, url) =>
+                    setTerrainLayerTexture(layerId, url, terrainInfo.bounds)
+                  }
+                  onAddCustomTerrainLayer={(layer) =>
+                    addCustomTerrainLayer(layer, terrainInfo.bounds)
+                  }
+                  onUpdateCustomTerrainLayer={updateCustomTerrainLayer}
+                  onRemoveCustomTerrainLayer={removeCustomTerrainLayer}
                   onClearTerrainHeightEdits={() => {
                     clearTerrainHeightEdits();
                     editorLog(tr('已还原场景地形高度编辑'), { level: 'info', source: 'Terrain' });

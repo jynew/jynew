@@ -35,17 +35,22 @@ import {
   type WaterElevationMode,
 } from '../../../core/editor/waterBrush';
 import {
+  MAX_CUSTOM_TERRAIN_LAYERS,
   TERRAIN_BRUSH_PRESETS,
   TERRAIN_BRUSH_SHAPES,
   TERRAIN_FALLOFF_CURVES,
-  TERRAIN_LAYERS,
+  getEffectiveTerrainLayers,
+  type ResolvedTerrainLayer,
   type TerrainBrushMode,
   type TerrainBrushPreset,
   type TerrainBrushProfileOptions,
 } from '../../../core/editor/terrainBrush';
 import { isModelAssetFormat } from '../../../core/mod/modProjectFormat';
-import type { ModPackage, SceneDef } from '../../../core/schema/modSchema';
+import type { ModPackage, SceneDef, TerrainCustomLayer } from '../../../core/schema/modSchema';
 import type { EditorPlacementTool } from '../../../store/editorStore';
+import { useResolvedAssetUrl } from '../../../assets/assetResolver';
+import { resolveImageAssetUrl } from '../../../assets/jyx2Assets';
+import { ImageAssetField } from '../AssetPreviewWidgets';
 import { ComponentSection } from './EditorFieldWidgets';
 import { ModelPickerModal } from '../ModelPickerModal';
 import {
@@ -57,6 +62,26 @@ import {
 import { t } from '../../../core/i18n';
 import { useLocale } from '../../common/useI18n';
 
+const TerrainLayerSwatch: React.FC<{ layer: ResolvedTerrainLayer }> = ({ layer }) => {
+  const resolved = useResolvedAssetUrl(layer.textureUrl);
+  const src = layer.textureUrl ? resolved || resolveImageAssetUrl(layer.textureUrl) : '';
+  return (
+    <span
+      className="h-6 w-6 shrink-0 overflow-hidden rounded-md border border-white/25 shadow-inner"
+      style={{ backgroundColor: layer.swatch }}
+    >
+      {src ? (
+        <img
+          src={src}
+          alt={layer.label}
+          className="h-full w-full object-cover"
+          draggable={false}
+        />
+      ) : null}
+    </span>
+  );
+};
+
 interface SceneTerrainPanelProps {
   mod: ModPackage;
   scene: SceneDef;
@@ -64,7 +89,7 @@ interface SceneTerrainPanelProps {
   terrainBrushMode: TerrainBrushMode;
   terrainBrushRadius: number;
   terrainBrushStrength: number;
-  terrainBrushLayer: SceneDef['terrainEdits'] extends infer _ ? Parameters<typeof TERRAIN_LAYERS.find>[0] extends never ? never : (typeof TERRAIN_LAYERS)[number]['id'] : never;
+  terrainBrushLayer: string;
   terrainBrushProfile: TerrainBrushProfileOptions;
   walkablePaintTool: 'off' | 'walkable' | 'blocked' | 'erase';
   walkableBrushRadius: number;
@@ -100,7 +125,11 @@ interface SceneTerrainPanelProps {
   onSetTerrainBrushMode: (mode: TerrainBrushMode) => void;
   onSetTerrainBrushRadius: (r: number) => void;
   onSetTerrainBrushStrength: (s: number) => void;
-  onSetTerrainBrushLayer: (layer: (typeof TERRAIN_LAYERS)[number]['id']) => void;
+  onSetTerrainBrushLayer: (layer: string) => void;
+  onSetTerrainLayerTexture?: (layerId: string, textureUrl: string | null) => void;
+  onAddCustomTerrainLayer?: (layer: { label: string; swatch: string; textureUrl: string; desc?: string }) => void;
+  onUpdateCustomTerrainLayer?: (layerId: string, patch: Partial<Pick<TerrainCustomLayer, 'label' | 'swatch' | 'textureUrl' | 'desc'>>) => void;
+  onRemoveCustomTerrainLayer?: (layerId: string) => void;
   onSetTerrainBrushProfile: (patch: Partial<TerrainBrushProfileOptions>) => void;
   onApplyTerrainBrushPreset: (preset: TerrainBrushPreset) => void;
   onSetTerrainTileRepeat: (repeat: number) => void;
@@ -207,6 +236,10 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   onSetTerrainBrushRadius,
   onSetTerrainBrushStrength,
   onSetTerrainBrushLayer,
+  onSetTerrainLayerTexture,
+  onAddCustomTerrainLayer,
+  onUpdateCustomTerrainLayer,
+  onRemoveCustomTerrainLayer,
   onSetTerrainBrushProfile,
   onApplyTerrainBrushPreset,
   onSetTerrainTileRepeat,
@@ -250,6 +283,18 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
 }) => {
   useLocale();
   const [subTab, setSubTab] = useState<TerrainSubTab>('sculpt');
+  const [addingCustomLayer, setAddingCustomLayer] = useState(false);
+  const [newLayerLabel, setNewLayerLabel] = useState('');
+  const [newLayerSwatch, setNewLayerSwatch] = useState('#7a9a58');
+  const [newLayerTextureUrl, setNewLayerTextureUrl] = useState('');
+  const effectiveTerrainLayers = useMemo(
+    () => getEffectiveTerrainLayers(scene.terrainEdits),
+    [scene.terrainEdits]
+  );
+  const activeTerrainLayer = useMemo(
+    () => effectiveTerrainLayers.find((l) => l.id === terrainBrushLayer) ?? effectiveTerrainLayers[0],
+    [effectiveTerrainLayers, terrainBrushLayer]
+  );
   const [customPresets, setCustomPresets] = useState<TerrainBrushPreset[]>(() =>
     loadSavedTerrainBrushPresets()
   );
@@ -822,9 +867,14 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-stone-400">{t('选择地表材质层')}</div>
+                <div className="flex items-center justify-between text-[11px] font-medium text-stone-400">
+                  <span>{t('选择地表材质层')}</span>
+                  <span className="font-mono text-[10px] text-stone-500">
+                    {(scene.terrainEdits?.customLayers?.length ?? 0)}/{MAX_CUSTOM_TERRAIN_LAYERS}
+                  </span>
+                </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {TERRAIN_LAYERS.map((layer) => {
+                  {effectiveTerrainLayers.map((layer) => {
                     const active = terrainBrushLayer === layer.id;
                     return (
                       <button
@@ -843,25 +893,142 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                             : 'border-stone-800 bg-stone-900/90 hover:border-stone-600'
                         }`}
                       >
-                        <span
-                          className="h-6 w-6 shrink-0 rounded-md border border-white/25 shadow-inner"
-                          style={{ backgroundColor: layer.swatch }}
-                        />
+                        <TerrainLayerSwatch layer={layer} />
                         <div className="min-w-0">
                           <div
                             className={`truncate text-[11px] font-semibold ${
                               active ? 'text-emerald-200' : 'text-stone-200'
                             }`}
                           >
-                            {t(layer.label)}
+                            {layer.builtin ? t(layer.label) : layer.label}
                           </div>
-                          <div className="truncate text-[9px] text-stone-500">{layer.desc}</div>
+                          <div className="truncate text-[9px] text-stone-500">
+                            {layer.textureUrl
+                              ? t('已使用自定义贴图')
+                              : t(layer.desc)}
+                          </div>
                         </div>
                       </button>
                     );
                   })}
                 </div>
               </div>
+
+              {activeTerrainLayer && onSetTerrainLayerTexture && (
+                <div className="space-y-2 rounded-lg border border-stone-800 bg-stone-950/60 p-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-stone-200">
+                    <span>
+                      {t('当前层自定义贴图')} ·{' '}
+                      <span className="text-emerald-300">
+                        {activeTerrainLayer.builtin ? t(activeTerrainLayer.label) : activeTerrainLayer.label}
+                      </span>
+                    </span>
+                    {activeTerrainLayer.builtin && activeTerrainLayer.textureUrl && (
+                      <button
+                        type="button"
+                        onClick={() => onSetTerrainLayerTexture(activeTerrainLayer.id, null)}
+                        className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-amber-300 hover:border-amber-400"
+                      >
+                        {t('恢复内置纹理')}
+                      </button>
+                    )}
+                    {!activeTerrainLayer.builtin && onRemoveCustomTerrainLayer && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveCustomTerrainLayer(activeTerrainLayer.id)}
+                        className="rounded border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/20"
+                      >
+                        {t('删除自定义层')}
+                      </button>
+                    )}
+                  </div>
+                  {!activeTerrainLayer.builtin && onUpdateCustomTerrainLayer && (
+                    <div className="grid grid-cols-[1fr_44px] gap-1.5 text-[11px]">
+                      <input
+                        type="text"
+                        value={activeTerrainLayer.label}
+                        onChange={(e) =>
+                          onUpdateCustomTerrainLayer(activeTerrainLayer.id, { label: e.target.value })
+                        }
+                        placeholder={t('地表层名称')}
+                        className="rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-100 focus:border-emerald-400 focus:outline-none"
+                      />
+                      <input
+                        type="color"
+                        value={activeTerrainLayer.swatch}
+                        onChange={(e) =>
+                          onUpdateCustomTerrainLayer(activeTerrainLayer.id, { swatch: e.target.value })
+                        }
+                        className="h-7 w-full cursor-pointer rounded border border-stone-700 bg-stone-900 p-0.5"
+                      />
+                    </div>
+                  )}
+                  <ImageAssetField
+                    label={t('贴图文件')}
+                    value={activeTerrainLayer.textureUrl ?? ''}
+                    category="terrain"
+                    placeholder="assets/terrain/..."
+                    onChange={(nextUrl) => onSetTerrainLayerTexture(activeTerrainLayer.id, nextUrl || null)}
+                  />
+                </div>
+              )}
+
+              {onAddCustomTerrainLayer && (
+                <div className="space-y-1.5 rounded-lg border border-dashed border-stone-700 bg-stone-950/40 p-2.5">
+                  <button
+                    type="button"
+                    disabled={(scene.terrainEdits?.customLayers?.length ?? 0) >= MAX_CUSTOM_TERRAIN_LAYERS}
+                    onClick={() => setAddingCustomLayer((v) => !v)}
+                    className="flex w-full items-center justify-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t('新增自定义地表层')}
+                  </button>
+                  {addingCustomLayer && (
+                    <div className="space-y-2 pt-1 text-[11px]">
+                      <div className="grid grid-cols-[1fr_44px] gap-1.5">
+                        <input
+                          type="text"
+                          value={newLayerLabel}
+                          onChange={(e) => setNewLayerLabel(e.target.value)}
+                          placeholder={t('地表层名称')}
+                          className="rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-100 focus:border-emerald-400 focus:outline-none"
+                        />
+                        <input
+                          type="color"
+                          value={newLayerSwatch}
+                          onChange={(e) => setNewLayerSwatch(e.target.value)}
+                          className="h-7 w-full cursor-pointer rounded border border-stone-700 bg-stone-900 p-0.5"
+                        />
+                      </div>
+                      <ImageAssetField
+                        label={t('贴图文件')}
+                        value={newLayerTextureUrl}
+                        category="terrain"
+                        placeholder="assets/terrain/..."
+                        onChange={(nextUrl) => setNewLayerTextureUrl(nextUrl)}
+                      />
+                      <button
+                        type="button"
+                        disabled={!newLayerTextureUrl.trim()}
+                        onClick={() => {
+                          onAddCustomTerrainLayer({
+                            label: newLayerLabel.trim() || t('自定义地表层'),
+                            swatch: newLayerSwatch,
+                            textureUrl: newLayerTextureUrl.trim(),
+                          });
+                          setNewLayerLabel('');
+                          setNewLayerTextureUrl('');
+                          setAddingCustomLayer(false);
+                        }}
+                        className="w-full rounded-md bg-emerald-500 py-1.5 text-[11px] font-bold text-stone-950 hover:bg-emerald-400 disabled:opacity-40"
+                      >
+                        {t('添加地表层')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-2 pt-1 text-[11px]">
                 <div>

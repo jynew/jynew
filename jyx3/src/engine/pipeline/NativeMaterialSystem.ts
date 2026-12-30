@@ -15,6 +15,7 @@ export type Jyx2ShaderKind =
   | 'ghost'
   | 'grass'
   | 'leaf'
+  | 'foliage'
   | 'billboard'
   | 'water'
   | 'character'
@@ -1296,6 +1297,7 @@ function classifyShaderFromMaterial(
     tag === 'ghost' ||
     tag === 'grass' ||
     tag === 'leaf' ||
+    tag === 'foliage' ||
     tag === 'billboard' ||
     tag === 'water' ||
     tag === 'character' ||
@@ -1542,8 +1544,8 @@ export function applyNativeWuxiaMaterials(
             ghostDepthSide = rawMat.side ?? THREE.FrontSide;
           }
         }
-      } else if (kind === 'leaf') {
-        const isFoliageLeaf = isFoliageLeafMaterial(rawMat.name);
+      } else if (kind === 'leaf' || kind === 'foliage') {
+        const isFoliageLeaf = kind === 'foliage' || isFoliageLeafMaterial(rawMat.name);
         meshCastShadow = true;
         meshReceiveShadow = !isFoliageLeaf;
       } else if (kind === 'terrain') {
@@ -1769,11 +1771,11 @@ export function applyNativeWuxiaMaterials(
           onUniforms: (refs) => options.onShaderCreated?.(bm, refs),
         });
         replacement = bm;
-      } else if (kind === 'leaf') {
+      } else if (kind === 'leaf' || kind === 'foliage') {
         // JYX2 Custom/Leaf has NO vertex wind displacement pass; it is a static double-sided
         // alpha-cutout Lambert shader used for foliage AND rigid furniture/architecture (beds,
         // doors, cabinets, houses, bridges, stairs, railings, pots).
-        const isFoliageLeaf = isFoliageLeafMaterial(std.name);
+        const isFoliageLeaf = kind === 'foliage' || isFoliageLeafMaterial(std.name);
         const rawEmissiveIntensity =
           typeof std.emissiveIntensity === 'number' && Number.isFinite(std.emissiveIntensity)
             ? std.emissiveIntensity

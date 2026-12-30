@@ -52,6 +52,57 @@ import {
 import { FoliageScatterSystem } from './FoliageScatterSystem';
 import { PaintedWaterSystem } from './PaintedWaterSystem';
 
+export interface WorldTreeCollider {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
+const TREE_NODE_NAME_RE = /^(?:Plane_Tree|Tree_|Tree\d|B3_Songshu|Bamboo_|Palm|BigMap_Tree)/i;
+
+export function isTreeNodeName(name: string): boolean {
+  return TREE_NODE_NAME_RE.test((name || '').trim());
+}
+
+function markTreeMeshesAndCollectColliders(
+  glbRoot: THREE.Object3D,
+  isWorldMap: boolean
+): WorldTreeCollider[] {
+  glbRoot.updateMatrixWorld(true);
+  const colliders: WorldTreeCollider[] = [];
+  const tmpPos = new THREE.Vector3();
+  const tmpScale = new THREE.Vector3();
+
+  const walk = (obj: THREE.Object3D, inTreeSubtree: boolean, parentIsTreeContainer: boolean) => {
+    const name = (obj.name || '').trim();
+    const isTreeContainer =
+      name === 'Tree' || name === 'TerrainTrees' || name === 'Trees';
+    const isSelfTree =
+      !isTreeContainer && (parentIsTreeContainer || isTreeNodeName(name));
+    const nextInTree = inTreeSubtree || isSelfTree;
+
+    if (nextInTree && (obj as THREE.Mesh).isMesh) {
+      obj.userData.isNonWalkableSurface = true;
+    }
+
+    if (isWorldMap && parentIsTreeContainer && !isTreeContainer) {
+      obj.getWorldPosition(tmpPos);
+      obj.getWorldScale(tmpScale);
+      const maxXZ = Math.max(Math.abs(tmpScale.x), Math.abs(tmpScale.z), 0.1);
+      const radius = Math.max(0.32, Math.min(0.55, 0.42 * maxXZ));
+      colliders.push({ x: tmpPos.x, y: tmpPos.y, z: tmpPos.z, radius });
+    }
+
+    for (const child of obj.children) {
+      walk(child, nextInTree, isTreeContainer);
+    }
+  };
+
+  walk(glbRoot, false, false);
+  return colliders;
+}
+
 export interface ComposedSceneHandle {
   root: THREE.Group;
   glbRoot: THREE.Object3D | null;
@@ -59,6 +110,7 @@ export interface ComposedSceneHandle {
   /** Embedded KHR_lights_punctual lights extracted & stripped from the loaded scene GLB. */
   embeddedLights?: SceneLight[];
   worldLabelHeights?: Map<string, number>;
+  worldTreeColliders?: WorldTreeCollider[];
   terrainMesh: THREE.Mesh | null;
   terrainMeshes?: THREE.Mesh[];
   terrainHeightField?: TerrainHeightField | null;
@@ -536,7 +588,8 @@ export function optimizeStaticSceneBatches(
     const vertices = m.geometry.index?.count ?? m.geometry.getAttribute('position').count;
     if (outline && (!outline.visible || protectedSet.has(outline) || vertices > 1800)) continue;
     const ink = outline ? `${outline.material.color.getHex()}:${outline.material.userData._baseOutlineNDC}` : '';
-    const key = `${spatialKey(m, chunkSize)}:${m.geometry.uuid}:${(m.material as THREE.Material).uuid}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}:${ink}`;
+    const nonWalk = m.userData?.isNonWalkableSurface ? 1 : 0;
+    const key = `${spatialKey(m, chunkSize)}:${m.geometry.uuid}:${(m.material as THREE.Material).uuid}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}:${nonWalk}:${ink}`;
     let b = instBuckets.get(key);
     if (!b) {
       b = { geom: m.geometry, mat: m.material as THREE.Material, meshes: [] };
@@ -551,6 +604,7 @@ export function optimizeStaticSceneBatches(
     inst.name = `StaticInst_${batchedDrawGroups++}`;
     inst.castShadow = b.meshes[0].castShadow;
     inst.receiveShadow = b.meshes[0].receiveShadow;
+    if (b.meshes[0].userData?.isNonWalkableSurface) inst.userData.isNonWalkableSurface = true;
     const inkSource = b.meshes[0].userData._jyx2OutlineMesh as THREE.Mesh | undefined;
     let inkMesh: THREE.InstancedMesh | null = null;
     if (inkSource) {
@@ -595,7 +649,8 @@ export function optimizeStaticSceneBatches(
     const cx = Math.floor(wp.x / chunkSize);
     const cz = Math.floor(wp.z / chunkSize);
     const attrNames = Object.keys(m.geometry.attributes).sort().join(',');
-    const key = `${cx},${cz}:${(m.material as THREE.Material).uuid}:${attrNames}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}`;
+    const nonWalk = m.userData?.isNonWalkableSurface ? 1 : 0;
+    const key = `${cx},${cz}:${(m.material as THREE.Material).uuid}:${attrNames}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}:${nonWalk}`;
     let arr = mergeBuckets.get(key);
     if (!arr) {
       arr = [];
@@ -626,6 +681,7 @@ export function optimizeStaticSceneBatches(
         mesh.name = `StaticMerged_${batchedDrawGroups++}`;
         mesh.castShadow = sourceMeshes[0].castShadow;
         mesh.receiveShadow = sourceMeshes[0].receiveShadow;
+        if (sourceMeshes[0].userData?.isNonWalkableSurface) mesh.userData.isNonWalkableSurface = true;
         batchGroup.add(mesh);
         for (const s of sourceMeshes) s.visible = false;
         mergedCount += sourceMeshes.length;
@@ -1383,6 +1439,7 @@ export async function composeNativeScene(
   let fixtures: SceneFixtures | undefined;
   let embeddedLights: SceneLight[] = [];
   let worldLabelHeights: Map<string, number> | undefined;
+  let worldTreeColliders: WorldTreeCollider[] | undefined;
   let terrainMesh: THREE.Mesh | null = null;
   const terrainMeshes: THREE.Mesh[] = [];
   let terrainHeightField: TerrainHeightField | null = null;
@@ -1581,8 +1638,10 @@ export async function composeNativeScene(
         if (originalTerrain) addTerrainBorder(glbRoot, originalTerrain, root);
         addLandscapeDetails(glbRoot, root, protectedSet, originalTerrain, matAnims);
       }
+      worldTreeColliders = markTreeMeshesAndCollectColliders(glbRoot, Boolean(sceneDef.isWorldMap));
       optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24);
     } else {
+      worldTreeColliders = markTreeMeshesAndCollectColliders(glbRoot, Boolean(sceneDef.isWorldMap));
       // In editor mode, batch billboard trees (parented under TerrainTrees so toggling TerrainTrees
       // visibility in Hierarchy remains O(1) instant) and batch ultra-dense static scenes (>2,500 meshes)
       // so giant world maps run smoothly at 60 FPS without thousands of raw draw calls.
@@ -1721,6 +1780,7 @@ export async function composeNativeScene(
     fixtures,
     embeddedLights,
     worldLabelHeights,
+    worldTreeColliders,
     terrainMesh,
     terrainMeshes,
     terrainHeightField,

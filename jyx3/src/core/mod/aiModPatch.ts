@@ -30,7 +30,6 @@ import {
   ShopDefSchema,
   SkillDefSchema,
   TerrainEditConfigSchema,
-  TerrainPaintLayerIdSchema,
   Vec3Schema,
   type ModPackage,
 } from '../schema/modSchema';
@@ -67,7 +66,7 @@ const AiTerrainStampSchema = z.object({
   z: z.number(),
   radius: z.number().min(0.5).max(80),
   strength: z.number().min(0.05).max(1).default(0.6),
-  layer: TerrainPaintLayerIdSchema.optional(),
+  layer: z.string().optional(),
   targetHeight: z.number().optional(),
   steps: z.number().int().min(1).max(20).default(1),
 });
