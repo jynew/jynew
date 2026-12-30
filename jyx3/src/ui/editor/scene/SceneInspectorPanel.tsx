@@ -60,6 +60,7 @@ interface SceneInspectorPanelProps {
     rotation: { x: number; y: number; z: number };
     scale: { x: number; y: number; z: number };
   } | null;
+  selectedNpcAnimations?: string[];
 
   onToggleLock: () => void;
   onSelectTarget: (target: SelectedEditorTarget | null) => void;
@@ -91,6 +92,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
   locked,
   atmospherePanel,
   sceneNodeLiveTransform,
+  selectedNpcAnimations = [],
   onToggleLock,
   onSelectTarget,
   onToggleSelectedTarget,
@@ -858,6 +860,107 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       })
                     }
                   />
+                  {(() => {
+                    const standardClips = [
+                      'idle',
+                      'battle_idle',
+                      'walk',
+                      'run',
+                      'laying',
+                      'look_around',
+                      'drink',
+                      'search',
+                      'faint',
+                      'attack',
+                    ];
+                    const detectedSet = new Set(selectedNpcAnimations);
+                    const extraStandard = standardClips.filter((c) => !detectedSet.has(c));
+                    const curAnim = selectedNpc.idleAnimation ?? '';
+                    const knownValues = new Set(['', 'none', ...selectedNpcAnimations, ...extraStandard]);
+                    const isEmbeddedOnly =
+                      Boolean(scene.sceneGltfUrl) &&
+                      !selectedNpc.gltfUrl &&
+                      (Boolean(selectedNpc.embeddedInScene) || Boolean(selectedNpc.targetNodePaths?.length));
+                    const primaryTargetPath = selectedNpc.targetNodePaths?.[0];
+                    const embeddedAnimate = primaryTargetPath
+                      ? scene.sceneNodeOverrides?.[primaryTargetPath]?.animate !== false
+                      : true;
+                    return (
+                      <>
+                        <Field label={tr('动作动画 (idleAnimation，可选)')}>
+                          <div className="space-y-1.5">
+                            <select
+                              value={knownValues.has(curAnim) ? curAnim : '__custom__'}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                if (v === '__custom__') return;
+                                onMutateMod((d) => {
+                                  const n = d.scenes
+                                    .find((s) => s.id === scene.id)
+                                    ?.npcs.find((x) => x.id === selectedNpc.id);
+                                  if (n) n.idleAnimation = v || undefined;
+                                });
+                              }}
+                              className="inp"
+                            >
+                              <option value="">{tr('默认待机 (idle)')}</option>
+                              <option value="none">{tr('静止首帧 (none)')}</option>
+                              {selectedNpcAnimations.length > 0 && (
+                                <optgroup label={tr('当前模型可用动画')}>
+                                  {selectedNpcAnimations.map((clip) => (
+                                    <option key={clip} value={clip}>
+                                      {clip}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              <optgroup label={tr('内置标准动作')}>
+                                {extraStandard.map((clip) => (
+                                  <option key={clip} value={clip}>
+                                    {clip}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {!knownValues.has(curAnim) && (
+                                <option value="__custom__">{curAnim}</option>
+                              )}
+                            </select>
+                            <input
+                              value={curAnim}
+                              placeholder={tr('或手动输入自定义剪辑名 / jyx2: 动作路径')}
+                              onChange={(e) =>
+                                onMutateMod((d) => {
+                                  const n = d.scenes
+                                    .find((s) => s.id === scene.id)
+                                    ?.npcs.find((x) => x.id === selectedNpc.id);
+                                  if (n) n.idleAnimation = e.target.value.trim() || undefined;
+                                })
+                              }
+                              className="inp text-xs"
+                            />
+                          </div>
+                        </Field>
+                        {isEmbeddedOnly && primaryTargetPath && (
+                          <label
+                            className="flex items-center gap-2 text-stone-300"
+                            title={tr('取消勾选可将带待机动画的内置节点（如雕像）定格在第一帧')}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={embeddedAnimate}
+                              onChange={(e) =>
+                                onUpdateSceneNodeOverride(primaryTargetPath, {
+                                  animate: e.target.checked,
+                                })
+                              }
+                              className="accent-amber-400"
+                            />
+                            {tr('播放内置动画（取消则定格首帧）')}
+                          </label>
+                        )}
+                      </>
+                    );
+                  })()}
                   <label className="flex items-center gap-2 text-stone-300">
                     <input
                       type="checkbox"
@@ -1680,6 +1783,22 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                           className="accent-sky-400"
                         />
                         {tr('启用碰撞阻挡（阻挡角色穿行）')}
+                      </label>
+                      <label
+                        className="flex items-center gap-2 text-stone-300"
+                        title={tr('取消勾选可将带待机动画的内置节点（如雕像）定格在第一帧')}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedSceneNodeOverride?.animate !== false}
+                          onChange={(e) =>
+                            onUpdateSceneNodeOverride(selectedSceneNodePath, {
+                              animate: e.target.checked,
+                            })
+                          }
+                          className="accent-sky-400"
+                        />
+                        {tr('播放内置动画（取消则定格首帧）')}
                       </label>
                       <Field label={tr('自发光 Emissive 覆盖（可选）')}>
                         <div className="flex items-center gap-2">

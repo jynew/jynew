@@ -21,6 +21,7 @@ import {
   applyPropMaterialOverrides,
   collectGroundFoliageMaterials,
   createMaterialAnimationContext,
+  isTerrainMeshNode,
   patchStylizedWuxiaLambert,
 } from './NativeMaterialSystem';
 import {
@@ -726,6 +727,13 @@ export function syncCrowdBatchVisibility(glbRoot: THREE.Object3D | null | undefi
  */
 export function repairUnskinnedSkinNodes(root: THREE.Object3D): number {
   let repaired = 0;
+  const getOrigName = (o: THREE.Object3D): string =>
+    String(
+      (o.userData?._jyx3OrigName as string | undefined) ||
+        (o.userData?.name as string | undefined) ||
+        o.name ||
+        ''
+    );
   const hasMeshDescendant = (node: THREE.Object3D): boolean => {
     let found = false;
     node.traverse((c) => {
@@ -736,7 +744,13 @@ export function repairUnskinnedSkinNodes(root: THREE.Object3D): number {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh & { isSkinnedMesh?: boolean };
     if (!mesh.isMesh || mesh.isSkinnedMesh || !mesh.parent) return;
-    if (!mesh.name || !mesh.name.endsWith('_Skin')) return;
+    const origName = getOrigName(mesh);
+    const dedupMatch = (mesh.name || '').match(/^(.+)_Skin(_\d+)?$/);
+    const baseName = origName.endsWith('_Skin')
+      ? origName.slice(0, -'_Skin'.length)
+      : dedupMatch?.[1] ?? '';
+    if (!baseName) return;
+    const dedupSuffix = dedupMatch?.[2] ?? '';
     const nearZeroPos =
       Math.abs(mesh.position.x) < 1e-4 &&
       Math.abs(mesh.position.y) < 1e-4 &&
@@ -752,11 +766,13 @@ export function repairUnskinnedSkinNodes(root: THREE.Object3D): number {
       Math.abs(mesh.scale.z - 1) < 1e-4;
     if (!nearZeroPos || !nearIdQuat || !nearUnitScale) return;
 
-    const baseName = mesh.name.slice(0, -'_Skin'.length);
-    if (!baseName) return;
-    const sibling = mesh.parent.children.find(
-      (c) => c !== mesh && c.name === baseName && !(c as THREE.Mesh).isMesh && !hasMeshDescendant(c)
-    );
+    const sibling = mesh.parent.children.find((c) => {
+      if (c === mesh || (c as THREE.Mesh).isMesh || hasMeshDescendant(c)) return false;
+      const cOrig = getOrigName(c);
+      if (cOrig === baseName || c.name === baseName) return true;
+      if (dedupSuffix && c.name === `${baseName}${dedupSuffix}`) return true;
+      return false;
+    });
     if (!sibling) return;
     const sibMoved =
       Math.abs(sibling.position.x) > 1e-4 ||
@@ -1378,7 +1394,7 @@ export async function composeNativeScene(
   const preset = THEME_PRESETS[sceneDef.theme] ?? THEME_PRESETS.village;
 
   if (sceneDef.sceneGltfUrl) {
-    const naturalWorld = sceneDef.isWorldMap && !opts.isEditor && !hasAnyTerrainEdits(sceneDef.terrainEdits);
+    const naturalWorld = sceneDef.isWorldMap;
     const [gltf, loadedMeta, heights] = await Promise.all([
       loadSceneGlb(sceneDef.sceneGltfUrl),
       sceneDef.sceneMetaUrl ? fetchSceneMeta(sceneDef.sceneMetaUrl) : Promise.resolve(null),
@@ -1416,8 +1432,7 @@ export async function composeNativeScene(
         obj.userData._jyx2HiddenRoot = true;
       }
       if ((obj as THREE.Mesh).isMesh) {
-        const lower = (obj.name || '').toLowerCase();
-        if (lower === 'terrain' || lower.includes('terrainmesh')) {
+        if (isTerrainMeshNode(obj)) {
           terrainMesh = obj as THREE.Mesh;
           terrainMeshes.push(terrainMesh);
         }
@@ -1510,8 +1525,11 @@ export async function composeNativeScene(
         }
       }
     }
-    const useOriginalTerrain = !opts.isEditor && !hasAnyTerrainEdits(sceneDef.terrainEdits) &&
-      !!terrainMesh && terrainMeshes.length === 1 && !protectedSet.has(terrainMesh);
+    const useOriginalTerrain =
+      !!terrainMesh &&
+      terrainMeshes.length === 1 &&
+      !protectedSet.has(terrainMesh) &&
+      (sceneDef.isWorldMap || (!opts.isEditor && !hasAnyTerrainEdits(sceneDef.terrainEdits)));
     if (terrainMesh && terrainMeshes.length === 1) {
       // Capture regular height grid BEFORE detailedWorldTerrain replaces geometry with adaptive tiles.
       baseTerrainGrid = terrainGrid(terrainMesh);
@@ -1638,7 +1656,7 @@ export async function composeNativeScene(
     }
   }
 
-  if (terrainMesh && (opts.isEditor || hasAnyTerrainEdits(sceneDef.terrainEdits))) {
+  if (terrainMesh && (hasAnyTerrainEdits(sceneDef.terrainEdits) || (opts.isEditor && !terrainMesh.userData.isWorldRelief))) {
     attachEditableTerrainOverlay(terrainMesh);
     if (hasAnyTerrainEdits(sceneDef.terrainEdits)) {
       applyTerrainEditsToMesh(terrainMesh, sceneDef.terrainEdits);

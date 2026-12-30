@@ -111,6 +111,7 @@ import {
   createOutlineMaterial,
   applyOutlineQuality,
   applySceneQuality,
+  isTerrainMeshNode,
 } from './pipeline/NativeMaterialSystem';
 import {
   buildScenePropObject,
@@ -801,7 +802,12 @@ export class WuxiaEngine {
     }
     const resolveNamed = (n: string): { x: number; y: number; z: number; rotY?: number } | null => {
       if (!n || n === '-1') return null;
-      const m = this.composedScene?.meta?.dynamicMarkers?.find(
+      const markers = this.composedScene?.meta?.dynamicMarkers;
+      const navObj = markers?.find(
+        (dm) => dm.path === `Level/NavigateObjs/${n}` || dm.path === `NavigateObjs/${n}`
+      );
+      if (navObj) return { x: navObj.x, y: navObj.y, z: navObj.z, rotY: navObj.rotY };
+      const m = markers?.find(
         (dm) => dm.name === n || dm.path === n || dm.path.endsWith(`/${n}`)
       );
       if (m) return { x: m.x, y: m.y, z: m.z, rotY: m.rotY };
@@ -2510,6 +2516,9 @@ export class WuxiaEngine {
             this.npcHandles.push(handle);
             this.npcHandlesById.set(npc.id, handle);
             if (npc.displayName) this.npcHandlesById.set(npc.displayName, handle);
+            if (npc.idleAnimation) {
+              handle.setIdleAnimation?.(npc.idleAnimation);
+            }
             if (
               this.mode === 'editor' &&
               this.editorSelectedTarget?.kind === 'npc' &&
@@ -3396,6 +3405,7 @@ export class WuxiaEngine {
           obj.rotation.y = npc.rotY;
           const s = npc.scale ?? { x: 1, y: 1, z: 1 };
           obj.scale.set(s.x, s.y, s.z);
+          this.npcHandlesById.get(npc.id)?.setIdleAnimation?.(npc.idleAnimation);
         }
       );
     }
@@ -3635,6 +3645,10 @@ export class WuxiaEngine {
     };
   }
 
+  public getNpcAvailableAnimations(npcId: string): string[] {
+    return this.npcHandlesById.get(npcId)?.listAnimations?.() ?? [];
+  }
+
   public getCurrentSceneAssetTemplates(): ScenePrefabTemplate[] {
     if (!this.composedScene?.glbRoot || !this.currentSceneDef?.sceneGltfUrl) return [];
     const glbRoot = this.composedScene.glbRoot;
@@ -3647,8 +3661,7 @@ export class WuxiaEngine {
       const lower = name.toLowerCase();
       if (
         !node.visible ||
-        lower === 'terrain' ||
-        lower.includes('terrainmesh') ||
+        isTerrainMeshNode(node) ||
         lower === 'npc' ||
         lower === 'fx' ||
         lower === 'gaswalls' ||
@@ -3722,8 +3735,7 @@ export class WuxiaEngine {
       const name = node.name || '';
       const lower = name.toLowerCase();
       if (
-        lower === 'terrain' ||
-        lower.includes('terrainmesh') ||
+        isTerrainMeshNode(node) ||
         lower === 'npc' ||
         lower === 'fx' ||
         lower === 'gaswalls' ||
@@ -3777,7 +3789,7 @@ export class WuxiaEngine {
     const classifyNodeKind = (node: THREE.Object3D): SceneGlbNodeKind => {
       const lower = (node.name || '').toLowerCase();
       if (node.userData?.isNativeWater || /water|river|lake|pond/.test(lower)) return 'water';
-      if (lower === 'terrain' || lower.includes('terrainmesh')) return 'terrain';
+      if (isTerrainMeshNode(node)) return 'terrain';
       if ((node as THREE.Light).isLight || /light/.test(lower)) return 'light';
       if ((node as THREE.Mesh).isMesh) return 'mesh';
       return 'group';
@@ -5771,13 +5783,38 @@ export class WuxiaEngine {
               this.emitBoatStateNow();
             }
           } else if (this.composedScene?.meta?.secretNavs?.length) {
-            let bestDist = Infinity;
-            let bestMask: number | null = null;
+            let bestTriggerDist = Infinity;
+            let bestTriggerMask: number | null = null;
+            let bestVolumeDist = Infinity;
+            let bestVolumeMask: number | null = null;
             for (const sn of this.composedScene.meta.secretNavs) {
               const d = Math.hypot(this.player.pos.x - sn.x, this.player.pos.z - sn.z);
-              if (d <= sn.radius && d < bestDist) {
-                bestDist = d;
-                bestMask = sn.isEnterSecret ? NAV_AREA_SECRET : NAV_AREA_NORMAL;
+              if (d > sn.radius) continue;
+              const isVolume = sn.radius > 2.5 && sn.isEnterSecret;
+              if (!isVolume) {
+                if (d < bestTriggerDist) {
+                  bestTriggerDist = d;
+                  bestTriggerMask = sn.isEnterSecret ? NAV_AREA_SECRET : NAV_AREA_NORMAL;
+                }
+              } else if (d < bestVolumeDist) {
+                bestVolumeDist = d;
+                bestVolumeMask = NAV_AREA_SECRET;
+              }
+            }
+            let bestMask = bestTriggerMask;
+            if (bestMask === null && bestVolumeMask !== null) {
+              // Only let oversized Secret volume circles engage NAV_AREA_SECRET when the
+              // player is actually standing on a NAV_AREA_SECRET (area 4) triangle, preventing
+              // walking along an outer mountain ridge from unlocking secret paths prematurely.
+              const nav = this.player.getNavMesh();
+              const onSecretArea = nav?.sampleAt(
+                this.player.pos.x,
+                this.player.pos.z,
+                this.player.pos.y,
+                1 << 4
+              );
+              if (onSecretArea) {
+                bestMask = NAV_AREA_SECRET;
               }
             }
             if (bestMask !== null && this.player.getAreaMask() !== bestMask) {

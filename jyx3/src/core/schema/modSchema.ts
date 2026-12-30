@@ -393,6 +393,8 @@ export const SceneNpcSchema = z.object({
   rotY: z.number().default(0),
   scale: Vec3Schema.optional(),
   gltfUrl: z.string().optional(),
+  /** Optional default action/idle animation clip name (`idle`, `walk`, `laying`, raw GLB clip name, `jyx2:...`, or `none` to hold frame 0). */
+  idleAnimation: z.string().optional(),
   bakedOrigin: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
   eventId: z.string().optional(),
   useItemEventId: z.string().optional(),
@@ -420,6 +422,8 @@ export const SceneChestSchema = z.object({
   rotY: z.number().default(0),
   scale: Vec3Schema.optional(),
   gltfUrl: z.string().optional(),
+  /** Optional default action/idle animation clip name (`idle`, `walk`, `laying`, raw GLB clip name, `jyx2:...`, or `none` to hold frame 0). */
+  idleAnimation: z.string().optional(),
   bakedOrigin: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
   items: z.array(CharacterItemEntrySchema).default([]),
   silver: z.number().int().min(0).default(0),

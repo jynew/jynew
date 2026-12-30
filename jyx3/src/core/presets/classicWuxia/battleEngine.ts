@@ -2810,23 +2810,23 @@ function executeSkillImpl(
       if (target.team === caster.team) continue;
       const drainRaw = Math.max(0, params.killMp + randInt(0, 2) - randInt(0, 2));
       const drained = Math.min(target.role.mp, drainRaw);
+      const liveCasterEff = getEffectiveStats(caster.role, itemsById, hooks);
       const drainMaxMpCap =
         caster.team === 'player'
           ? Math.max(caster.role.maxMp, getModRules().attrCaps.maxMp)
           : Number.MAX_SAFE_INTEGER;
-      const drainEffMaxMpCap =
-        caster.team === 'player'
-          ? Math.max(casterEff.maxMp, getModRules().attrCaps.maxMp)
-          : Number.MAX_SAFE_INTEGER;
       if (hooks?.hasHook('battle.calcSkillDamage')) {
         let addMax = 0;
         let casterGain = 0;
-        if (params.addMp > 0) {
+        if (drainRaw > 0 && params.addMp > 0) {
           const halfAdd = Math.floor(params.addMp / 2);
           addMax = halfAdd >= 2 ? randInt(0, halfAdd - 1) : 0;
+          const nextBaseMax = Math.min(drainMaxMpCap, caster.role.maxMp + addMax);
+          const actualAddMax = Math.max(0, nextBaseMax - caster.role.maxMp);
           const addMpVal = Math.max(0, params.addMp + randInt(0, 2) - randInt(0, 2));
-          const maxCasterMp = Math.min(drainEffMaxMpCap, casterEff.maxMp + addMax);
+          const maxCasterMp = Math.max(nextBaseMax, liveCasterEff.maxMp + actualAddMax);
           casterGain = Math.min(maxCasterMp, Math.max(0, caster.role.mp + addMpVal)) - caster.role.mp;
+          addMax = actualAddMax;
         }
         const defaults: DamageHookResult = {
           damage: 0,
@@ -2886,12 +2886,10 @@ function executeSkillImpl(
           popups.push({ id: `mpd_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text: t('内力-{drained}', { drained: realDrain }), tone: 'mp' });
         }
         const cDelta = finiteInt(res.casterMpDelta) ?? 0;
-        if (cDelta !== 0 || params.addMp > 0) {
+        if (cDelta !== 0 || (drainRaw > 0 && params.addMp > 0)) {
           const cBefore = caster.role.mp;
-          const casterMpCap = Math.max(
-            caster.role.maxMp,
-            Math.min(drainEffMaxMpCap, casterEff.maxMp + maxDelta)
-          );
+          const casterAfterEff = getEffectiveStats(caster.role, itemsById, hooks);
+          const casterMpCap = Math.max(caster.role.maxMp, casterAfterEff.maxMp);
           caster.role.mp = Math.max(0, Math.min(casterMpCap, caster.role.mp + cDelta));
           const deltaMp = caster.role.mp - cBefore;
           if (deltaMp >= 0) {
@@ -3044,15 +3042,13 @@ function executeSkillImpl(
           tone: 'mp',
         });
       }
-      if (params.addMp > 0) {
+      if (drainRaw > 0 && params.addMp > 0) {
         const halfAdd = Math.floor(params.addMp / 2);
         const addMax = halfAdd >= 2 ? randInt(0, halfAdd - 1) : 0;
         caster.role.maxMp = Math.min(drainMaxMpCap, caster.role.maxMp + addMax);
         const addMpVal = Math.max(0, params.addMp + randInt(0, 2) - randInt(0, 2));
-        const maxCasterMp = Math.max(
-          caster.role.maxMp,
-          Math.min(drainEffMaxMpCap, casterEff.maxMp + addMax)
-        );
+        const casterAfterEff = getEffectiveStats(caster.role, itemsById, hooks);
+        const maxCasterMp = Math.max(caster.role.maxMp, casterAfterEff.maxMp);
         const finalMp = Math.min(maxCasterMp, Math.max(0, caster.role.mp + addMpVal));
         const deltaMp = finalMp - caster.role.mp;
         caster.role.mp = finalMp;

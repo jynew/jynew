@@ -53,6 +53,7 @@ import {
   createGhostDepthMaterial,
   createGhostShadowMaterial,
   createMaterialAnimationContext,
+  isTerrainMeshNode,
 } from '../pipeline/NativeMaterialSystem';
 import { NativeWaterSystem } from '../pipeline/NativeWaterSystem';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
@@ -666,8 +667,7 @@ export class BattleStageRenderer {
           }
         }
         if ((obj as THREE.Mesh).isMesh) {
-          const n = (obj.name || '').toLowerCase();
-          if (n === 'terrain' || n.includes('terrainmesh')) {
+          if (isTerrainMeshNode(obj)) {
             terrainMesh = obj as THREE.Mesh;
             terrainMeshes.push(terrainMesh);
           }
@@ -682,6 +682,7 @@ export class BattleStageRenderer {
         cutoutWeight: this.backdropMatAnims.cutoutWeight,
         terrainSplat: meta?.terrainSplat,
         terrainMesh,
+        terrainMeshes,
         maxAnisotropy: this.maxAnisotropy,
         waterSystem: this.water,
         onShaderCreated: (_mat, refs) => {

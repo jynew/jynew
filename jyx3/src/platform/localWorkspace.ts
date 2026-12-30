@@ -2291,30 +2291,121 @@ async function hasTauriStagedAssets(modId: string): Promise<boolean> {
   return task;
 }
 
+const storeEntryCoverBlobCache = new Map<string, string>();
+const pendingStoreEntryCoverLoads = new Map<string, Promise<string>>();
+
 /**
- * Resolves a store catalog card's cover or logo URL. MOD-relative `assets/...` paths on a
- * disk-backed directory project (such as an installed Workshop MOD or local workspace) are
- * routed through `jyx3mod://` in Tauri or `/__jyx3_fs__/asset/` in Vite dev.
+ * Revokes cached store-card cover/logo blob URLs (either for one MOD on re-import/delete
+ * or all entries). Kept completely separate from `activeBlobUrlCache` so launching or
+ * switching to another MOD never revokes imported MOD covers displayed on the Store Hub.
+ */
+export function clearStoreEntryCoverCacheForMod(modId?: string): void {
+  for (const [key, blobUrl] of Array.from(storeEntryCoverBlobCache.entries())) {
+    if (!modId || key.includes(`::${modId}::`)) {
+      try {
+        URL.revokeObjectURL(blobUrl);
+      } catch {
+        // ignore
+      }
+      storeEntryCoverBlobCache.delete(key);
+    }
+  }
+  for (const key of Array.from(pendingStoreEntryCoverLoads.keys())) {
+    if (!modId || key.includes(`::${modId}::`)) {
+      pendingStoreEntryCoverLoads.delete(key);
+    }
+  }
+}
+
+/**
+ * Resolves a store catalog card's cover or logo URL synchronously when possible.
+ * MOD-relative `assets/...` paths on a disk-backed directory project (such as an installed
+ * Workshop MOD or local workspace) are routed through `jyx3mod://` in Tauri or
+ * `/__jyx3_fs__/asset/` in Vite dev. Imported Web/IDB or folder-handle MODs without a
+ * disk `projectPath` return their isolated per-entry cover cache (or `''` while loading
+ * asynchronously via `resolveStoreEntryAssetUrlAsync`) and NEVER fall through to the
+ * global `activeAssetContext`.
  */
 export function resolveStoreEntryAssetUrl(
-  entry: Pick<ModCatalogEntry, 'projectPath' | 'projectFormat'>,
-  rawUrl?: string
+  entry: Pick<ModCatalogEntry, 'projectPath' | 'projectFormat'> & { id?: string },
+  rawUrl?: string,
+  sourceId?: string
 ): string {
   const trimmed = String(rawUrl ?? '').trim();
   if (!trimmed) return '';
-  if (isLocalModAssetPath(trimmed) && entry.projectPath && entry.projectFormat !== 'single-file') {
+  if (isLocalModAssetPath(trimmed)) {
     const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
-    if (isTauriRuntime()) {
-      return buildTauriModAssetUrl(entry.projectPath, normRel, { cacheBust: true });
+    if (entry.projectPath && entry.projectFormat !== 'single-file') {
+      if (isTauriRuntime()) {
+        return buildTauriModAssetUrl(entry.projectPath, normRel, { cacheBust: true });
+      }
+      const token = encodeProjectPathToken(entry.projectPath);
+      const encodedRel = normRel
+        .split('/')
+        .map((s) => encodeURIComponent(s))
+        .join('/');
+      return `/__jyx3_fs__/asset/${token}/${encodedRel}`;
     }
-    const token = encodeProjectPathToken(entry.projectPath);
-    const encodedRel = normRel
-      .split('/')
-      .map((s) => encodeURIComponent(s))
-      .join('/');
-    return `/__jyx3_fs__/asset/${token}/${encodedRel}`;
+    if (entry.id) {
+      if (sourceId) {
+        const direct = storeEntryCoverBlobCache.get(`${sourceId}::${entry.id}::${normRel}`);
+        if (direct) return direct;
+      }
+      const suffix = `::${entry.id}::${normRel}`;
+      for (const [k, v] of storeEntryCoverBlobCache.entries()) {
+        if (k.endsWith(suffix)) return v;
+      }
+    }
+    return '';
   }
   return resolveImageAssetUrl(trimmed);
+}
+
+/**
+ * Asynchronously resolves a store catalog card's cover/logo URL for imported Web (IDB),
+ * authorized folder-handle, or Tauri-staged MODs that have no disk directory `projectPath`.
+ * Results live in `storeEntryCoverBlobCache` so switching active MODs never revokes them.
+ */
+export async function resolveStoreEntryAssetUrlAsync(
+  item: ResolvedStoreModItem,
+  rawUrl?: string
+): Promise<string> {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return '';
+  if (!isLocalModAssetPath(trimmed)) {
+    return resolveImageAssetUrl(trimmed);
+  }
+  const syncHit = resolveStoreEntryAssetUrl(item.entry, trimmed, item.sourceId);
+  if (syncHit) return syncHit;
+
+  const normRel = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
+  const cacheKey = `${item.sourceId}::${item.entry.id}::${normRel}`;
+  const existing = storeEntryCoverBlobCache.get(cacheKey);
+  if (existing) return existing;
+
+  const inflight = pendingStoreEntryCoverLoads.get(cacheKey);
+  if (inflight) return inflight;
+
+  const loadPromise = (async () => {
+    try {
+      const binding = buildStoreItemBinding(item, item.entry.id) ?? null;
+      const raw = await readBinaryAssetRaw(binding, item.entry.id, normRel);
+      if (!raw?.buffer) return '';
+      if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return '';
+      const blobUrl = URL.createObjectURL(
+        new Blob([raw.buffer], { type: raw.mimeType || guessAssetMimeType(normRel) })
+      );
+      storeEntryCoverBlobCache.set(cacheKey, blobUrl);
+      return blobUrl;
+    } catch {
+      return '';
+    } finally {
+      pendingStoreEntryCoverLoads.delete(cacheKey);
+    }
+  })();
+
+  pendingStoreEntryCoverLoads.set(cacheKey, loadPromise);
+  return loadPromise;
 }
 
 /**
@@ -2722,6 +2813,7 @@ export async function stageBundledModAssets(
   }
   if (saved > 0) {
     clearAssetBlobUrlCache();
+    clearStoreEntryCoverCacheForMod(modId);
     invalidateRegisteredAssetCaches();
   }
   return saved;

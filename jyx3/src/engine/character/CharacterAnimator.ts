@@ -3,7 +3,7 @@ import { isLocalModAssetPath, resolveModAssetUrlAsync } from '../../assets/asset
 import { getModelProfile, stripModelVariant } from '../../assets/modelProfiles';
 import type { ModelProfile } from '../../core/schema/modSchema';
 import { loadCachedTexture, loadNativeModelAsset } from '../core/AssetCache';
-import type { AnimatedCharacterHandle } from '../core/types';
+import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
 import { createCharacterMotion } from './CharacterMotion';
 import {
   connectJyx2Motions,
@@ -171,6 +171,54 @@ export async function loadNativeCharacter(
   let source = model && bank && mixer ? connectJyx2Motions(model, bank, mixer, actions) : null;
   if (source?.locomotion) motion.play('idle', false, undefined, { fadeDuration: 0 });
   let turn = 0;
+  let preferredIdleClip: string | undefined;
+  let customLoopAction: THREE.AnimationAction | null = null;
+
+  const applyIdleAnimation = (clipName?: string) => {
+    preferredIdleClip = clipName?.trim() || undefined;
+    if (!mixer) return;
+    if (customLoopAction) {
+      customLoopAction.stop();
+      customLoopAction = null;
+    }
+    if (preferredIdleClip === 'none') {
+      mixer.timeScale = 1;
+      motion.play('idle', false, undefined, { fadeDuration: 0, startTime: 0 });
+      mixer.setTime(0);
+      mixer.timeScale = 0;
+      return;
+    }
+    mixer.timeScale = 1;
+    if (!preferredIdleClip) {
+      motion.play('idle', false, undefined, { fadeDuration: 0.12 });
+      return;
+    }
+    const asKey = preferredIdleClip as CharacterClipKey;
+    if (actions[asKey]) {
+      motion.play(asKey, false, undefined, { fadeDuration: 0.12 });
+      return;
+    }
+    const lowerTarget = preferredIdleClip.toLowerCase();
+    const rawClip = loaded.animations.find(
+      (c) => c.name === preferredIdleClip || c.name.toLowerCase() === lowerTarget
+    );
+    if (rawClip) {
+      mixer.stopAllAction();
+      const act = mixer.clipAction(rawClip);
+      act.setLoop(THREE.LoopRepeat, Infinity);
+      act.reset().play();
+      customLoopAction = act;
+      return;
+    }
+    if (handle.bindStoryController) {
+      const bound = handle.bindStoryController(preferredIdleClip);
+      if (bound) {
+        motion.play('idle', false, undefined, { fadeDuration: 0.12 });
+        return;
+      }
+    }
+    motion.play(asKey, false, undefined, { fadeDuration: 0.12 });
+  };
 
   let flashTimer = 0;
   let flashDur = 0.25;
@@ -204,6 +252,27 @@ export async function loadNativeCharacter(
     },
     setTimeScale(scale: number) {
       if (mixer) mixer.timeScale = scale;
+    },
+    listAnimations() {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const key of Object.keys(actions)) {
+        if (actions[key as CharacterClipKey] && !seen.has(key)) {
+          seen.add(key);
+          out.push(key);
+        }
+      }
+      for (const clip of loaded.animations) {
+        const name = clip.name?.trim();
+        if (name && !seen.has(name)) {
+          seen.add(name);
+          out.push(name);
+        }
+      }
+      return out;
+    },
+    setIdleAnimation(clipName?: string) {
+      applyIdleAnimation(clipName);
     },
     triggerHitFlash(colorHex = 0xfff0c0, duration = 0.28) {
       flashTimer = duration;
@@ -272,14 +341,18 @@ export async function loadNativeCharacter(
       handle.equipBattleSkill = source.equip;
       handle.bindStoryController = source.controller;
       if (source.locomotion) {
-        const cur = motion.currentAnim;
-        if (opts.battle) {
-          motion.play(cur === 'die' ? 'die' : 'battle_idle', cur === 'die', undefined, {
-            fadeDuration: 0.12,
-            clampWhenFinished: cur === 'die',
-          });
+        if (preferredIdleClip) {
+          applyIdleAnimation(preferredIdleClip);
         } else {
-          motion.play(cur === 'walk' || cur === 'run' ? cur : 'idle', false, undefined, { fadeDuration: 0.15 });
+          const cur = motion.currentAnim;
+          if (opts.battle) {
+            motion.play(cur === 'die' ? 'die' : 'battle_idle', cur === 'die', undefined, {
+              fadeDuration: 0.12,
+              clampWhenFinished: cur === 'die',
+            });
+          } else {
+            motion.play(cur === 'walk' || cur === 'run' ? cur : 'idle', false, undefined, { fadeDuration: 0.15 });
+          }
         }
       }
     });

@@ -387,8 +387,21 @@ export const TitleScreen: React.FC = () => {
             <button
               data-testid="title-temp-debug-save"
               onClick={() => {
+                if (useGameStore.getState().pendingSaveLoadLabel) return;
                 wakeAudio();
-                loadFromSave(tempDebugSave);
+                useGameStore.getState().setPendingSaveLoad(t('正在载入存档…'));
+                const run = () => {
+                  try {
+                    loadFromSave(tempDebugSave);
+                  } catch {
+                    useGameStore.getState().setPendingSaveLoad(null);
+                  }
+                };
+                if (typeof requestAnimationFrame === 'function') {
+                  requestAnimationFrame(() => requestAnimationFrame(run));
+                } else {
+                  run();
+                }
               }}
             >
               {t('进入调试存档')}
@@ -511,7 +524,7 @@ export const TitleScreen: React.FC = () => {
           </div>
         </Sheet>
       )}
-      {subView === 'load' && <SaveSheet mode="load" onBack={back} allowDelete />}
+      {subView === 'load' && <SaveSheet mode="load" onBack={back} onLoaded={back} allowDelete />}
       {subView === 'home' && v1Saves.sources.length > 0 && (
         <V1ImportSheet found={v1Saves.sources} onClose={v1Saves.dismiss} />
       )}

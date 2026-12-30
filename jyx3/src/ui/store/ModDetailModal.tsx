@@ -361,6 +361,10 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
   };
 
   const handleContinueSave = async (sv: (typeof saves)[number]) => {
+    if (saveBusy || useGameStore.getState().pendingSaveLoadLabel) return;
+    setSaveBusy(true);
+    useGameStore.getState().setPendingSaveLoad(t('正在载入存档…'));
+    onClose();
     try {
       const pkg = await resolveModPackage(item, { forPlay: true });
       recordPlayed(entry.id);
@@ -376,10 +380,12 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
         writable: item.entry.writable,
         binding,
       });
-      onClose();
       loadFromSave(sv);
     } catch (err) {
+      useGameStore.getState().setPendingSaveLoad(null);
       pushToast(t('读取存档失败: {message}', { message: (err as Error).message }), 'warn');
+    } finally {
+      setSaveBusy(false);
     }
   };
 
@@ -609,7 +615,11 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
                   <small className="save-time"> · {formatSaveTime(sv.savedAt)}</small>
                 )}
               </div>
-              <button className="ink-btn" onClick={() => void handleContinueSave(sv)}>
+              <button
+                className="ink-btn"
+                disabled={saveBusy}
+                onClick={() => void handleContinueSave(sv)}
+              >
                 {t('继续')}
               </button>
             </div>

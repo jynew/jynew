@@ -246,7 +246,7 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
   const canDepoison = eff.dePoison >= 20 && role.tili >= 10;
 
   const required = expNeededForLevel(role.level, role, modExtensionRuntime);
-  const attrs = [
+  const attrs: Array<[string, string | number, string?]> = [
     [tr('攻击'), eff.attack],
     [tr('防御'), eff.defence],
     [tr('轻功'), eff.qinggong],
@@ -260,7 +260,7 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
     [tr('用毒'), eff.usePoison],
     [tr('解毒'), eff.dePoison],
     [tr('抗毒'), eff.antiPoison],
-    [tr('攻击带毒'), eff.attackPoison],
+    [tr('带毒'), eff.attackPoison, tr('攻击带毒')],
     [tr('中毒'), role.poison],
     [tr('品德'), eff.pinde],
     [tr('声望'), role.shengwang],
@@ -389,9 +389,9 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
               <SheetAttrGrid attrs={modAttrs} className="team-attrs" columns={rolePanelExtra?.attrColumns} />
             ) : (
               <div className="team-attrs">
-                {attrs.map(([key, value]) => (
-                  <div key={key}>
-                    {key} <b>{value}</b>
+                {attrs.map(([key, value, hint]) => (
+                  <div key={key} title={hint}>
+                    <span>{key}</span> <b>{value}</b>
                   </div>
                 ))}
               </div>

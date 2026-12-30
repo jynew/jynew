@@ -473,6 +473,10 @@ export interface AnimatedCharacterHandle {
   unmountWeapon?: () => void;
   getMountedWeaponCode?: () => number;
   setTimeScale: (scale: number) => void;
+  /** Lists available animation clip names (standard motion keys + raw GLB clip names). */
+  listAnimations?: () => string[];
+  /** Applies an optional default idle/action animation clip (`'none'` holds frame 0; empty resets to `'idle'`). */
+  setIdleAnimation?: (clipName?: string) => void;
   triggerHitFlash: (colorHex?: number, duration?: number) => void;
   play: (
     name: CharacterClipKey,

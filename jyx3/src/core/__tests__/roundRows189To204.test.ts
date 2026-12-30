@@ -116,8 +116,8 @@ describe('Round rows 189–204 regressions', () => {
 
   it('uses closest-center secretNavs selection and initializes areaMask before setNavMesh (Row 203)', () => {
     const engine = read('src/engine/WuxiaEngine.ts');
-    expect(engine).toContain('let bestDist = Infinity;');
-    expect(engine).toContain('if (d <= sn.radius && d < bestDist)');
+    expect(engine).toContain('let bestTriggerDist = Infinity;');
+    expect(engine).toContain('if (d < bestTriggerDist)');
     const preInitIdx = engine.indexOf('let initMask = NAV_AREA_NORMAL;');
     const setNavIdx = engine.indexOf('this.player.setNavMesh(nav);', preInitIdx);
     expect(preInitIdx).toBeGreaterThan(-1);

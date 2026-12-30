@@ -42,7 +42,6 @@ export function SaveSheet({
     saves,
     tempDebugSave,
     activeMod,
-    loadFromSave,
     saveToSlot,
     applyCreateTeamDebugText,
     clearTempDebugSave,
@@ -252,8 +251,22 @@ export function SaveSheet({
                       data-default={first === slot || undefined}
                       disabled={busy || !gate.allow}
                       onClick={() => {
-                        loadFromSave(existing);
+                        if (busy || useGameStore.getState().pendingSaveLoadLabel) return;
+                        setBusy(true);
+                        useGameStore.getState().setPendingSaveLoad(t('正在载入存档…'));
                         onLoaded?.();
+                        const run = () => {
+                          try {
+                            useGameStore.getState().loadFromSave(existing);
+                          } catch {
+                            useGameStore.getState().setPendingSaveLoad(null);
+                          }
+                        };
+                        if (typeof requestAnimationFrame === 'function') {
+                          requestAnimationFrame(() => requestAnimationFrame(run));
+                        } else {
+                          run();
+                        }
                       }}
                     >
                       <BookOpen size={17} />

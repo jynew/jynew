@@ -610,6 +610,24 @@ export const GamePlayView: React.FC = () => {
   const device = useControls((s) => s.device);
   const lastInput = useControls((s) => s.lastInput);
   const leftHanded = useControls((s) => s.prefs.leftHanded);
+  const stickSize = useControls((s) => s.prefs.stickSize);
+  const saveLoadSeq = useGameStore((s) => s.saveLoadSeq);
+  const pendingSaveLoadLabel = useGameStore((s) => s.pendingSaveLoadLabel);
+  const lastLoadedSaveSeqRef = useRef<number>(saveLoadSeq);
+
+  useEffect(() => {
+    if (!pendingSaveLoadLabel) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        useGameStore.getState().setPendingSaveLoad(null);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [pendingSaveLoadLabel, saveLoadSeq, readySceneKey, showLoadingCurtain]);
   const [browse, setBrowse] = useState(false);
   const [battleDialog, setBattleDialog] = useState(false);
   const [sceneBanner, setSceneBanner] = useState<{
@@ -889,9 +907,12 @@ export const GamePlayView: React.FC = () => {
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !effectiveScene) return;
+    const nextSceneKey = `${activeMod.meta.id}:${effectiveScene.id}`;
     const isSameSceneVariantSwap =
-      lastLoadedSceneKeyRef.current === `${activeMod.meta.id}:${effectiveScene.id}`;
-    lastLoadedSceneKeyRef.current = `${activeMod.meta.id}:${effectiveScene.id}`;
+      lastLoadedSceneKeyRef.current === nextSceneKey &&
+      lastLoadedSaveSeqRef.current === saveLoadSeq;
+    lastLoadedSceneKeyRef.current = nextSceneKey;
+    lastLoadedSaveSeqRef.current = saveLoadSeq;
     if (!isSameSceneVariantSwap) {
       setNearTarget(null);
       setModal((value) => (value === 'map' || typeof value === 'object' ? 'none' : value));
@@ -937,7 +958,7 @@ export const GamePlayView: React.FC = () => {
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveScene?.id, activeSceneVariant, activeMod]);
+  }, [effectiveScene?.id, activeSceneVariant, activeMod, saveLoadSeq]);
 
   // A teleport that keeps the scene (carriage on the world map, story warps) moves the player in place.
   useEffect(() => {
@@ -1308,6 +1329,13 @@ export const GamePlayView: React.FC = () => {
       {canExplore && (
         <section
           className={'world-hud ' + (leftHanded ? 'mirror ' : '') + (browse ? 'browse' : '')}
+          style={
+            device === 'touch'
+              ? ({
+                  '--stick-size': `calc(clamp(102px, 29vmin, 164px) * ${stickSize / 100})`,
+                } as React.CSSProperties)
+              : undefined
+          }
           data-game-scope={browse ? 'world-actions' : 'world'}
           data-free={!browse || undefined}
           data-camera={!browse || undefined}

@@ -207,7 +207,7 @@
 }
 .team-attrs {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.22em 0.65em;
   font-size: 0.86em;
 }
@@ -216,12 +216,19 @@
   justify-content: space-between;
   gap: 0.24em;
   min-width: 0;
+  overflow: hidden;
   font-variant-numeric: tabular-nums;
   background: linear-gradient(90deg, #6a584012, transparent);
   padding: 2px;
   white-space: nowrap;
 }
+.team-attrs > div > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .team-attrs b {
+  flex: none;
   font-weight: 600;
 }
 .team-data .ink-tabs {
@@ -515,7 +522,7 @@
     width: 2.8em;
   }
   .team-attrs {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 0.4em 1em;
   }
   .item-grid {
@@ -599,7 +606,7 @@
     margin: 0.45em 0 0.35em;
   }
   .team-attrs {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 1px 7px;
     font-size: 13px;
   }
@@ -686,7 +693,7 @@
 }
 @container game (max-width: 740px) {
   .team-attrs {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .team-list button {
     flex-direction: column;

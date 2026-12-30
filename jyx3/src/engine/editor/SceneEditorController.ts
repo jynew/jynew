@@ -25,6 +25,7 @@ import {
   isLocalModAssetPath,
 } from '../../assets/assetResolver';
 import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
+import { isTerrainMeshNode } from '../pipeline/NativeMaterialSystem';
 import { terrainGrid } from '../pipeline/TerrainGrid';
 import type {
   EditorBatchTransformItem,
@@ -97,8 +98,7 @@ function isTerrainOrBackdropNode(obj: THREE.Object3D): boolean {
   while (cur) {
     const lower = (cur.name || '').toLowerCase();
     if (
-      lower === 'terrain' ||
-      lower.includes('terrainmesh') ||
+      isTerrainMeshNode(cur) ||
       lower === 'customsceneterrain' ||
       lower.includes('skybox') ||
       cur.userData?.isNativeWater
@@ -2103,8 +2103,7 @@ export class SceneEditorController {
         const name = node.name || '';
         const lower = name.toLowerCase();
         if (
-          lower === 'terrain' ||
-          lower.includes('terrainmesh') ||
+          isTerrainMeshNode(node) ||
           lower === 'npc' ||
           lower === 'fx' ||
           lower === 'gaswalls' ||

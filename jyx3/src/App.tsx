@@ -31,10 +31,15 @@ const LazySteamWorkshopPage = lazyWithRetry(() =>
   import('./ui/store/SteamWorkshopPage').then((m) => ({ default: m.SteamWorkshopPage }))
 );
 
-const InkBootFallback: React.FC<{ label: string }> = ({ label }) => {
+const InkBootFallback: React.FC<{ label: string; zIndex?: number }> = ({ label, zIndex }) => {
   const t = useT();
   return (
-    <div className="ink-boot" role="status" aria-live="polite">
+    <div
+      className="ink-boot"
+      role="status"
+      aria-live="polite"
+      style={zIndex !== undefined ? { zIndex } : undefined}
+    >
       <div className="ink-boot-card">
         <div className="ink-boot-brand">
           <span className="ink-seal">{t('江湖')}</span>
@@ -157,7 +162,7 @@ function ensureAppBooted(): Promise<void> {
 }
 
 export const App: React.FC = () => {
-  const { appMode, toasts, routeHydrated, activeMod } = useGameStore();
+  const { appMode, toasts, routeHydrated, activeMod, pendingSaveLoadLabel } = useGameStore();
   const t = useT();
   const initialRoute = useMemo(() => getInitialAppRoute(), []);
 
@@ -279,6 +284,10 @@ export const App: React.FC = () => {
       </div>
     ) : null;
 
+  const pendingLoadOverlay = pendingSaveLoadLabel ? (
+    <InkBootFallback label={pendingSaveLoadLabel} zIndex={95} />
+  ) : null;
+
   if (appMode === 'playing') {
     return (
       <>
@@ -288,6 +297,7 @@ export const App: React.FC = () => {
             <LazyGamePlayView />
           </Suspense>
         </ChunkErrorBoundary>
+        {pendingLoadOverlay}
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
         <ModInstallStatus />
@@ -347,6 +357,7 @@ export const App: React.FC = () => {
       <>
         <GameControls />
         <TitleScreen />
+        {pendingLoadOverlay}
         {toastOverlay}
         <ModScriptTrustModal />
         <ModEnginePermissionModal />
@@ -359,6 +370,7 @@ export const App: React.FC = () => {
     <>
       <GameControls />
       <ModStoreHub />
+      {pendingLoadOverlay}
       {toastOverlay}
       <ModScriptTrustModal />
       <ModEnginePermissionModal />

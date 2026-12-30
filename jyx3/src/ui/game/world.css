@@ -559,6 +559,7 @@
 .ink-stick {
   pointer-events: auto;
   touch-action: none;
+  z-index: 18;
   aspect-ratio: 1;
   left: max(4.8cqw, calc(var(--safe-l) + 15px));
   bottom: max(6.2cqh, calc(var(--safe-b) + 9px));
@@ -609,6 +610,10 @@
   font-size: 12px;
   white-space: nowrap;
 }
+[data-device='touch'] .world-hud:not(.mirror) .world-corner-widgets--bottom-left {
+  left: max(calc(4.8cqw + var(--stick-size, 130px) + 14px), calc(var(--safe-l) + var(--stick-size, 130px) + 28px));
+  bottom: max(4cqh, var(--safe-b));
+}
 [data-device='touch'] .mirror .ink-stick {
   left: auto;
   right: max(4.8cqw, calc(var(--safe-r) + 15px));
@@ -616,6 +621,12 @@
 [data-device='touch'] .mirror .world-context {
   right: auto;
   left: max(3cqw, var(--safe-l));
+}
+[data-device='touch'] .world-hud.mirror .world-minimap {
+  right: max(calc(4.8cqw + var(--stick-size, 130px) + 14px), calc(var(--safe-r) + var(--stick-size, 130px) + 28px));
+}
+[data-device='touch'] .world-hud.mirror .world-corner-widgets--bottom-right {
+  right: max(calc(4.8cqw + var(--stick-size, 130px) + 14px), calc(var(--safe-r) + var(--stick-size, 130px) + 28px));
 }
 .world-map {
   position: fixed;

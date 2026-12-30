@@ -525,8 +525,12 @@ export function attachEditableTerrainOverlay(terrainMesh: THREE.Mesh): void {
   if (terrainMesh.userData?.__jyx3TerrainEditable) return;
 
   terrainMesh.updateMatrixWorld(true);
-  // Clone geometry so live vertex sculpting never mutates shared cached buffers
-  terrainMesh.geometry = terrainMesh.geometry.clone();
+  // Clone geometry so live vertex sculpting never mutates shared cached buffers.
+  // Tiled high-res world relief meshes already own a fresh geometry referenced by
+  // `tileWorldTerrain`'s `onBeforeRender` closure, so keep the object identity intact.
+  if (!terrainMesh.userData?.isWorldRelief) {
+    terrainMesh.geometry = terrainMesh.geometry.clone();
+  }
   delete terrainMesh.geometry.userData._sharedCachedAsset;
   const posAttr = terrainMesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   if (!posAttr || posAttr.count === 0) return;

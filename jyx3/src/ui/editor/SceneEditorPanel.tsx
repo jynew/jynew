@@ -1254,6 +1254,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     inspectedTarget?.kind === 'sceneNode'
       ? rendererRef.current?.getSceneNodeTransform(inspectedTarget.id) ?? null
       : null;
+  const inspectedNpcAnimations =
+    inspectedTarget?.kind === 'npc'
+      ? rendererRef.current?.getNpcAvailableAnimations(inspectedTarget.id) ?? []
+      : [];
 
   const selectedPropObj =
     selectedTarget?.kind === 'prop'
@@ -1588,6 +1592,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   locked={inspectorLocked}
                   atmospherePanel={atmospherePanel}
                   sceneNodeLiveTransform={inspectedSceneNodeLiveTransform}
+                  selectedNpcAnimations={inspectedNpcAnimations}
                   onToggleLock={() => {
                     setInspectorLocked((prev) => {
                       const next = !prev;

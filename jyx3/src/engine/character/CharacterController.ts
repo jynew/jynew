@@ -550,7 +550,12 @@ export class CharacterController {
     this.onArriveCallback = undefined;
     this.arriveThreshold = 0.28;
     if (this.navMesh && !this.navMesh.isEmpty) {
-      this.waypoints = this.navMesh.findPath(this.pos, goal, 4000, this.areaMask);
+      this.waypoints = this.navMesh.findPath(
+        this.pos,
+        goal,
+        this.isWorldMapScene ? 12000 : 4000,
+        this.areaMask
+      );
     } else {
       this.waypoints = [goal.clone()];
     }
@@ -567,7 +572,12 @@ export class CharacterController {
     this.onArriveCallback = onArrive;
     this.arriveThreshold = arriveDist;
     if (this.navMesh && !this.navMesh.isEmpty) {
-      this.waypoints = this.navMesh.findPath(this.pos, goal, 4000, this.areaMask);
+      this.waypoints = this.navMesh.findPath(
+        this.pos,
+        goal,
+        this.isWorldMapScene ? 12000 : 4000,
+        this.areaMask
+      );
     } else {
       this.waypoints = [goal.clone()];
     }

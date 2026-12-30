@@ -125,7 +125,7 @@ import {
   unpackProtectedModEnvelope,
   type ProtectedModEnvelope,
 } from '../core/mod/modProtection';
-import { stageBundledModAssets } from '../platform/localWorkspace';
+import { clearStoreEntryCoverCacheForMod, stageBundledModAssets } from '../platform/localWorkspace';
 import { useModStore } from './modStore';
 
 export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets' | 'workshop';
@@ -535,6 +535,10 @@ interface GameStoreState {
   toasts: ToastMessage[];
   audioMuted: boolean;
   routeHydrated: boolean;
+  /** Non-null while an interactive save load is in progress (closes modal & blocks double-click). */
+  pendingSaveLoadLabel: string | null;
+  /** Monotonic counter incremented on every `loadFromSave` so same-scene reloads reset curtains/pos. */
+  saveLoadSeq: number;
   modExtensionRuntime: TsModRuntime | null;
   pendingScriptTrust: {
     modId: string;
@@ -571,6 +575,7 @@ interface GameStoreState {
     onPlayerAnimSwitched?: () => void;
   }) => StoryBridgeHost;
   setRouteHydrated: (hydrated: boolean) => void;
+  setPendingSaveLoad: (label: string | null) => void;
   restoreRuntimeSession: (
     mod: ModPackage,
     runtime: GameRuntimeState,
@@ -1998,12 +2003,21 @@ function findConsoleRole(state: GameStoreState, token?: string): RoleInstance | 
   const rt = state.runtime;
   if (!rt) return undefined;
   if (!token) return getPartyLeader(rt.party, state.activeMod.protagonistId);
-  const match = (r: { characterId?: string; id?: string; name?: string }) =>
-    (r.characterId ?? r.id) === token || r.name === token || (r.name ? tMod(r.name) === token : false);
-  const inParty = rt.party.find(match) ?? Object.values(rt.allRoles).find(match);
-  if (inParty) return inParty;
-  const def = state.activeMod.characters.find(match);
-  return def ? createRoleInstance(def) : undefined;
+  const matchById = (r: { characterId?: string; id?: string }) => (r.characterId ?? r.id) === token;
+  const byId =
+    rt.party.find(matchById) ??
+    Object.values(rt.allRoles).find(matchById);
+  if (byId) return byId;
+  const defById = state.activeMod.characters.find(matchById);
+  if (defById) return createRoleInstance(defById);
+  const matchByName = (r: { name?: string }) =>
+    r.name === token || (r.name ? tMod(r.name) === token : false);
+  const byName =
+    rt.party.find(matchByName) ??
+    Object.values(rt.allRoles).find(matchByName);
+  if (byName) return byName;
+  const defByName = state.activeMod.characters.find(matchByName);
+  return defByName ? createRoleInstance(defByName) : undefined;
 }
 
 /** Applies `fn` to the role in the party and in `allRoles` (creating the stored copy if needed). */
@@ -2416,6 +2430,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   toasts: [],
   audioMuted: audioEngine.isMuted(),
   routeHydrated: false,
+  pendingSaveLoadLabel: null,
+  saveLoadSeq: 0,
   modExtensionRuntime: null,
   pendingScriptTrust: null,
   pendingEnginePermission: null,
@@ -2718,6 +2734,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cutsceneQueue: [],
       screenDark: false,
       screenVignette: false,
+      pendingSaveLoadLabel: null,
     });
   },
 
@@ -2751,10 +2768,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   removeCustomMod: async (modId) => {
+    clearStoreEntryCoverCacheForMod(modId);
     await deleteStoredMod(modId);
     const customMods = await listStoredMods();
     await useModStore.getState().syncLocalWorkspace(customMods);
     set({ customMods });
+  },
+
+  setPendingSaveLoad: (label) => {
+    set({ pendingSaveLoadLabel: label });
   },
 
   setAppMode: (mode) => {
@@ -4047,7 +4069,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         walkFromTo: async (fromName, toName) => {
           ensureInputBlocked();
-          await enqueueAsyncCmd({ type: 'walk_from_to', fromName, toName }, 4500);
+          const curScene = get().getCurrentScene();
+          const timeoutMs = curScene?.isWorldMap ? 60_000 : 15_000;
+          await enqueueAsyncCmd({ type: 'walk_from_to', fromName, toName }, timeoutMs);
         },
         playTimeline: (name, playMode, isMovePlayer, tagRole, speed, simple) => {
           ensureInputBlocked();
@@ -4214,16 +4238,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
         inTeam: (roleId) => {
           const wanted = String(roleId);
-          const def = get().activeMod.characters.find(
-            (character) => String(character.id) === wanted || character.name === wanted
-          );
-          const canonicalId = String(def?.id ?? wanted);
           return Boolean(
-            get().runtime?.party.some(
-              (member) =>
-                String(member.characterId) === canonicalId ||
-                (def !== undefined && member.name === def.name)
-            )
+            get().runtime?.party.some((member) => String(member.characterId) === wanted)
           );
         },
         teamIsFull: () => (get().runtime?.party.length ?? 0) >= getModRules().maxTeamSize,
@@ -6150,9 +6166,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       save.hiddenEntities
     );
     const repairedTriggeredOnce = pruneSlotTriggeredOnce(targetMod, save.triggeredOnce);
-    set({
+    set((prev) => ({
       appMode: 'playing',
       activeMod: cloneMod(targetMod),
+      saveLoadSeq: prev.saveLoadSeq + 1,
       playerWarp: null,
       battle: null,
       activeBattleDef: null,
@@ -6208,7 +6225,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         startedAtMs: Date.now() - save.playtimeSec * 1000,
         modData: save.modData ?? {},
       },
-    });
+    }));
     void ensureModExtensionRuntime(get, set, {
       force: true,
       onlyIfCoreScripts: true,

@@ -27,6 +27,26 @@ export type Jyx2ShaderKind =
 
 export type StylizedShadingMode = 'mktoon' | 'cartoon' | 'lambert';
 
+/**
+ * Recognizes terrain meshes across single- and multi-terrain Unity GLBs even after
+ * `THREE.GLTFLoader` deduplicates duplicate `"Terrain"` nodes as `"Terrain_1"`, `"Terrain_2"`, etc.
+ */
+export function isTerrainMeshNode(obj: THREE.Object3D): boolean {
+  const orig = String(
+    (obj.userData?._jyx3OrigName as string | undefined) ||
+      (obj.userData?.name as string | undefined) ||
+      obj.name ||
+      ''
+  ).toLowerCase();
+  const name = (obj.name || '').toLowerCase();
+  return (
+    orig === 'terrain' ||
+    orig.includes('terrainmesh') ||
+    /^terrain_\d+$/.test(name) ||
+    name.includes('terrainmesh')
+  );
+}
+
 export interface NativeShaderUniformRef {
   uTime?: { value: number };
   uWindStrength?: { value: number };
@@ -365,6 +385,7 @@ export interface StylizedWuxiaOpts {
   wrap?: number;
   brightness?: number;
   windSway?: boolean;
+  windBaseY?: number;
   cylindricalBillboard?: boolean;
   normalLift?: number;
   surface?: 'terrain' | 'canopy' | 'architecture' | 'character';
@@ -465,6 +486,7 @@ function applyWindVertex(source: string): string {
 #include <common>
 uniform float uTime;
 uniform float uWindStrength;
+uniform float uWindBaseY;
 `
     )
     .replace(
@@ -476,12 +498,14 @@ uniform float uWindStrength;
   mat4 jyxWindModel = modelMatrix;
 #endif
 vec4 jyxWindW = jyxWindModel * vec4( transformed, 1.0 );
-vec3 jyxWindOrigin = ( jyxWindModel * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+vec3 jyxWindOrigin = ( jyxWindModel * vec4( 0.0, uWindBaseY, 0.0, 1.0 ) ).xyz;
 float jyxWindH = max( 0.0, jyxWindW.y - jyxWindOrigin.y );
+float jyxBend = jyxWindH * smoothstep( 0.0, 0.35, jyxWindH );
 float jyxPhase = uTime * 1.7 + jyxWindW.x * 0.42 + jyxWindW.z * 0.37;
-float jyxAmp = clamp( jyxWindH * 0.055, 0.0, 0.12 ) * uWindStrength;
-jyxWindW.x += sin( jyxPhase ) * jyxAmp;
-jyxWindW.z += cos( jyxPhase * 0.85 ) * jyxAmp * 0.7;
+float jyxAmp = clamp( jyxBend * 0.05, 0.0, 0.08 ) * uWindStrength;
+float jyxGust = sin( jyxPhase ) + 0.3 * sin( jyxPhase * 1.85 + 1.1 );
+jyxWindW.x += jyxGust * jyxAmp;
+jyxWindW.z += ( jyxGust * 0.55 + sin( jyxPhase * 0.7 + 0.8 ) * 0.25 ) * jyxAmp;
 vec4 mvPosition = viewMatrix * jyxWindW;
 gl_Position = projectionMatrix * mvPosition;
 `
@@ -603,6 +627,7 @@ export function patchStylizedWuxiaLambert(
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = { value: 0 };
     shader.uniforms.uWindStrength = { value: 1.0 };
+    shader.uniforms.uWindBaseY = { value: opts.windBaseY ?? 0.0 };
     shader.uniforms.uWrap = { value: wrap };
     shader.uniforms.uBrightness = { value: brightness };
     shader.uniforms.uNormalLift = { value: normalLift };
@@ -1483,12 +1508,10 @@ export function applyNativeWuxiaMaterials(
     for (const rawMat of srcList) {
       if (!rawMat) continue;
 
-      const lowerMeshName = (mesh.name || '').toLowerCase();
       const isNamedTerrain =
         mesh === options.terrainMesh ||
         Boolean(options.terrainMeshes?.includes(mesh)) ||
-        lowerMeshName === 'terrain' ||
-        lowerMeshName.includes('terrainmesh');
+        isTerrainMeshNode(mesh);
       const rawKind = classifyShaderFromMaterial(rawMat, defaultShader);
       const kind: Jyx2ShaderKind =
         isNamedTerrain && (rawKind === 'static' || rawKind === 'scenesuf' || rawKind === 'mktoon')
@@ -1561,8 +1584,19 @@ export function applyNativeWuxiaMaterials(
 
       // A body can share its source material with a separate hat, staff or basket.
       const portrait = kind === 'character' ? characterInkProfile(mesh, rawMat) : undefined;
+      let grassWindBaseY = 0;
+      if (kind === 'grass' && shouldEnableGrassWindSway(rawMat) && mesh.geometry) {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const minY = mesh.geometry.boundingBox?.min.y ?? 0;
+        if (Number.isFinite(minY) && minY > 0.25) {
+          grassWindBaseY = minY;
+        }
+      }
       const targetCache = isExitSlab ? slabLightbeamMap : convertedMap;
-      const cached = portrait || kind !== rawKind ? undefined : targetCache.get(rawMat);
+      const cached =
+        portrait || kind !== rawKind || grassWindBaseY > 0
+          ? undefined
+          : targetCache.get(rawMat);
       if (cached) {
         nextList.push(cached);
         continue;
@@ -1676,11 +1710,11 @@ export function applyNativeWuxiaMaterials(
         if (enableGrassWind && blade) {
           const gm = new THREE.MeshLambertMaterial(params);
           patchStylizedWuxiaLambert(gm, {
-            brightness: 1.07, wrap: 0.35, normalLift: 0.91, windSway: true,
+            brightness: 1.07, wrap: 0.35, normalLift: 0.91, windSway: true, windBaseY: grassWindBaseY,
             onUniforms: (refs) => options.onShaderCreated?.(gm, refs),
           });
           const baseCompile = gm.onBeforeCompile;
-          gm.customProgramCacheKey = () => 'jyx3:painted_blades:1';
+          gm.customProgramCacheKey = () => 'jyx3:painted_blades:2';
           gm.onBeforeCompile = (shader, renderer) => {
             baseCompile.call(gm, shader, renderer);
             shader.vertexShader = 'varying float vBladeTip;\n' + shader.vertexShader.replace(
@@ -1695,10 +1729,11 @@ export function applyNativeWuxiaMaterials(
           // Background cards, furniture and lanterns already include baked light.
           const gm = new THREE.MeshBasicMaterial(params);
           if (enableGrassWind) {
-            gm.customProgramCacheKey = () => 'jyx3:v8:grass_unlit_wind';
+            gm.customProgramCacheKey = () => 'jyx3:v9:grass_unlit_wind';
             gm.onBeforeCompile = (shader) => {
               shader.uniforms.uTime = { value: 0 };
               shader.uniforms.uWindStrength = { value: 1 };
+              shader.uniforms.uWindBaseY = { value: grassWindBaseY };
               options.onShaderCreated?.(gm, {
                 uTime: shader.uniforms.uTime, uWindStrength: shader.uniforms.uWindStrength,
               });

@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { getJyx2UiUrl } from '../../assets/jyx2Assets';
-import { resolveStoreEntryAssetUrl } from '../../platform/localWorkspace';
+import { resolveStoreEntryAssetUrl, resolveStoreEntryAssetUrlAsync } from '../../platform/localWorkspace';
 import openSourceSealImg from '../../assets/ink/open-source-seal.webp';
 import { APP_META, getAppReleaseInfo } from '../../core/meta/appMeta';
 import { CHANGELOG } from '../../core/meta/changelog';
@@ -95,20 +95,45 @@ const ALL_CATEGORIES: Array<{ id: 'all' | ModCategory; label: string }> = [
   { id: 'community', label: '社区' },
 ];
 
+function useStoreEntryAssetUrl(item: ResolvedStoreModItem, rawUrl?: string): string {
+  const { entry, sourceId } = item;
+  const syncUrl = resolveStoreEntryAssetUrl(entry, rawUrl, sourceId);
+  const [asyncUrl, setAsyncUrl] = useState<string>('');
+
+  useEffect(() => {
+    const trimmed = String(rawUrl ?? '').trim();
+    if (!trimmed || syncUrl) {
+      setAsyncUrl('');
+      return;
+    }
+    let cancelled = false;
+    void resolveStoreEntryAssetUrlAsync(item, trimmed).then((resolved) => {
+      if (!cancelled) setAsyncUrl(resolved);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [item, rawUrl, syncUrl]);
+
+  return syncUrl || asyncUrl;
+}
+
 const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => {
   useLocale();
   const [imgFailed, setImgFailed] = useState(false);
   const { entry } = item;
+  const resolvedLogoUrl = useStoreEntryAssetUrl(item, entry.logoUrl);
+  const resolvedCoverUrl = useStoreEntryAssetUrl(item, entry.coverUrl);
 
   useEffect(() => {
     setImgFailed(false);
-  }, [entry.coverUrl, entry.logoUrl]);
+  }, [entry.coverUrl, entry.logoUrl, resolvedLogoUrl, resolvedCoverUrl]);
 
   const useLegacyLogoBackdrop =
     Boolean(entry.logoUrl) &&
     (!entry.coverUrl || entry.coverUrl.includes('Login/imagelogin1.png'));
 
-  if (useLegacyLogoBackdrop && entry.logoUrl && !imgFailed) {
+  if (useLegacyLogoBackdrop && resolvedLogoUrl && !imgFailed) {
     return (
       <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black">
         <img
@@ -122,7 +147,7 @@ const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => 
           className="pointer-events-none absolute top-0 right-0 h-full w-1/3 object-contain opacity-90"
         />
         <img
-          src={resolveStoreEntryAssetUrl(entry, entry.logoUrl)}
+          src={resolvedLogoUrl}
           alt={entry.name}
           onError={() => setImgFailed(true)}
           className="relative z-10 max-h-[62%] w-4/5 object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.95)]"
@@ -132,11 +157,11 @@ const ModBannerVisual: React.FC<{ item: ResolvedStoreModItem }> = ({ item }) => 
     );
   }
 
-  if (entry.coverUrl && !imgFailed) {
+  if (resolvedCoverUrl && !imgFailed) {
     return (
       <div className="relative h-full w-full overflow-hidden bg-stone-950">
         <img
-          src={resolveStoreEntryAssetUrl(entry, entry.coverUrl)}
+          src={resolvedCoverUrl}
           alt={entry.name}
           onError={() => setImgFailed(true)}
           className="library-card-cover-img h-full w-full object-cover"
