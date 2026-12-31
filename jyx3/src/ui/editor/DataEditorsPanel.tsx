@@ -51,6 +51,7 @@ import {
 } from './AssetPreviewWidgets';
 import { DockWorkspace } from './DockWorkspace';
 import { CustomClipLibraryModal } from './CustomClipLibraryModal';
+import { CustomVfxEditorModal } from './CustomVfxEditorModal';
 import { ModelSelectorField } from './ModelAssetLibrary';
 import { SkillMotionBindingSection } from './SkillMotionBindingSection';
 import {
@@ -2131,6 +2132,10 @@ export const SkillsEditor: React.FC = () => {
   };
 
   const [syncingVfx, setSyncingVfx] = useState(false);
+  const [vfxEditorTarget, setVfxEditorTarget] = useState<{
+    layer: 'castVfx' | 'blockVfx' | 'blockVfxAdd' | null;
+    prefabId?: string;
+  } | null>(null);
 
   const boundJyx2VfxCount = mod.skills.filter(
     (s) => Boolean(s.castVfx || s.blockVfx || s.blockVfxAdd)
@@ -2484,6 +2489,13 @@ export const SkillsEditor: React.FC = () => {
                     {tr('JYX2 原版三层粒子特效 (1:1 还原)')}
                   </span>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setVfxEditorTarget({ layer: null })}
+                      className="rounded-lg border border-sky-500/60 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                    >
+                      {tr('自定义粒子编辑器')} ({(mod.customVfx ?? []).length})
+                    </button>
                     <span className="text-[10px] text-stone-400">
                       {tr('本 MOD 已绑定')} {boundJyx2VfxCount}/{mod.skills.length}
                     </span>
@@ -2518,6 +2530,7 @@ export const SkillsEditor: React.FC = () => {
                   title={tr('施法者特效 (castVfx)')}
                   subtitle={tr('partilePrefab · 施法者位置触发（如蓄力光环、降龙金龙）')}
                   layer={skill.castVfx}
+                  onOpenCustomEditor={(pid) => setVfxEditorTarget({ layer: 'castVfx', prefabId: pid })}
                   onChange={(next) =>
                     mutateMod((d) => {
                       const s = d.skills.find((x) => x.id === skill.id);
@@ -2529,6 +2542,7 @@ export const SkillsEditor: React.FC = () => {
                   title={tr('格子命中特效 (blockVfx)')}
                   subtitle={tr('blockPartilePrefab · 在每个受击格上播放（支持自动朝向目标）')}
                   layer={skill.blockVfx}
+                  onOpenCustomEditor={(pid) => setVfxEditorTarget({ layer: 'blockVfx', prefabId: pid })}
                   onChange={(next) =>
                     mutateMod((d) => {
                       const s = d.skills.find((x) => x.id === skill.id);
@@ -2541,11 +2555,36 @@ export const SkillsEditor: React.FC = () => {
                   subtitle={tr('blockPartilePrefabAdd · 额外叠加爆发粒子（如飞叶、雷电、爆燃）')}
                   layer={skill.blockVfxAdd}
                   showDuration
+                  onOpenCustomEditor={(pid) => setVfxEditorTarget({ layer: 'blockVfxAdd', prefabId: pid })}
                   onChange={(next) =>
                     mutateMod((d) => {
                       const s = d.skills.find((x) => x.id === skill.id);
                       if (s) s.blockVfxAdd = next;
                     })
+                  }
+                />
+                <CustomVfxEditorModal
+                  open={Boolean(vfxEditorTarget)}
+                  initialPrefabId={vfxEditorTarget?.prefabId}
+                  onClose={() => setVfxEditorTarget(null)}
+                  onPickPrefab={
+                    vfxEditorTarget?.layer
+                      ? (prefabId) => {
+                          const targetLayer = vfxEditorTarget.layer!;
+                          mutateMod((d) => {
+                            const s = d.skills.find((x) => x.id === skill.id);
+                            if (!s) return;
+                            const prev = s[targetLayer];
+                            s[targetLayer] = {
+                              prefabId,
+                              delay: prev?.delay ?? 0,
+                              scale: prev?.scale ?? 1,
+                              offset: prev?.offset ?? { x: 0, y: 0, z: 0 },
+                              ...(prev?.duration !== undefined ? { duration: prev.duration } : {}),
+                            };
+                          });
+                        }
+                      : undefined
                   }
                 />
               </div>

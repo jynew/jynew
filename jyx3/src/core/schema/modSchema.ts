@@ -1311,6 +1311,174 @@ export const CustomAnimationClipDefSchema = z.object({
 });
 export type CustomAnimationClipDef = z.infer<typeof CustomAnimationClipDefSchema>;
 
+export const CustomVfxShaderKindSchema = z.enum([
+  'add',
+  'add_alpha8',
+  'alpha_blend',
+  'sword_slash',
+  'dissolve',
+  'distortion',
+]);
+
+export const CustomVfxMaterialSchema = z.object({
+  shaderKind: CustomVfxShaderKindSchema,
+  mainTexUrl: z.string().optional(),
+  mainScale: z.tuple([z.number(), z.number()]).optional(),
+  mainOffset: z.tuple([z.number(), z.number()]).optional(),
+  noiseTexUrl: z.string().optional(),
+  noiseScale: z.tuple([z.number(), z.number()]).optional(),
+  noiseOffset: z.tuple([z.number(), z.number()]).optional(),
+  maskTexUrl: z.string().optional(),
+  emissionTexUrl: z.string().optional(),
+  tintColor: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  addColor: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  emission: z.number(),
+  opacity: z.number().optional(),
+  speedUV: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  useCenterGlow: z.boolean().optional(),
+});
+
+export const CustomVfxBurstSchema = z.object({
+  time: z.number(),
+  minCount: z.number(),
+  maxCount: z.number(),
+  cycles: z.number(),
+  interval: z.number(),
+});
+
+export const CustomVfxShapeSchema = z.object({
+  type: z.number(),
+  radius: z.number(),
+  radiusThickness: z.number(),
+  angle: z.number(),
+  arc: z.number(),
+  length: z.number(),
+  scale: z.tuple([z.number(), z.number(), z.number()]),
+  pos: z.tuple([z.number(), z.number(), z.number()]),
+  rot: z.tuple([z.number(), z.number(), z.number()]),
+  randomDir: z.number(),
+});
+
+export const CustomVfxColorGradientSchema = z.object({
+  colorKeys: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])),
+  alphaKeys: z.array(z.tuple([z.number(), z.number()])),
+});
+
+export const CustomVfxEmitterSchema = z.object({
+  name: z.string(),
+  localPos: z.tuple([z.number(), z.number(), z.number()]),
+  localRot: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  localScale: z.tuple([z.number(), z.number(), z.number()]),
+  duration: z.number(),
+  startDelay: z.tuple([z.number(), z.number()]),
+  simulationSpeed: z.number(),
+  worldSpace: z.boolean(),
+  maxParticles: z.number(),
+  scalingMode: z.number(),
+  startLifetime: z.tuple([z.number(), z.number()]),
+  startSpeed: z.tuple([z.number(), z.number()]),
+  startSize: z.tuple([z.number(), z.number()]),
+  startSize3D: z
+    .tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])
+    .optional(),
+  startRotation: z.tuple([z.number(), z.number()]),
+  startRotation3D: z
+    .tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])
+    .optional(),
+  startColorMode: z.number(),
+  startColorA: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  startColorB: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  gravity: z.number(),
+  rateOverTime: z.number(),
+  bursts: z.array(CustomVfxBurstSchema),
+  shape: CustomVfxShapeSchema.optional(),
+  velocity: z
+    .object({
+      x: z.tuple([z.number(), z.number()]),
+      y: z.tuple([z.number(), z.number()]),
+      z: z.tuple([z.number(), z.number()]),
+      orbital: z.tuple([z.number(), z.number(), z.number()]),
+      radial: z.number(),
+      worldSpace: z.boolean(),
+    })
+    .optional(),
+  force: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      z: z.number(),
+      worldSpace: z.boolean(),
+    })
+    .optional(),
+  limitVelocity: z
+    .object({
+      dampen: z.number(),
+      speed: z.number(),
+    })
+    .optional(),
+  colorOverLifetime: CustomVfxColorGradientSchema.optional(),
+  sizeOverLifetime: z.array(z.tuple([z.number(), z.number()])).optional(),
+  rotOverLifetime: z
+    .object({
+      x: z.tuple([z.number(), z.number()]),
+      y: z.tuple([z.number(), z.number()]),
+      z: z.tuple([z.number(), z.number()]),
+    })
+    .optional(),
+  uvSheet: z
+    .object({
+      tilesX: z.number(),
+      tilesY: z.number(),
+      cycles: z.number(),
+      startFrame: z.tuple([z.number(), z.number()]),
+      frameEnd: z.number(),
+    })
+    .optional(),
+  renderMode: z.number(),
+  velocityScale: z.number(),
+  lengthScale: z.number(),
+  pivot: z.tuple([z.number(), z.number(), z.number()]),
+  sortingOrder: z.number(),
+  meshUrl: z.string().optional(),
+  material: CustomVfxMaterialSchema,
+});
+
+export const CustomVfxFlipbookSchema = z.object({
+  name: z.string(),
+  material: CustomVfxMaterialSchema,
+  tilesX: z.number(),
+  tilesY: z.number(),
+  frameCount: z.number(),
+  fps: z.number(),
+  size: z.tuple([z.number(), z.number(), z.number()]),
+  lightColor: z.tuple([z.number(), z.number(), z.number()]).optional(),
+  lightRange: z.number().optional(),
+});
+
+export const CustomVfxMeshObjectSchema = z.object({
+  name: z.string(),
+  meshUrl: z.string(),
+  localPos: z.tuple([z.number(), z.number(), z.number()]),
+  localRot: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  localScale: z.tuple([z.number(), z.number(), z.number()]),
+  material: CustomVfxMaterialSchema,
+  isDragon: z.boolean().optional(),
+});
+
+export const CustomVfxPrefabDefSchema = z.object({
+  id: z.string().min(1),
+  guid: z.string(),
+  name: z.string().min(1),
+  sourcePath: z.string(),
+  group: z.string(),
+  duration: z.number(),
+  rotateBlock: z.boolean(),
+  emitters: z.array(CustomVfxEmitterSchema),
+  flipbooks: z.array(CustomVfxFlipbookSchema).optional(),
+  meshes: z.array(CustomVfxMeshObjectSchema).optional(),
+});
+export type CustomVfxPrefabDef = z.infer<typeof CustomVfxPrefabDefSchema>;
+
 export const ModelProfileSchema = z.object({
   /**
    * Built-in motion bank rig whose animations drive this model (e.g. `"Heyunduo"`). The model's
@@ -1472,6 +1640,8 @@ export const ModPackageSchema = z.object({
   atmospherePresets: z.array(SceneAtmospherePresetSchema).optional(),
   /** Optional shared custom animation clip library (`assets/animations/*.glb`) reusable across characters & skills (#1566). */
   customClips: z.array(CustomAnimationClipDefSchema).optional(),
+  /** Optional MOD custom particle VFX prefabs (`data/custom-vfx.json`) (#1564). */
+  customVfx: z.array(CustomVfxPrefabDefSchema).optional(),
   /** Save-slot layout (manual slot count, shared or separate autosave). Omitted = 3 manual + separate autosave. */
   saveSlots: ModSaveSlotsSchema.optional(),
   /** True for packages unpacked from a protected (play-only) distribution envelope. */

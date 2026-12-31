@@ -73,10 +73,12 @@ import {
   type SpringBoneCandidate,
   type SpringBoneSolverHandle,
 } from '../../engine/character/SpringBoneSolver';
-import type { Jyx2VfxCatalog } from '../../core/vfx/jyx2VfxTypes';
+import type { Jyx2VfxCatalog, Jyx2VfxPrefabDef } from '../../core/vfx/jyx2VfxTypes';
+import { setEditorCustomVfxSource } from '../../assets/customVfx';
 import {
   getCachedJyx2VfxPrefab,
   loadJyx2VfxCatalog,
+  loadModVfxCatalog,
 } from '../../engine/battle/Jyx2VfxPlayer';
 import { MartialArtsVfxEngine } from '../../engine/battle/MartialArtsVfxEngine';
 import {
@@ -1191,7 +1193,8 @@ export const SkillVfxPreviewCanvas: React.FC<{
     const vfxEngine = new MartialArtsVfxEngine(vfxHost);
     vfxRef.current = vfxEngine;
 
-    void loadJyx2VfxCatalog().then(() => {
+    setEditorCustomVfxSource(() => useEditorStore.getState().mod.customVfx);
+    void Promise.all([loadJyx2VfxCatalog(), loadModVfxCatalog()]).then(() => {
       if (!disposed) {
         triggerBurst();
       }
@@ -1357,9 +1360,10 @@ export const SkillVfxPreviewCanvas: React.FC<{
 
 export const VfxPrefabPreviewCanvas: React.FC<{
   prefabId: string;
+  prefabDef?: Jyx2VfxPrefabDef | null;
   scale?: number;
   height?: number;
-}> = ({ prefabId, scale = 1, height = 240 }) => {
+}> = ({ prefabId, prefabDef, scale = 1, height = 240 }) => {
   useLocale();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const vfxRef = useRef<MartialArtsVfxEngine | null>(null);
@@ -1367,8 +1371,10 @@ export const VfxPrefabPreviewCanvas: React.FC<{
   const autoLoopRef = useRef(true);
   const timerRef = useRef<number>(2.4);
   const prefabRef = useRef(prefabId);
+  const prefabDefRef = useRef<Jyx2VfxPrefabDef | null | undefined>(prefabDef);
   const scaleRef = useRef(scale);
   prefabRef.current = prefabId;
+  prefabDefRef.current = prefabDef;
   scaleRef.current = scale;
 
   useEffect(() => {
@@ -1377,15 +1383,22 @@ export const VfxPrefabPreviewCanvas: React.FC<{
 
   const replay = () => {
     const eng = vfxRef.current;
-    if (!eng || !prefabRef.current) return;
+    if (!eng) return;
+    const inlineDef = prefabDefRef.current;
+    if (!inlineDef && !prefabRef.current) return;
     eng.clear();
-    const def = getCachedJyx2VfxPrefab(prefabRef.current);
-    timerRef.current = Math.max(2.0, Math.min(4.5, (def?.duration ?? 1.8) + 0.55));
-    eng.spawnPrefab(prefabRef.current, new THREE.Vector3(0, 0.2, 0), {
+    const def = inlineDef ?? getCachedJyx2VfxPrefab(prefabRef.current);
+    timerRef.current = Math.max(2.0, Math.min(8.0, (def?.duration ?? 1.8) + 0.55));
+    const opts = {
       fromWorld: new THREE.Vector3(-2.5, 0.2, 0),
       rotY: Math.PI / 2,
       scale: scaleRef.current,
-    });
+    };
+    if (inlineDef) {
+      eng.spawnPrefabDef(inlineDef, new THREE.Vector3(0, 0.2, 0), opts);
+    } else {
+      eng.spawnPrefab(prefabRef.current, new THREE.Vector3(0, 0.2, 0), opts);
+    }
   };
 
   useEffect(() => {
@@ -1465,7 +1478,8 @@ export const VfxPrefabPreviewCanvas: React.FC<{
     const eng = new MartialArtsVfxEngine(host);
     vfxRef.current = eng;
 
-    void loadJyx2VfxCatalog().then(() => {
+    setEditorCustomVfxSource(() => useEditorStore.getState().mod.customVfx);
+    void Promise.all([loadJyx2VfxCatalog(), loadModVfxCatalog()]).then(() => {
       if (!disposed) replay();
     });
 
@@ -1504,7 +1518,7 @@ export const VfxPrefabPreviewCanvas: React.FC<{
 
   useEffect(() => {
     replay();
-  }, [prefabId, scale]);
+  }, [prefabId, prefabDef, scale]);
 
   return (
     <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-950">
@@ -1545,13 +1559,16 @@ export const Jyx2VfxLayerPicker: React.FC<{
   layer?: SkillVfxLayer;
   showDuration?: boolean;
   onChange: (next: SkillVfxLayer | undefined) => void;
-}> = ({ title, subtitle, layer, showDuration = false, onChange }) => {
+  onOpenCustomEditor?: (prefabId?: string) => void;
+}> = ({ title, subtitle, layer, showDuration = false, onChange, onOpenCustomEditor }) => {
   useLocale();
+  const customVfx = useEditorStore((s) => s.mod.customVfx) ?? [];
   const [catalog, setCatalog] = useState<Jyx2VfxCatalog | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
 
   useEffect(() => {
-    void loadJyx2VfxCatalog().then((cat) => setCatalog(cat));
+    setEditorCustomVfxSource(() => useEditorStore.getState().mod.customVfx);
+    void Promise.all([loadJyx2VfxCatalog(), loadModVfxCatalog()]).then(([cat]) => setCatalog(cat));
   }, []);
 
   const grouped = useMemo(() => {
@@ -1572,6 +1589,15 @@ export const Jyx2VfxLayerPicker: React.FC<{
           <span className="ml-2 text-[10px] text-stone-500">{subtitle}</span>
         </div>
         <div className="flex items-center gap-1">
+          {onOpenCustomEditor && (
+            <button
+              type="button"
+              onClick={() => onOpenCustomEditor(layer?.prefabId)}
+              className="rounded border border-emerald-700/60 bg-emerald-950/40 px-2 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-900/50"
+            >
+              {t('自定义编辑')}
+            </button>
+          )}
           {layer?.prefabId && (
             <button
               type="button"
@@ -1615,6 +1641,17 @@ export const Jyx2VfxLayerPicker: React.FC<{
         className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5 text-[11px] text-stone-100"
       >
         <option value="">{t('（未绑定 JYX2 原版粒子预制体）')}</option>
+        {customVfx.length > 0 && (
+          <optgroup label={`${t('MOD 自定义粒子特效')} (${customVfx.length})`}>
+            {customVfx.map((p) => (
+              <option key={`custom-${p.id}`} value={p.id}>
+                ★ {p.name} ({p.emitters.length} {t('发射器')}
+                {p.meshes?.length ? t(' · 3D模型') : ''}
+                {p.flipbooks?.length ? t(' · 序列帧') : ''})
+              </option>
+            ))}
+          </optgroup>
+        )}
         {grouped.map(([group, list]) => (
           <optgroup key={group} label={`${group} (${list.length})`}>
             {list.map((p) => (

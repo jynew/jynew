@@ -5,6 +5,8 @@ import {
   CharacterItemEntrySchema,
   CustomAnimationClipDefSchema,
   CustomTableDefSchema,
+  CustomVfxPrefabDefSchema,
+  type CustomVfxPrefabDef,
   DEFAULT_LOCAL_COLLECTION,
   EventGraphSchema,
   EventNodeTypeSchema,
@@ -620,6 +622,9 @@ export function serializeModToProjectFiles(
   if (mod.weaponCatalog) {
     files['data/weapon-catalog.json'] = JSON.stringify(mod.weaponCatalog, null, 2);
   }
+  if (mod.customVfx && mod.customVfx.length > 0) {
+    files['data/custom-vfx.json'] = JSON.stringify(mod.customVfx, null, 2);
+  }
 
   const usedSceneStems = new Set<string>();
   for (const scene of mod.scenes) {
@@ -806,6 +811,25 @@ export function deserializeProjectFilesToMod(
       weaponCatalog = res.data;
     }
 
+    let customVfx: CustomVfxPrefabDef[] | undefined;
+    if (files['data/custom-vfx.json'] !== undefined) {
+      const j = parseJsonSafe<unknown>(files['data/custom-vfx.json'], 'data/custom-vfx.json');
+      if (!j.ok) return j;
+      const res = z.array(CustomVfxPrefabDefSchema).safeParse(j.data);
+      if (!res.success) {
+        const iss = res.error.issues[0];
+        return {
+          ok: false,
+          error: tr('{sf} 校验失败 ({val}: {message})', {
+            sf: 'data/custom-vfx.json',
+            val: iss?.path.join('.') || 'root',
+            message: iss?.message ?? tr('格式错误'),
+          }),
+        };
+      }
+      customVfx = res.data;
+    }
+
     const sceneFiles = Object.keys(files)
       .filter((k) => k.startsWith('scenes/') && k.endsWith('.scene.json'))
       .sort();
@@ -923,6 +947,7 @@ export function deserializeProjectFilesToMod(
       ...(modelProfiles && Object.keys(modelProfiles).length > 0 ? { modelProfiles } : {}),
       ...(buffs?.length ? { buffs } : {}),
       ...(weaponCatalog ? { weaponCatalog } : {}),
+      ...(customVfx?.length ? { customVfx } : {}),
       events: parsedEvents,
       ...(manifest.preset ? { preset: manifest.preset } : {}),
       ...(manifest.entryScript ? { entryScript: manifest.entryScript } : {}),

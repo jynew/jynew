@@ -18,7 +18,11 @@ import {
   resolveModAssetUrlAsync,
   resolveModAssetUrlSync,
 } from '../../assets/assetResolver';
-import { disposeObjectSubtree, markSharedModelSubtree } from '../core/AssetCache';
+import {
+  getModCustomVfxPrefabById,
+  getModCustomVfxPrefabs,
+} from '../../assets/customVfx';
+import { disposeObjectSubtree, loadNativeModelAsset, markSharedModelSubtree } from '../core/AssetCache';
 import {
   createGhostDepthMaterial,
   createGhostShadowMaterial,
@@ -93,11 +97,35 @@ export function loadModVfxCatalog(): Promise<void> {
 }
 
 export function getCachedJyx2VfxPrefab(id: string): Jyx2VfxPrefabDef | undefined {
+  const custom = getModCustomVfxPrefabById(id);
+  if (custom) return custom;
   if (modCatalogVersion === getRuntimeAssetContextVersion()) {
     const own = modPrefabsById.get(id);
     if (own) return own;
   }
   return cachedPrefabsById.get(id);
+}
+
+/** Merges MOD custom VFX prefabs, `assets/vfx/vfx-catalog.json`, and built-in 98 prefabs (deduped by id, custom first). */
+export function getAllAvailableVfxPrefabs(
+  extraCustom?: Jyx2VfxPrefabDef[]
+): Jyx2VfxPrefabDef[] {
+  const out: Jyx2VfxPrefabDef[] = [];
+  const seen = new Set<string>();
+  const push = (list: Iterable<Jyx2VfxPrefabDef>) => {
+    for (const p of list) {
+      if (!p || !p.id || seen.has(p.id)) continue;
+      seen.add(p.id);
+      out.push(p);
+    }
+  };
+  if (extraCustom?.length) push(extraCustom);
+  push(getModCustomVfxPrefabs());
+  if (modCatalogVersion === getRuntimeAssetContextVersion()) {
+    push(modPrefabsById.values());
+  }
+  if (cachedCatalog?.prefabs) push(cachedCatalog.prefabs);
+  return out;
 }
 
 /** Built-in VFX paths are site-absolute; a MOD's own `assets/...` paths go through its resolver. */
@@ -391,8 +419,11 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
   const resolved = resolveVfxAssetUrl(meshUrl);
   const existing = vfxGeoCache.get(resolved);
   if (existing) return existing;
-  const p = vfxFbxLoader
-    .loadAsync(resolved)
+  const isGlb = /\.(glb|gltf)(?:[?#]|$)/i.test(meshUrl.trim());
+  const loadGroupPromise = isGlb
+    ? loadNativeModelAsset(meshUrl).then((res) => res.root)
+    : vfxFbxLoader.loadAsync(resolved);
+  const p = loadGroupPromise
     .then((group) => {
       group.updateMatrixWorld(true);
       const collected: THREE.BufferGeometry[] = [];
@@ -626,7 +657,18 @@ const VFX_FRAG = /* glsl */ `
     vec3 rgb;
     float alpha;
 
-    if (uShaderMode > 0.5 && uShaderMode < 1.5) {
+    if (uShaderMode > 4.5) {
+      // Heat-wave distortion shimmer / refractive air ripple (#1564)
+      vec2 centered = vUv - vec2(0.5);
+      float r = length(centered) * 2.0;
+      float radialMask = clamp(1.0 - smoothstep(0.35, 1.0, r), 0.0, 1.0);
+      float ripple1 = sin(r * 16.0 - uTime * 9.0 + noiseSample.r * 5.0) * 0.5 + 0.5;
+      float ripple2 = sin((vUv.y * 22.0 - uTime * 6.5) + cos(vUv.x * 14.0 + uTime * 4.0) * 1.4) * 0.5 + 0.5;
+      float band = mix(ripple1, ripple2, 0.55) * radialMask;
+      vec3 shimmerCol = mix(tint.rgb, uAddColor.rgb + vec3(0.95, 0.78, 0.52), 0.45) * vColor.rgb;
+      rgb = shimmerCol * (0.45 + band * 0.95) * uEmission;
+      alpha = clamp(band * mainAlpha * tint.a * vColor.a * maskVal * uOpacity * 0.58, 0.0, 0.78);
+    } else if (uShaderMode > 0.5 && uShaderMode < 1.5) {
       // CFXM_MobileParticleAdd_Alpha8: monochrome mask tinted by vertex & tint color
       // Note: THREE.AdditiveBlending uses SRC_ALPHA * rgb + DST, so do NOT pre-multiply rgb by alpha!
       float lum = max(mainAlpha, dot(mainSample.rgb, vec3(0.3333)));
@@ -680,6 +722,8 @@ function shaderKindToMode(kind: Jyx2VfxMaterialData['shaderKind']): number {
       return 3;
     case 'dissolve':
       return 4;
+    case 'distortion':
+      return 5;
     case 'add':
     default:
       return 0;
@@ -1134,6 +1178,12 @@ class RuntimeShurikenEmitter {
     }
 
     this.material = createVfxShaderMaterial(data.material, true, overrideHex);
+    if (data.renderMode === 2) {
+      // Prevent Z-fighting for horizontal ground crack decals (#1564)
+      this.material.polygonOffset = true;
+      this.material.polygonOffsetFactor = -2;
+      this.material.polygonOffsetUnits = -2;
+    }
     const initialGeo = getBillboardGeometry().clone();
     this.colorAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.maxCount * 4), 4);
     this.uvRectAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.maxCount * 4), 4);
@@ -1743,7 +1793,7 @@ export class Jyx2VfxInstance {
 
     this.maxDuration = Math.max(
       0.5,
-      Math.min(5.0, opts.duration ?? prefab.duration ?? 1.8)
+      Math.min(15.0, opts.duration ?? prefab.duration ?? 1.8)
     );
 
     const tileDensity = opts.isBlockLayer ? Math.max(1, opts.multiTileCount ?? 1) : 1;
@@ -2210,6 +2260,18 @@ export class Jyx2VfxRuntime {
   ): boolean {
     this.spawnWith(prefabId, worldPos, opts);
     return true;
+  }
+
+  /** Spawns an in-memory prefab definition directly (for live particle editor preview, #1564). */
+  public spawnPrefabDef(
+    def: Jyx2VfxPrefabDef,
+    worldPos: THREE.Vector3,
+    opts?: SpawnJyx2PrefabOptions
+  ): void {
+    this.enforceInstanceCap();
+    const inst = new Jyx2VfxInstance(def, worldPos, opts, this.particleDensity);
+    this.hostGroup.add(inst.root);
+    this.instances.push(inst);
   }
 
   /**

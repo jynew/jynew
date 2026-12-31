@@ -208,6 +208,14 @@ export class MartialArtsVfxEngine {
     this.jyx2Vfx.spawn(prefabId, worldPos, opts);
   }
 
+  public spawnPrefabDef(
+    def: import('../../core/vfx/jyx2VfxTypes').Jyx2VfxPrefabDef,
+    worldPos: THREE.Vector3,
+    opts?: SpawnJyx2PrefabOptions
+  ): void {
+    this.jyx2Vfx.spawnPrefabDef(def, worldPos, opts);
+  }
+
   /**
    * 1:1 Authentic JYX2 SkillCastHelper 3-layer VFX playback:
    *  1. castVfx (partilePrefab) at caster position after castVfx.delay
