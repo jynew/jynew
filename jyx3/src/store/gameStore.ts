@@ -165,7 +165,8 @@ export interface CutsceneCommand {
     | 'walk_from_to'
     | 'open_chest'
     | 'camera_follow'
-    | 'switch_anim';
+    | 'switch_anim'
+    | 'npc_behavior';
   dir?: number;
   name?: string;
   tagRole?: string;
@@ -186,6 +187,12 @@ export interface CutsceneCommand {
   rolePath?: string;
   animPath?: string;
   scene?: string;
+  npcId?: string;
+  npcAction?: 'start' | 'stop' | 'pause' | 'resume' | 'moveTo';
+  npcPos?: { x: number; y: number; z: number };
+  npcRotY?: number;
+  npcMoveAnim?: string;
+  npcArriveAnim?: string;
 }
 
 export interface DialoguePromptVariantWithSpeaker {
@@ -1125,6 +1132,40 @@ function createModExtensionHostAdapter(
             }
           : s
       );
+    },
+    startNpcBehavior: (npcId) => {
+      set((s) => ({
+        cutsceneQueue: [
+          ...s.cutsceneQueue,
+          { id: nextCutsceneCmdId++, type: 'npc_behavior', npcId, npcAction: 'start' },
+        ],
+      }));
+    },
+    stopNpcBehavior: (npcId) => {
+      set((s) => ({
+        cutsceneQueue: [
+          ...s.cutsceneQueue,
+          { id: nextCutsceneCmdId++, type: 'npc_behavior', npcId, npcAction: 'stop' },
+        ],
+      }));
+    },
+    moveNpcTo: (npcId, pos, opts) => {
+      set((s) => ({
+        cutsceneQueue: [
+          ...s.cutsceneQueue,
+          {
+            id: nextCutsceneCmdId++,
+            type: 'npc_behavior',
+            npcId,
+            npcAction: 'moveTo',
+            npcPos: pos,
+            npcRotY: opts?.rotY,
+            speed: opts?.speed,
+            npcMoveAnim: opts?.moveAnimation,
+            npcArriveAnim: opts?.arriveAnimation,
+          },
+        ],
+      }));
     },
 
     // Live battle runtime helpers (fallback when called outside synchronous battle hooks)
@@ -5584,6 +5625,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           }
           return { runtime: { ...s.runtime, hiddenEntities: Array.from(setHidden) } };
         });
+      },
+      runNpcBehavior: (cmd) => {
+        set((s) => ({
+          cutsceneQueue: [
+            ...s.cutsceneQueue,
+            {
+              id: nextCutsceneCmdId++,
+              type: 'npc_behavior',
+              npcId: cmd.npcId,
+              npcAction: cmd.action,
+              npcPos: cmd.position,
+              npcRotY: cmd.rotY,
+              speed: cmd.speed,
+              npcMoveAnim: cmd.moveAnimation,
+              npcArriveAnim: cmd.arriveAnimation,
+            },
+          ],
+        }));
       },
       playAudio: (kind, id) => {
         if (kind === 'bgm') audioEngine.playBgm(id);

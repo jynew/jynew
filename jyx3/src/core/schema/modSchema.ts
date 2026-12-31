@@ -404,6 +404,28 @@ export function resolvePropCollidable(prop: {
   return !isPropNonCollidableByDefault(prop);
 }
 
+export const NpcBehaviorWaypointSchema = z.object({
+  position: Vec3Schema,
+  rotY: z.number().optional(),
+  waitSec: z.number().min(0).max(300).optional(),
+  moveAnimation: z.string().optional(),
+  arriveAnimation: z.string().optional(),
+});
+export type NpcBehaviorWaypoint = z.infer<typeof NpcBehaviorWaypointSchema>;
+
+export const NpcBehaviorSchema = z.object({
+  enabled: z.boolean().default(true),
+  trigger: z.enum(['auto', 'event']).default('auto'),
+  loop: z.enum(['once', 'loop', 'pingpong']).default('once'),
+  speed: z.number().min(0.1).max(30).default(2.2),
+  turnSpeed: z.number().min(0.5).max(40).optional(),
+  moveAnimation: z.string().default('walk'),
+  arriveAnimation: z.string().optional(),
+  snapToGround: z.boolean().default(true),
+  waypoints: z.array(NpcBehaviorWaypointSchema).default([]),
+});
+export type NpcBehavior = z.infer<typeof NpcBehaviorSchema>;
+
 export const SceneNpcSchema = z.object({
   id: z.string().min(1),
   characterId: z.string().min(1),
@@ -414,6 +436,8 @@ export const SceneNpcSchema = z.object({
   gltfUrl: z.string().optional(),
   /** Optional default action/idle animation clip name (`idle`, `walk`, `laying`, raw GLB clip name, `jyx2:...`, or `none` to hold frame 0). */
   idleAnimation: z.string().optional(),
+  /** Optional waypoint movement & animation behavior script (#1570). */
+  behavior: NpcBehaviorSchema.optional(),
   bakedOrigin: Vec3Schema.extend({ rotY: z.number().default(0) }).optional(),
   eventId: z.string().optional(),
   useItemEventId: z.string().optional(),
@@ -869,6 +893,7 @@ export const EventNodeTypeSchema = z.enum([
   'openShop',
   'teleport',
   'setEntityVisible',
+  'npcBehavior',
   'playAudio',
   'endGame',
 ]);

@@ -25,6 +25,15 @@ export interface EventRuntimeBridge {
   openShop: (shopId: string) => Promise<void>;
   teleport: (sceneId: string, x: number, y: number, z: number, rotY?: number) => Promise<void>;
   setEntityVisible: (entityId: string, visible: boolean) => void;
+  runNpcBehavior?: (cmd: {
+    npcId: string;
+    action: 'start' | 'stop' | 'pause' | 'resume' | 'moveTo';
+    position?: { x: number; y: number; z: number };
+    rotY?: number;
+    speed?: number;
+    moveAnimation?: string;
+    arriveAnimation?: string;
+  }) => void;
   playAudio: (kind: 'bgm' | 'sfx', id: string) => void;
   endGame: (title: string, summary: string, endingKind: 'good' | 'neutral' | 'bad') => Promise<void>;
 }
@@ -227,6 +236,35 @@ async function executeEventNodeImpl(
         asString(data.entityId, ''),
         asBoolean(data.visible, true)
       );
+      nextId = pickNextNodeId(current, 'next');
+      break;
+    }
+    case 'npcBehavior': {
+      const actionRaw = asString(data.action, 'start');
+      const action =
+        actionRaw === 'stop' ||
+        actionRaw === 'pause' ||
+        actionRaw === 'resume' ||
+        actionRaw === 'moveTo'
+          ? actionRaw
+          : 'start';
+      bridge.runNpcBehavior?.({
+        npcId: asString(data.npcId, ''),
+        action,
+        ...(action === 'moveTo'
+          ? {
+              position: {
+                x: asNumber(data.x, 0),
+                y: asNumber(data.y, 0),
+                z: asNumber(data.z, 0),
+              },
+            }
+          : {}),
+        ...(data.rotY !== undefined ? { rotY: asNumber(data.rotY, 0) } : {}),
+        ...(data.speed !== undefined ? { speed: asNumber(data.speed, 2.2) } : {}),
+        ...(data.moveAnimation ? { moveAnimation: asString(data.moveAnimation, 'walk') } : {}),
+        ...(data.arriveAnimation ? { arriveAnimation: asString(data.arriveAnimation, '') } : {}),
+      });
       nextId = pickNextNodeId(current, 'next');
       break;
     }

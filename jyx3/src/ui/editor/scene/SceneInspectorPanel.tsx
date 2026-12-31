@@ -965,6 +965,263 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       </>
                     );
                   })()}
+                  {/* NPC Behavior Script Editor (#1570) */}
+                  <div className="space-y-2 rounded-lg border border-sky-800/50 bg-stone-950/60 p-2.5 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-sky-200">{tr('NPC 行为脚本（移动与动作）')}</span>
+                      <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-stone-300">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedNpc.behavior?.enabled)}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            onMutateMod((d) => {
+                              const n = d.scenes
+                                .find((s) => s.id === scene.id)
+                                ?.npcs.find((x) => x.id === selectedNpc.id);
+                              if (!n) return;
+                              if (checked) {
+                                n.behavior = n.behavior
+                                  ? { ...n.behavior, enabled: true }
+                                  : {
+                                      enabled: true,
+                                      trigger: 'auto',
+                                      loop: 'once',
+                                      speed: 2.2,
+                                      moveAnimation: 'walk',
+                                      snapToGround: true,
+                                      waypoints: [],
+                                    };
+                              } else if (n.behavior) {
+                                n.behavior = { ...n.behavior, enabled: false };
+                              }
+                            });
+                          }}
+                          className="accent-sky-400"
+                        />
+                        {tr('启用')}
+                      </label>
+                    </div>
+                    {selectedNpc.behavior && (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                          <label className="space-y-0.5 text-stone-400">
+                            <span>{tr('触发方式')}</span>
+                            <select
+                              value={selectedNpc.behavior.trigger}
+                              onChange={(e) => {
+                                const trigger = e.target.value as 'auto' | 'event';
+                                onMutateMod((d) => {
+                                  const n = d.scenes
+                                    .find((s) => s.id === scene.id)
+                                    ?.npcs.find((x) => x.id === selectedNpc.id);
+                                  if (n?.behavior) n.behavior.trigger = trigger;
+                                });
+                              }}
+                              className="w-full rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-stone-100"
+                            >
+                              <option value="auto">{tr('进入场景自动开始')}</option>
+                              <option value="event">{tr('由剧情事件/脚本触发')}</option>
+                            </select>
+                          </label>
+                          <label className="space-y-0.5 text-stone-400">
+                            <span>{tr('循环模式')}</span>
+                            <select
+                              value={selectedNpc.behavior.loop}
+                              onChange={(e) => {
+                                const loop = e.target.value as 'once' | 'loop' | 'pingpong';
+                                onMutateMod((d) => {
+                                  const n = d.scenes
+                                    .find((s) => s.id === scene.id)
+                                    ?.npcs.find((x) => x.id === selectedNpc.id);
+                                  if (n?.behavior) n.behavior.loop = loop;
+                                });
+                              }}
+                              className="w-full rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-stone-100"
+                            >
+                              <option value="once">{tr('仅执行一次')}</option>
+                              <option value="loop">{tr('循环巡逻')}</option>
+                              <option value="pingpong">{tr('往返巡逻')}</option>
+                            </select>
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                          <label className="space-y-0.5 text-stone-400">
+                            <span>{tr('速度 (m/s)')}</span>
+                            <input
+                              type="number"
+                              min={0.1}
+                              max={30}
+                              step={0.2}
+                              value={selectedNpc.behavior.speed}
+                              onChange={(e) => {
+                                const speed = Math.max(0.1, Math.min(30, Number(e.target.value) || 2.2));
+                                onMutateMod((d) => {
+                                  const n = d.scenes
+                                    .find((s) => s.id === scene.id)
+                                    ?.npcs.find((x) => x.id === selectedNpc.id);
+                                  if (n?.behavior) n.behavior.speed = speed;
+                                });
+                              }}
+                              className="w-full rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-mono text-stone-100"
+                            />
+                          </label>
+                          <label className="space-y-0.5 text-stone-400">
+                            <span>{tr('移动动作')}</span>
+                            <input
+                              value={selectedNpc.behavior.moveAnimation}
+                              placeholder="walk"
+                              onChange={(e) => {
+                                const val = e.target.value.trim() || 'walk';
+                                onMutateMod((d) => {
+                                  const n = d.scenes
+                                    .find((s) => s.id === scene.id)
+                                    ?.npcs.find((x) => x.id === selectedNpc.id);
+                                  if (n?.behavior) n.behavior.moveAnimation = val;
+                                });
+                              }}
+                              className="w-full rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-mono text-stone-100"
+                            />
+                          </label>
+                          <label className="space-y-0.5 text-stone-400">
+                            <span>{tr('到达动作')}</span>
+                            <input
+                              value={selectedNpc.behavior.arriveAnimation ?? ''}
+                              placeholder={selectedNpc.idleAnimation || 'idle'}
+                              onChange={(e) => {
+                                const val = e.target.value.trim();
+                                onMutateMod((d) => {
+                                  const n = d.scenes
+                                    .find((s) => s.id === scene.id)
+                                    ?.npcs.find((x) => x.id === selectedNpc.id);
+                                  if (n?.behavior) {
+                                    if (val) n.behavior.arriveAnimation = val;
+                                    else delete n.behavior.arriveAnimation;
+                                  }
+                                });
+                              }}
+                              className="w-full rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-mono text-stone-100"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <label className="flex cursor-pointer items-center gap-1.5 text-stone-300">
+                            <input
+                              type="checkbox"
+                              checked={selectedNpc.behavior.snapToGround !== false}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                onMutateMod((d) => {
+                                  const n = d.scenes
+                                    .find((s) => s.id === scene.id)
+                                    ?.npcs.find((x) => x.id === selectedNpc.id);
+                                  if (n?.behavior) n.behavior.snapToGround = checked;
+                                });
+                              }}
+                              className="accent-sky-400"
+                            />
+                            {tr('移动时自动贴地')}
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onMutateMod((d) => {
+                                const n = d.scenes
+                                  .find((s) => s.id === scene.id)
+                                  ?.npcs.find((x) => x.id === selectedNpc.id);
+                                if (!n?.behavior) return;
+                                const last = n.behavior.waypoints[n.behavior.waypoints.length - 1];
+                                n.behavior.waypoints = [
+                                  ...n.behavior.waypoints,
+                                  {
+                                    position: last
+                                      ? { x: Number((last.position.x + 2).toFixed(2)), y: last.position.y, z: last.position.z }
+                                      : { x: Number((n.position.x + 3).toFixed(2)), y: n.position.y, z: n.position.z },
+                                    waitSec: 1.5,
+                                  },
+                                ];
+                              });
+                            }}
+                            className="rounded border border-sky-600/60 bg-sky-500/15 px-2 py-0.5 text-sky-200 hover:bg-sky-500/25"
+                          >
+                            + {tr('添加路点')}
+                          </button>
+                        </div>
+                        {selectedNpc.behavior.waypoints.length > 0 && (
+                          <div className="space-y-1.5">
+                            {selectedNpc.behavior.waypoints.map((wp, idx) => (
+                              <div
+                                key={`wp-${idx}`}
+                                className="space-y-1 rounded border border-stone-800 bg-stone-900/70 p-1.5 text-[10px]"
+                              >
+                                <div className="flex items-center justify-between text-stone-400">
+                                  <span className="font-mono font-semibold text-sky-300">
+                                    #{idx + 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onMutateMod((d) => {
+                                        const n = d.scenes
+                                          .find((s) => s.id === scene.id)
+                                          ?.npcs.find((x) => x.id === selectedNpc.id);
+                                        if (!n?.behavior) return;
+                                        n.behavior.waypoints = n.behavior.waypoints.filter((_, i) => i !== idx);
+                                      });
+                                    }}
+                                    className="text-rose-400 hover:text-rose-200"
+                                  >
+                                    {tr('删除')}
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-4 gap-1">
+                                  {(['x', 'y', 'z'] as const).map((axis) => (
+                                    <input
+                                      key={`${idx}-${axis}`}
+                                      type="number"
+                                      step={0.5}
+                                      value={wp.position[axis]}
+                                      onChange={(e) => {
+                                        const v = Number(e.target.value) || 0;
+                                        onMutateMod((d) => {
+                                          const targetWp = d.scenes
+                                            .find((s) => s.id === scene.id)
+                                            ?.npcs.find((x) => x.id === selectedNpc.id)
+                                            ?.behavior?.waypoints[idx];
+                                          if (targetWp) targetWp.position[axis] = v;
+                                        });
+                                      }}
+                                      placeholder={axis.toUpperCase()}
+                                      className="rounded border border-stone-700 bg-stone-950 px-1 py-0.5 font-mono text-stone-100"
+                                    />
+                                  ))}
+                                  <input
+                                    type="number"
+                                    step={0.5}
+                                    min={0}
+                                    value={wp.waitSec ?? 0}
+                                    onChange={(e) => {
+                                      const v = Math.max(0, Number(e.target.value) || 0);
+                                      onMutateMod((d) => {
+                                        const targetWp = d.scenes
+                                          .find((s) => s.id === scene.id)
+                                          ?.npcs.find((x) => x.id === selectedNpc.id)
+                                          ?.behavior?.waypoints[idx];
+                                        if (targetWp) targetWp.waitSec = v;
+                                      });
+                                    }}
+                                    title={tr('停留秒数')}
+                                    placeholder={tr('停留s')}
+                                    className="rounded border border-stone-700 bg-stone-950 px-1 py-0.5 font-mono text-stone-100"
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <label className="flex items-center gap-2 text-stone-300">
                     <input
                       type="checkbox"

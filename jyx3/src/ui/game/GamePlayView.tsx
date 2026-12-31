@@ -899,6 +899,16 @@ export const GamePlayView: React.FC = () => {
         renderer.setCameraFollowTarget(cmd.targetPath);
       } else if (cmd.type === 'switch_anim' && cmd.rolePath !== undefined && cmd.animPath) {
         renderer.switchRoleAnimation(cmd.rolePath, cmd.animPath);
+      } else if (cmd.type === 'npc_behavior' && cmd.npcId && cmd.npcAction) {
+        renderer.runNpcBehaviorCommand({
+          npcId: cmd.npcId,
+          action: cmd.npcAction,
+          position: cmd.npcPos,
+          rotY: cmd.npcRotY,
+          speed: cmd.speed,
+          moveAnimation: cmd.npcMoveAnim,
+          arriveAnimation: cmd.npcArriveAnim,
+        });
       }
     }
     if (maxId > 0) ackCutsceneCommands(maxId);

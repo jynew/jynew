@@ -114,6 +114,70 @@ export function loadJyx2WeaponCatalog(): Promise<Jyx2WeaponCatalog | null> {
   return Promise.all([loadBuiltinWeaponCatalog(), loadModWeaponCatalogFile()]).then(([base]) => withOverlay(base));
 }
 
+/** Loads built-in weapons and merges an explicit MOD overlay (for live Studio previews before saving). */
+export async function getResolvedWeaponCatalogWithOverlay(
+  overlay?: WeaponCatalogOverlay | null
+): Promise<Jyx2WeaponCatalog | null> {
+  const base = await loadBuiltinWeaponCatalog();
+  if (overlay) return mergeWeaponCatalogs(base, overlay);
+  await loadModWeaponCatalogFile();
+  return withOverlay(base);
+}
+
+export interface AttachNodeInfo {
+  name: string;
+  kind: 'bone' | 'empty' | 'mesh';
+  parentName: string;
+  depth: number;
+  recommended: boolean;
+}
+
+const SOCKET_RECOMMEND_EMPTY_RE = /(?:weapon|socket|grip|mount|hand|挂点|武器|sword|blade|knife)/i;
+const SOCKET_HAND_BONE_RE = /(?:hand|wrist|palm|手)/i;
+
+/**
+ * Collects all named bones, empty/helper nodes, and meshes suitable as weapon mount sockets (#1568).
+ */
+export function collectModelAttachNodes(root: THREE.Object3D): AttachNodeInfo[] {
+  const out: AttachNodeInfo[] = [];
+  const seen = new Set<string>();
+  const walk = (node: THREE.Object3D, depth: number) => {
+    if (
+      node.userData?.isJyx2Outline ||
+      node.userData?.isJyx2GhostDepth ||
+      node.userData?.isShadowsOnly ||
+      node.userData?.isJyx2Lightbeam ||
+      node.userData?.jyx3WeaponMount
+    ) {
+      return;
+    }
+    const name = node.name?.trim();
+    if (node !== root && name && !seen.has(name)) {
+      seen.add(name);
+      const isBone = Boolean((node as THREE.Bone).isBone);
+      const isMesh = Boolean((node as THREE.Mesh).isMesh);
+      const kind: AttachNodeInfo['kind'] = isBone ? 'bone' : isMesh ? 'mesh' : 'empty';
+      const isFinger = FINGER_RE.test(name);
+      const recommended =
+        !isFinger &&
+        ((kind === 'bone' && SOCKET_HAND_BONE_RE.test(name)) ||
+          (kind === 'empty' && SOCKET_RECOMMEND_EMPTY_RE.test(name)));
+      out.push({
+        name,
+        kind,
+        parentName: node.parent?.name?.trim() ?? '',
+        depth,
+        recommended,
+      });
+    }
+    for (const child of node.children) {
+      walk(child, node === root ? 0 : depth + 1);
+    }
+  };
+  walk(root, 0);
+  return out;
+}
+
 function loadBuiltinWeaponCatalog(): Promise<Jyx2WeaponCatalog | null> {
   if (cachedCatalog || baseLoaded) return Promise.resolve(cachedCatalog);
   if (!catalogPromise) {
@@ -366,7 +430,7 @@ export function findCharacterBindBone(
  * (e.g., custom MOD characters or JYX2 unarmed bosses taught weapon skills), compensating
  * automatically for `0.01`-scaled QuickRig skeletons vs `1.0`-scaled Mixamo/QuickRig skeletons.
  */
-function buildAutoRightHandMountSpec(
+export function buildAutoRightHandMountSpec(
   bone: THREE.Object3D,
   weaponCode: number,
   catalog: Jyx2WeaponCatalog
@@ -421,6 +485,10 @@ export interface WeaponMountRequestOptions {
   characterId?: string;
   modelUrl?: string;
   category?: SkillCategory;
+  /** Optional explicit mount override for live Studio preview (#1568). */
+  overrideSpec?: Jyx2WeaponMountSpec;
+  /** Optional merged catalog override for live Studio preview (#1568). */
+  overrideCatalog?: Jyx2WeaponCatalog | null;
 }
 
 export interface CharacterWeaponController {
@@ -573,7 +641,10 @@ export function createCharacterWeaponController(
         return;
       }
 
-      const catalog = getCachedJyx2WeaponCatalog() ?? (await loadJyx2WeaponCatalog());
+      const catalog =
+        opts.overrideCatalog !== undefined
+          ? opts.overrideCatalog
+          : (getCachedJyx2WeaponCatalog() ?? (await loadJyx2WeaponCatalog()));
       if (seq !== mountSeq || !catalog) return;
 
       const modelUrl = opts.modelUrl ?? defaultModelUrl;
@@ -583,23 +654,34 @@ export function createCharacterWeaponController(
       const avatarBone = avatarRightHand
         ? findCharacterBindBone(modelRoot, avatarRightHand)
         : null;
-      let resolved = resolveWeaponMountWithSource(catalog, effectiveCode, {
-        roleName: opts.roleName,
-        modelUrl,
-        characterId: opts.characterId,
-      });
 
-      let spec: Jyx2WeaponMountSpec | null = resolved?.spec ?? null;
-      let source: WeaponMountResolutionSource | 'auto' = resolved?.source ?? 'auto';
-      let bindBone =
-        avatarBone && source !== 'byCharacterId'
-          ? avatarBone
-          : spec
-            ? findCharacterBindBone(modelRoot, spec.bindBone)
-            : null;
-      if (avatarBone && source !== 'byCharacterId' && (!spec || !findCharacterBindBone(modelRoot, spec.bindBone))) {
-        spec = buildAutoRightHandMountSpec(avatarBone, effectiveCode, catalog);
-        source = 'auto';
+      let spec: Jyx2WeaponMountSpec | null = null;
+      let source: WeaponMountResolutionSource | 'auto' = 'auto';
+      let bindBone: THREE.Object3D | null = null;
+
+      if (opts.overrideSpec) {
+        spec = opts.overrideSpec;
+        source = 'byCharacterId';
+        bindBone =
+          (spec.bindBone ? findCharacterBindBone(modelRoot, spec.bindBone) : null) ??
+          avatarBone ??
+          findCharacterBindBone(modelRoot);
+      } else {
+        const resolved = resolveWeaponMountWithSource(catalog, effectiveCode, {
+          roleName: opts.roleName,
+          modelUrl,
+          characterId: opts.characterId,
+        });
+        spec = resolved?.spec ?? null;
+        source = resolved?.source ?? 'auto';
+        const explicitNode =
+          spec?.bindBone ? findCharacterBindBone(modelRoot, spec.bindBone) : null;
+        // Preserve explicit bone OR empty-node bindBone when resolved from catalog (#1568).
+        bindBone = explicitNode ?? (avatarBone ?? null);
+        if (avatarBone && !explicitNode && source !== 'byCharacterId') {
+          spec = buildAutoRightHandMountSpec(avatarBone, effectiveCode, catalog);
+          source = 'auto';
+        }
       }
 
       // Reject cross-skeleton-family `byRoleName` matches (e.g. a Mixamo custom model named
@@ -653,7 +735,8 @@ export function createCharacterWeaponController(
         return;
       }
 
-      const cacheKey = `${spec.weaponCode}:${spec.weaponId}:${bindBone.name}`;
+      const meshUrlKey = getWeaponMeshUrl(weaponDef);
+      const cacheKey = `${spec.weaponCode}:${spec.weaponId}:${meshUrlKey}:${bindBone.name}`;
       const existing = cachedInstances.get(cacheKey);
       if (existing) {
         const safeSpec = sanitizeWeaponMountTransform(

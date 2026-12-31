@@ -54,6 +54,10 @@ import { BattleStageRenderer } from './battle/BattleStageRenderer';
 import { createVfxShaderWarmupGroup } from './battle/Jyx2VfxPlayer';
 import { CameraRig, FOLLOW_ORBIT_YAW_SENSITIVITY } from './camera/CameraRig';
 import { loadNativeCharacter } from './character/CharacterAnimator';
+import {
+  NpcBehaviorRunner,
+  type NpcBehaviorMoveCommand,
+} from './character/NpcBehaviorRunner';
 import { loadJyx2MotionBank } from './character/Jyx2MotionBank';
 import { StoryMotion, type TimelineOptions } from './character/StoryMotion';
 import { CharacterController } from './character/CharacterController';
@@ -272,6 +276,7 @@ export class WuxiaEngine {
   private npcHandles: AnimatedCharacterHandle[] = [];
   private figures = new Map<THREE.Object3D, CharacterRig>();
   private npcHandlesById = new Map<string, AnimatedCharacterHandle>();
+  private npcBehaviors = new NpcBehaviorRunner();
 
   private openedChests = new Set<string>();
   private openedChestIds = new Set<string>();
@@ -915,6 +920,42 @@ export class WuxiaEngine {
       return;
     }
     this.story.setController(rolePath, animPath);
+  }
+
+  public runNpcBehaviorCommand(cmd: NpcBehaviorMoveCommand): void {
+    const obj = this.entityObjects.get(`npc:${cmd.npcId}`)?.obj;
+    const handle = this.npcHandlesById.get(cmd.npcId);
+    const npcDef = this.currentSceneDef?.npcs.find((n) => n.id === cmd.npcId);
+    if (cmd.action === 'start') {
+      this.npcBehaviors.start(cmd.npcId, handle);
+    } else if (cmd.action === 'stop') {
+      this.npcBehaviors.stop(cmd.npcId, { obj, handle });
+    } else if (cmd.action === 'pause') {
+      this.npcBehaviors.pause(cmd.npcId);
+    } else if (cmd.action === 'resume') {
+      this.npcBehaviors.resume(cmd.npcId);
+    } else if (cmd.action === 'moveTo' && cmd.position) {
+      this.npcBehaviors.moveTo(cmd.npcId, cmd.position, {
+        rotY: cmd.rotY,
+        speed: cmd.speed,
+        moveAnimation: cmd.moveAnimation,
+        arriveAnimation: cmd.arriveAnimation,
+        obj,
+        handle,
+        baseIdleAnimation: npcDef?.idleAnimation,
+      });
+    }
+  }
+
+  public getNpcPosition(npcId: string): { x: number; y: number; z: number; rotY: number } | null {
+    const obj = this.entityObjects.get(`npc:${npcId}`)?.obj;
+    if (!obj) return null;
+    return {
+      x: obj.position.x,
+      y: obj.position.y,
+      z: obj.position.z,
+      rotY: obj.rotation.y,
+    };
   }
 
   public setCameraFollowTarget(targetPath?: string): void {
@@ -2066,6 +2107,7 @@ export class WuxiaEngine {
     // Entity models are attached to loading placeholders and continue loading in the
     // background. They should not keep the scene curtain up after the scene and player
     // are ready to receive input.
+    this.npcBehaviors.loadSceneNpcs(sceneDef.npcs);
     const entityPending = this.populateSceneEntities(sceneDef, hasRealGlb, mySeq);
 
     void (async () => {
@@ -2661,6 +2703,7 @@ export class WuxiaEngine {
             if (npc.idleAnimation) {
               handle.setIdleAnimation?.(npc.idleAnimation);
             }
+            this.npcBehaviors.syncHandleAnimation(npc.id, handle);
             if (
               this.mode === 'editor' &&
               this.editorSelectedTarget?.kind === 'npc' &&
@@ -3017,6 +3060,7 @@ export class WuxiaEngine {
     this.insideTriggerIds.clear();
     this.npcHandles = [];
     this.npcHandlesById.clear();
+    this.npcBehaviors.clear();
     this.figures.clear();
     this.env.setPropLights([]);
 
@@ -5871,11 +5915,36 @@ export class WuxiaEngine {
         }
         this.activeChestAnims = remaining;
       }
+      if (this.mode === 'explore' && this.currentSceneDef) {
+        const sceneNpcs = this.currentSceneDef.npcs;
+        this.npcBehaviors.update(dt, {
+          isPausedGlobally: this.inputBlocked,
+          getEntityObject: (npcId) => this.entityObjects.get(`npc:${npcId}`)?.obj,
+          getHandle: (npcId) => this.npcHandlesById.get(npcId),
+          sampleGroundY: (x, refY, z) => this.sampleFloorForNav(x, refY, z) ?? refY,
+          onBakedTransformChanged: (npcId, obj) => {
+            const npc = sceneNpcs.find((n) => n.id === npcId);
+            if (!npc?.targetNodePaths?.length || npc.gltfUrl) return;
+            this.applySingleBakedEntityTransform(
+              npc.targetNodePaths,
+              { x: obj.position.x, y: obj.position.y, z: obj.position.z },
+              obj.rotation.y,
+              { x: obj.scale.x, y: obj.scale.y, z: obj.scale.z },
+              npc.bakedOrigin ?? { ...npc.position, rotY: npc.rotY },
+              false
+            );
+          },
+        });
+      }
       const windStrength = this.env.getWindStrength();
       for (const h of this.npcHandles) h.update(dt, windStrength);
       for (const [obj, rig] of this.figures) {
         if (!obj.parent) this.figures.delete(obj);
-        else if (obj.visible) poseFigure(rig, elapsed + obj.id, dt, 0);
+        else if (obj.visible) {
+          const eid = obj.userData?.entityKind === 'npc' ? (obj.userData.entityId as string) : '';
+          const moveSpd = eid && this.mode === 'explore' ? this.npcBehaviors.getMovingSpeed(eid) : 0;
+          poseFigure(rig, elapsed + obj.id, dt, moveSpd);
+        }
       }
 
       if (this.mode === 'explore' && this.currentSceneDef) {

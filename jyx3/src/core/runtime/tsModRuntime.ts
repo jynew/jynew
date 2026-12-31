@@ -883,6 +883,19 @@ export class TsModRuntime implements CoreHookInvoker {
             sceneId !== undefined ? String(sceneId) : undefined
           );
         },
+        startNpcBehavior: (npcId) => {
+          const id = String(npcId ?? '').trim();
+          if (id) this.adapter.startNpcBehavior?.(id);
+        },
+        stopNpcBehavior: (npcId) => {
+          const id = String(npcId ?? '').trim();
+          if (id) this.adapter.stopNpcBehavior?.(id);
+        },
+        moveNpcTo: (npcId, pos, opts) => {
+          const id = String(npcId ?? '').trim();
+          if (!id || !pos || typeof pos !== 'object') return;
+          this.adapter.moveNpcTo?.(id, { x: Number(pos.x) || 0, y: Number(pos.y) || 0, z: Number(pos.z) || 0 }, opts);
+        },
       },
       battle: {
         isActive: () => {

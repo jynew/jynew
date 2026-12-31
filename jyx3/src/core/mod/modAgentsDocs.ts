@@ -262,7 +262,7 @@ function formatEventGraphSection(ctx: AiModContextSnapshot): string {
 
 Use EventGraphs for structured visual/JSON quests that work with arbitrary string IDs (and can be edited visually in the JYX3 Event Graph editor). Every EventGraph MUST have a \`"start"\` node (or starts at \`nodes[0]\`) and executes up to 500 steps max (guard against infinite loops).
 
-### 5.1 All 21 \`EventNodeType\` Specifications
+### 5.1 All 22 \`EventNodeType\` Specifications
 | \`type\` | Required / Optional \`data\` Fields | Routing (\`next\` / \`outputs\` / \`choices\`) |
 | :--- | :--- | :--- |
 | \`start\` | \`{}\` | \`next\` (or \`outputs.next\`) |
@@ -284,6 +284,7 @@ Use EventGraphs for structured visual/JSON quests that work with arbitrary strin
 | \`openShop\` | \`shopId\` (must exist in \`data/shops.json\`) | \`next\` |
 | \`teleport\` | \`sceneId\` (must exist), \`x\`, \`y\`, \`z\`, \`rotY?\` | \`next\` |
 | \`setEntityVisible\` | \`entityId\` (NPC/chest ID), \`visible\` (\`boolean\`) | \`next\` |
+| \`npcBehavior\` | \`npcId\`, \`action\` (\`"start"\` \| \`"stop"\` \| \`"pause"\` \| \`"resume"\` \| \`"moveTo"\`), \`x?\`, \`y?\`, \`z?\`, \`rotY?\`, \`speed?\`, \`moveAnimation?\`, \`arriveAnimation?\` | \`next\` |
 | \`playAudio\` | \`kind\` (\`"bgm"\` \| \`"sfx"\`), \`id\` | \`next\` |
 | \`endGame\` | \`title\`, \`summary\`, \`endingKind\` (\`"good"\` \| \`"neutral"\` \| \`"bad"\`) | Terminates event |
 

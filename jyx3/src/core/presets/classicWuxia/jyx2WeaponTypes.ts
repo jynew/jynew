@@ -348,3 +348,59 @@ export function resolveWeaponMountFromCatalog(
 ): Jyx2WeaponMountSpec | null {
   return resolveWeaponMountWithSource(catalog, weaponCode, opts)?.spec ?? null;
 }
+
+/** Converts intrinsic XYZ Euler angles in degrees into a unit quaternion `[x, y, z, w]` (#1568). */
+export function eulerDegToQuat(
+  rxDeg: number,
+  ryDeg: number,
+  rzDeg: number
+): [number, number, number, number] {
+  const d2r = Math.PI / 180;
+  const hx = rxDeg * d2r * 0.5;
+  const hy = ryDeg * d2r * 0.5;
+  const hz = rzDeg * d2r * 0.5;
+  const cx = Math.cos(hx);
+  const sx = Math.sin(hx);
+  const cy = Math.cos(hy);
+  const sy = Math.sin(hy);
+  const cz = Math.cos(hz);
+  const sz = Math.sin(hz);
+  // Intrinsic XYZ: qx * qy * qz
+  const x = sx * cy * cz + cx * sy * sz;
+  const y = cx * sy * cz - sx * cy * sz;
+  const z = cx * cy * sz + sx * sy * cz;
+  const w = cx * cy * cz - sx * sy * sz;
+  const len = Math.hypot(x, y, z, w) || 1;
+  return [
+    Math.round((x / len) * 1e6) / 1e6,
+    Math.round((y / len) * 1e6) / 1e6,
+    Math.round((z / len) * 1e6) / 1e6,
+    Math.round((w / len) * 1e6) / 1e6,
+  ];
+}
+
+/** Converts a quaternion `[x, y, z, w]` into intrinsic XYZ Euler degrees rounded to 0.1° (#1568). */
+export function quatToEulerDeg(
+  q: readonly [number, number, number, number]
+): [number, number, number] {
+  const len = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  const x = q[0] / len;
+  const y = q[1] / len;
+  const z = q[2] / len;
+  const w = q[3] / len;
+
+  const sinY = Math.max(-1, Math.min(1, 2 * (w * y + x * z)));
+  const ry = Math.asin(sinY);
+  let rx = 0;
+  let rz = 0;
+  if (Math.abs(sinY) < 0.99999) {
+    rx = Math.atan2(2 * (w * x - y * z), 1 - 2 * (x * x + y * y));
+    rz = Math.atan2(2 * (w * z - x * y), 1 - 2 * (y * y + z * z));
+  } else {
+    rx = Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + z * z));
+    rz = 0;
+  }
+  const r2d = 180 / Math.PI;
+  const round1 = (v: number) => Math.round(v * r2d * 10) / 10;
+  return [round1(rx), round1(ry), round1(rz)];
+}

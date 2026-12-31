@@ -48,6 +48,14 @@ import type {
 } from '../../core/schema/modSchema';
 import { loadAndAdaptCustomClip } from '../../engine/character/CustomClipLibrary';
 import {
+  collectModelAttachNodes,
+  createCharacterWeaponController,
+  getResolvedWeaponCatalogWithOverlay,
+  type AttachNodeInfo,
+  type CharacterWeaponController,
+} from '../../engine/character/WeaponMountManager';
+import type { Jyx2WeaponMountSpec, WeaponCatalogOverlay } from '../../core/presets/classicWuxia/jyx2WeaponTypes';
+import {
   DONOR_RIG_NAME,
   applyCalibratedTPoseToObject,
   captureRestPose,
@@ -318,6 +326,15 @@ export const Model3DInteractivePreview: React.FC<{
   previewBuiltInClipId?: number | null;
   previewCustomClip?: CustomAnimationClipDef | null;
   showCalibratedTPose?: boolean;
+  onNodesInspected?: (nodes: AttachNodeInfo[]) => void;
+  weaponPreview?: {
+    weaponCode: number;
+    specOverride?: Jyx2WeaponMountSpec;
+    catalogOverlay?: WeaponCatalogOverlay | null;
+    roleName?: string;
+    characterId?: string;
+    showSocketAxes?: boolean;
+  } | null;
 }> = ({
   url,
   modelStyle = 'hero',
@@ -333,10 +350,16 @@ export const Model3DInteractivePreview: React.FC<{
   previewBuiltInClipId,
   previewCustomClip,
   showCalibratedTPose,
+  onNodesInspected,
+  weaponPreview,
 }) => {
   useLocale();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
+  const weaponCtrlRef = useRef<CharacterWeaponController | null>(null);
+  const socketAxesRef = useRef<THREE.AxesHelper | null>(null);
+  const onNodesInspectedRef = useRef(onNodesInspected);
+  onNodesInspectedRef.current = onNodesInspected;
   const actionsRef = useRef<Array<{ name: string; action: THREE.AnimationAction }>>([]);
   const retargetActionRef = useRef<THREE.AnimationAction | null>(null);
   const restPoseRef = useRef<CapturedRestPose | null>(null);
@@ -559,6 +582,10 @@ export const Model3DInteractivePreview: React.FC<{
           bodyColliders: detectCandidateBodyColliders(root),
         });
       }
+      if (onNodesInspectedRef.current) {
+        onNodesInspectedRef.current(collectModelAttachNodes(root));
+      }
+      weaponCtrlRef.current = createCharacterWeaponController(root, url);
       setModelReadyTick((n) => n + 1);
       setLoading(false);
     };
@@ -756,6 +783,46 @@ export const Model3DInteractivePreview: React.FC<{
       resume?.action.reset().play();
     }
   }, [avatarConfig, previewBuiltInClipId, previewCustomClip, showCalibratedTPose, modelReadyTick]);
+
+  useEffect(() => {
+    const clearAxes = () => {
+      if (socketAxesRef.current) {
+        socketAxesRef.current.parent?.remove(socketAxesRef.current);
+        socketAxesRef.current.dispose();
+        socketAxesRef.current = null;
+      }
+    };
+    const ctrl = weaponCtrlRef.current;
+    if (!ctrl || !weaponPreview || weaponPreview.weaponCode <= 0) {
+      clearAxes();
+      ctrl?.unmountWeapon();
+      return;
+    }
+    let cancelled = false;
+    void getResolvedWeaponCatalogWithOverlay(weaponPreview.catalogOverlay).then(async (cat) => {
+      if (cancelled || !cat || weaponCtrlRef.current !== ctrl) return;
+      await ctrl.mountWeapon(weaponPreview.weaponCode, {
+        roleName: weaponPreview.roleName,
+        characterId: weaponPreview.characterId,
+        modelUrl: url,
+        overrideSpec: weaponPreview.specOverride,
+        overrideCatalog: cat,
+      });
+      if (cancelled) return;
+      clearAxes();
+      const mounted = ctrl.getCurrentWeaponObject();
+      if (weaponPreview.showSocketAxes && mounted?.parent) {
+        const axes = new THREE.AxesHelper(0.28);
+        axes.name = '__jyx3_preview_socket_axes';
+        mounted.parent.add(axes);
+        socketAxesRef.current = axes;
+      }
+    });
+    return () => {
+      cancelled = true;
+      clearAxes();
+    };
+  }, [weaponPreview, modelReadyTick, url]);
 
   return (
     <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-950">

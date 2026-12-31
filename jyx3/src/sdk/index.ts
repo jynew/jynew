@@ -115,6 +115,16 @@ export interface Jyx3StateSdk {
    * (defaults to the current scene), persisted in save state (`sceneObjectStates`).
    */
   setSceneObjectVisible: (objPath: string, visible: boolean, sceneId?: string | number) => void;
+  /** Starts an NPC's configured `behavior` script (`SceneNpc.behavior`) in the current scene. */
+  startNpcBehavior: (npcId: string) => void;
+  /** Stops an NPC's active behavior script and returns it to its idle animation. */
+  stopNpcBehavior: (npcId: string) => void;
+  /** Smoothly moves an NPC to a world position with optional turn angle, speed, and animations. */
+  moveNpcTo: (
+    npcId: string,
+    pos: { x: number; y: number; z: number },
+    opts?: { rotY?: number; speed?: number; moveAnimation?: string; arriveAnimation?: string }
+  ) => void;
 }
 
 export interface Jyx3BattleSdk {

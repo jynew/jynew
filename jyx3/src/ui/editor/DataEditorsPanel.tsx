@@ -53,6 +53,11 @@ import { DockWorkspace } from './DockWorkspace';
 import { CustomClipLibraryModal } from './CustomClipLibraryModal';
 import { ModelSelectorField } from './ModelAssetLibrary';
 import { SkillMotionBindingSection } from './SkillMotionBindingSection';
+import {
+  WeaponMountEditorSection,
+  type WeaponPreviewState,
+} from './WeaponMountEditorSection';
+import type { AttachNodeInfo } from '../../engine/character/WeaponMountManager';
 import { t as tr } from '../../core/i18n';
 import { resolveModRules } from '../../core/rules/modRules';
 import { useLocale } from '../common/useI18n';
@@ -164,6 +169,11 @@ export const CharactersEditor: React.FC = () => {
   const [selectedClipOverride, setSelectedClipOverride] = useState('');
   const [previewCustomClip, setPreviewCustomClip] = useState<CustomAnimationClipDef | null>(null);
   const [clipLibraryOpen, setClipLibraryOpen] = useState(false);
+  const [inspectedNodes, setInspectedNodes] = useState<{ url: string; nodes: AttachNodeInfo[] }>({
+    url: '',
+    nodes: [],
+  });
+  const [weaponPreview, setWeaponPreview] = useState<WeaponPreviewState | null>(null);
   const [newSkillBindId, setNewSkillBindId] = useState('');
   const [previewBuiltInClipId, setPreviewBuiltInClipId] = useState<number | null>(null);
   const [showCalibratedTPose, setShowCalibratedTPose] = useState(false);
@@ -412,6 +422,10 @@ export const CharactersEditor: React.FC = () => {
                 onClipsInspected={(clips) => {
                   setInspectedClips({ url: modelUrlKey, clips });
                 }}
+                onNodesInspected={(nodes) => {
+                  setInspectedNodes({ url: modelUrlKey, nodes });
+                }}
+                weaponPreview={weaponPreview}
                 selectedClipOverride={selectedClipOverride}
                 avatarConfig={humanoidAvatar}
                 previewBuiltInClipId={previewBuiltInClipId}
@@ -1761,6 +1775,13 @@ export const CharactersEditor: React.FC = () => {
               )}
             </div>
           )}
+
+          {/* Weapon Mount Preview, Empty/Bone Socket Picker & Catalog UI (#1568) */}
+          <WeaponMountEditorSection
+            character={ch}
+            attachNodes={inspectedNodes.url === modelUrlKey ? inspectedNodes.nodes : []}
+            onPreviewChange={setWeaponPreview}
+          />
 
           {/* Full Attribute Grid */}
           <div className="space-y-3 rounded-2xl border border-stone-800 bg-stone-900 p-4">

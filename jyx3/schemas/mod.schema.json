@@ -1638,6 +1638,93 @@
                 "idleAnimation": {
                   "type": "string"
                 },
+                "behavior": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "trigger": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "event"
+                      ],
+                      "default": "auto"
+                    },
+                    "loop": {
+                      "type": "string",
+                      "enum": [
+                        "once",
+                        "loop",
+                        "pingpong"
+                      ],
+                      "default": "once"
+                    },
+                    "speed": {
+                      "type": "number",
+                      "default": 2.2
+                    },
+                    "turnSpeed": {
+                      "type": "number"
+                    },
+                    "moveAnimation": {
+                      "type": "string",
+                      "default": "walk"
+                    },
+                    "arriveAnimation": {
+                      "type": "string"
+                    },
+                    "snapToGround": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "waypoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "position": {
+                            "type": "object",
+                            "properties": {
+                              "x": {
+                                "type": "number"
+                              },
+                              "y": {
+                                "type": "number"
+                              },
+                              "z": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "x",
+                              "y",
+                              "z"
+                            ]
+                          },
+                          "rotY": {
+                            "type": "number"
+                          },
+                          "waitSec": {
+                            "type": "number"
+                          },
+                          "moveAnimation": {
+                            "type": "string"
+                          },
+                          "arriveAnimation": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "position"
+                        ]
+                      },
+                      "default": []
+                    }
+                  }
+                },
                 "bakedOrigin": {
                   "type": "object",
                   "properties": {
@@ -2931,6 +3018,7 @@
                     "openShop",
                     "teleport",
                     "setEntityVisible",
+                    "npcBehavior",
                     "playAudio",
                     "endGame"
                   ]
