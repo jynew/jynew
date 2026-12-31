@@ -57,7 +57,7 @@ import {
   getModAssetBlob,
   isTauriRuntime,
   listHiddenLocalProjectPaths,
-  listModAssetBlobs,
+  iterateModAssetBlobs,
   listModAssetKeys,
   listModSources,
   listRecentLocalProjectPaths,
@@ -3315,9 +3315,8 @@ export async function migrateStagedAssetsToBinding(
   binding: LocalProjectBinding
 ): Promise<void> {
   if (binding.backend === 'browser-idb') return;
-  const staged = await listModAssetBlobs(modId);
-  if (staged.length === 0) return;
-  for (const item of staged) {
+  let moved = 0;
+  await iterateModAssetBlobs(modId, async (item) => {
     await writeBinaryAssetToTarget(
       binding,
       modId,
@@ -3326,7 +3325,9 @@ export async function migrateStagedAssetsToBinding(
       item.mimeType || guessAssetMimeType(item.relPath)
     );
     await deleteModAssetBlob(modId, item.relPath);
-  }
+    moved++;
+  });
+  if (moved === 0) return;
   clearAssetBlobUrlCache();
   invalidateRegisteredAssetCaches();
 }

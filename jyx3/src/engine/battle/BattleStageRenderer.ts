@@ -620,7 +620,7 @@ export class BattleStageRenderer {
     try {
       const [gltf, meta] = await Promise.all([
         loadSceneGlb(gltfUrl),
-        metaUrl ? fetchSceneMeta(metaUrl) : Promise.resolve(null),
+        metaUrl ? fetchSceneMeta(metaUrl).catch(() => null) : Promise.resolve(null),
       ]);
       if (this.loadSeq !== seq) {
         disposeObjectSubtree(gltf.scene);

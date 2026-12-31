@@ -414,7 +414,17 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
         await prepared.commit(modPkg.meta.id);
         committed = true;
         await saveCustomMod(modPkg);
-        pushToast(t('已导入【{name}】到本地工程工作区', { name: modPkg.meta.name }), 'success');
+        if (prepared.rejected && prepared.rejected.length > 0) {
+          pushToast(
+            t('已导入【{name}】，但有 {count} 个资源写入失败（可能空间不足）', {
+              name: modPkg.meta.name,
+              count: prepared.rejected.length,
+            }),
+            'warn'
+          );
+        } else {
+          pushToast(t('已导入【{name}】到本地工程工作区', { name: modPkg.meta.name }), 'success');
+        }
         setView('list');
         return;
       }

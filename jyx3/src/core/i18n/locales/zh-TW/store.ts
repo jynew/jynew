@@ -440,6 +440,7 @@ const messages: TranslationCatalog = {
   "已导出 {name}": "已匯出 {name}",
   "已导入 {added} 个数据源": "已匯入 {added} 個資料來源",
   "已导入【{name}】到本地工程工作区": "已匯入【{name}】至本地專案工作區",
+  "已导入【{name}】，但有 {count} 个资源写入失败（可能空间不足）": "已匯入【{name}】，但有 {count} 個資源寫入失敗（可能空間不足）",
   "已导入并拆分为本地工程【{name}】": "已匯入並拆分為本地專案【{name}】",
   "已导入数据源【{sourceName}】": "已匯入資料來源【{sourceName}】",
   "已订阅": "已訂閱",

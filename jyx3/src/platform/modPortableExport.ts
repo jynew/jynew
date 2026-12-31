@@ -73,6 +73,52 @@ function gltfDependencyPaths(gltfText: string, gltfPath: string): string[] {
   }
 }
 
+const SKYBOX_FACE_NAMES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
+
+/**
+ * Returns additional sidecar / referenced asset paths discovered from a scene `.glb` or `.meta.json`
+ * so `.jyx3mod.json` exports include dynamically loaded battle maps' metadata, terrain splats, and skyboxes.
+ */
+export function collectSceneSidecarCandidates(
+  relPath: string,
+  bytes?: Uint8Array
+): { optional: string[] } {
+  const lower = relPath.toLowerCase();
+  const optional: string[] = [];
+  const pushUnique = (raw?: string) => {
+    if (!raw || typeof raw !== 'string') return;
+    const clean = raw.replace(/\\/g, '/').replace(/^\/+/, '').split(/[?#]/)[0];
+    if (!clean || /^https?:\/\//i.test(clean) || /^data:/i.test(clean)) return;
+    if (!optional.includes(clean)) optional.push(clean);
+  };
+
+  if (lower.endsWith('.glb')) {
+    const base = relPath.slice(0, -4);
+    pushUnique(`${base}.meta.json`);
+    pushUnique(`${base}.terrain-v1.bin`);
+  } else if (lower.endsWith('.meta.json') && bytes) {
+    try {
+      const meta = JSON.parse(new TextDecoder().decode(bytes)) as {
+        terrainSplat?: { splatUrls?: string[]; layers?: Array<{ url?: string }> };
+        skybox?: { baseUrl?: string; ext?: string } | null;
+      };
+      for (const u of meta.terrainSplat?.splatUrls ?? []) pushUnique(u);
+      for (const layer of meta.terrainSplat?.layers ?? []) pushUnique(layer?.url);
+      if (meta.skybox?.baseUrl) {
+        const ext = meta.skybox.ext ? (meta.skybox.ext.startsWith('.') ? meta.skybox.ext : `.${meta.skybox.ext}`) : '.png';
+        const base = meta.skybox.baseUrl.replace(/\/+$/, '');
+        for (const f of SKYBOX_FACE_NAMES) {
+          pushUnique(`${base}_${f}${ext}`);
+          pushUnique(`${base}/${f}${ext}`);
+        }
+      }
+    } catch {
+      // ignore malformed meta json
+    }
+  }
+  return { optional };
+}
+
 /** Builds a self-contained package in memory (kept for tests & small packages). */
 export async function buildPortableModPackage(
   mod: ModPackage,
@@ -84,6 +130,7 @@ export async function buildPortableModPackage(
   const seen = new Set(queue);
   const bundled: Record<string, string> = {};
   const missing: string[] = [];
+  const optionalSet = new Set<string>();
   let totalBytes = 0;
   let done = 0;
 
@@ -93,7 +140,7 @@ export async function buildPortableModPackage(
     const hit = await readLocalProjectAssetBytes(binding, mod.meta.id, rel);
     done++;
     if (!hit) {
-      missing.push(rel);
+      if (!optionalSet.has(rel)) missing.push(rel);
       continue;
     }
     const bytes = new Uint8Array(hit.buffer);
@@ -103,6 +150,14 @@ export async function buildPortableModPackage(
       for (const dep of gltfDependencyPaths(new TextDecoder().decode(bytes), rel)) {
         if (!seen.has(dep)) {
           seen.add(dep);
+          queue.push(dep);
+        }
+      }
+    } else {
+      for (const dep of collectSceneSidecarCandidates(rel, bytes).optional) {
+        if (!seen.has(dep)) {
+          seen.add(dep);
+          optionalSet.add(dep);
           queue.push(dep);
         }
       }
@@ -195,6 +250,7 @@ export async function downloadPortableMod(
         try {
           const queue = [...assetPaths];
           const seen = new Set(queue);
+          const optionalSet = new Set<string>();
           const missing: string[] = [];
           let done = 0;
           while (queue.length > 0) {
@@ -203,7 +259,7 @@ export async function downloadPortableMod(
             const hit = await readLocalProjectAssetBytes(binding, mod.meta.id, rel);
             done++;
             if (!hit) {
-              missing.push(rel);
+              if (!optionalSet.has(rel)) missing.push(rel);
               continue;
             }
             const bytes = new Uint8Array(hit.buffer);
@@ -217,6 +273,14 @@ export async function downloadPortableMod(
               for (const dep of gltfDependencyPaths(new TextDecoder().decode(bytes), rel)) {
                 if (!seen.has(dep)) {
                   seen.add(dep);
+                  queue.push(dep);
+                }
+              }
+            } else {
+              for (const dep of collectSceneSidecarCandidates(rel, bytes).optional) {
+                if (!seen.has(dep)) {
+                  seen.add(dep);
+                  optionalSet.add(dep);
                   queue.push(dep);
                 }
               }
@@ -288,13 +352,14 @@ export async function downloadPortableMod(
     let totalBytes = 0;
     let done = 0;
 
+    const optionalSet = new Set<string>();
     while (queue.length > 0) {
       const rel = queue.shift()!;
       onProgress?.(done, done + queue.length + 1);
       const hit = await readLocalProjectAssetBytes(binding, mod.meta.id, rel);
       done++;
       if (!hit) {
-        missing.push(rel);
+        if (!optionalSet.has(rel)) missing.push(rel);
         continue;
       }
       const bytes = new Uint8Array(hit.buffer);
@@ -307,6 +372,14 @@ export async function downloadPortableMod(
         for (const dep of gltfDependencyPaths(new TextDecoder().decode(bytes), rel)) {
           if (!seen.has(dep)) {
             seen.add(dep);
+            queue.push(dep);
+          }
+        }
+      } else {
+        for (const dep of collectSceneSidecarCandidates(rel, bytes).optional) {
+          if (!seen.has(dep)) {
+            seen.add(dep);
+            optionalSet.add(dep);
             queue.push(dep);
           }
         }

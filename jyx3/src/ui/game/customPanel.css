@@ -26,7 +26,7 @@
 .ink-cp {
   position: relative;
   width: 100%;
-  max-height: min(92cqh, 92vh);
+  max-height: 94cqh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -44,13 +44,13 @@
   max-width: 980px;
 }
 .ink-cp--xl {
-  max-width: min(96vw, 1260px);
+  max-width: min(98cqw, 1260px);
 }
 .ink-cp--full {
-  width: min(96vw, 96cqw);
+  width: 96cqw;
   max-width: none;
-  height: min(94vh, 94cqh);
-  max-height: min(94vh, 94cqh);
+  height: 94cqh;
+  max-height: 94cqh;
 }
 .ink-cp--full .cp-body {
   display: flex;
@@ -151,8 +151,8 @@
   position: absolute;
   left: 50%;
   top: 52%;
-  width: min(680px, 84vw);
-  height: min(680px, 84vw);
+  width: min(680px, 84cqw);
+  height: min(680px, 84cqw);
   transform: translate(-50%, -50%);
   opacity: 0.2;
   color: #e5be70;
@@ -160,8 +160,8 @@
 }
 
 .cp-ritual-ring--inner {
-  width: min(460px, 60vw);
-  height: min(460px, 60vw);
+  width: min(460px, 60cqw);
+  height: min(460px, 60cqw);
   opacity: 0.14;
   animation: cp-ring-spin-rev 38s linear infinite;
 }
@@ -170,7 +170,7 @@
   position: absolute;
   left: 50%;
   top: 48%;
-  width: min(760px, 90vw);
+  width: min(760px, 90cqw);
   height: 360px;
   transform: translate(-50%, -50%);
   background: radial-gradient(ellipse at center, rgba(217, 157, 59, 0.16) 0%, rgba(155, 49, 35, 0.07) 44%, transparent 72%);
@@ -1433,12 +1433,12 @@
 }
 
 /* Keep four choices in one row on wide screens and in pairs on tablets. */
-@media (min-width: 721px) {
+@container game (min-width: 721px) {
   .cp-draft-grid:has(> .cp-draft-slot:nth-child(4):last-child) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (min-width: 1000px) {
+@container game (min-width: 1000px) {
   .ink-cp--xl .cp-draft-grid:has(> .cp-draft-slot:nth-child(4):last-child) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 14px;
@@ -2166,7 +2166,7 @@
 }
 
 /* ---------- Responsive Layouts ---------- */
-@media (max-width: 960px) {
+@container game (max-width: 960px) {
   .cp-cards--3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2175,54 +2175,183 @@
   }
 }
 
-@media (max-width: 720px) {
+@container game (max-width: 720px) {
   .cp-cards--2,
   .cp-cards--3 {
     grid-template-columns: 1fr;
-  }
-  .cp-draft-grid {
-    grid-template-columns: 1fr;
-    max-width: 340px;
   }
   .cp-head,
   .cp-tabs,
   .cp-body,
   .cp-footer {
-    padding-inline: 14px;
+    padding-inline: 12px;
+  }
+}
+
+/* Keep 3-card draft horizontal on all phone landscape & sideways widths (>= 520px). */
+@container game (max-width: 519px) {
+  .cp-draft-grid {
+    grid-template-columns: 1fr;
+    max-width: 340px;
   }
 }
 
 @container game (max-height: 540px) {
   .ink-cp-backdrop {
-    padding: 6px;
+    padding: 4px max(6px, var(--safe-r)) 4px max(6px, var(--safe-l));
+  }
+  .ink-cp {
+    max-height: 98cqh;
   }
   .cp-head {
-    padding: 8px 14px;
+    padding: 6px 12px;
+    gap: 6px 12px;
+    flex-wrap: nowrap;
+  }
+  .cp-head-title-group {
+    gap: 8px;
+  }
+  .cp-head-text h2 {
+    font-size: 16px;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cp-head-right {
+    flex-wrap: nowrap;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .cp-plaque {
+    padding: 2px 7px;
+    gap: 4px;
+    font-size: 11px;
   }
   .cp-body {
-    padding: 10px 14px;
-    gap: 10px;
+    padding: 6px 12px;
+    gap: 6px;
   }
   .cp-footer {
-    padding: 8px 14px;
+    padding: 5px 12px;
+    gap: 6px 10px;
+    flex-wrap: nowrap;
+  }
+  .cp-draft-stage {
+    gap: 6px;
+  }
+  .cp-draft-header {
+    gap: 2px;
+  }
+  .cp-draft-prompt {
+    font-size: 13px;
+    margin: 0;
+  }
+  .cp-draft-grid {
+    gap: 8px;
+    padding: 2px 0;
   }
   .cp-draft-slot,
   .cp-draft-tilt,
   .cp-draft-card-3d {
-    min-height: 310px;
+    min-height: clamp(195px, 56cqh, 250px);
+  }
+  .cp-draft-face {
+    padding: 8px 9px;
+    gap: 4px;
   }
   .cp-draft-art-stage {
-    height: 76px;
+    height: 44px;
   }
   .cp-draft-art-ring {
-    width: 60px;
-    height: 60px;
+    width: 40px;
+    height: 40px;
   }
   .cp-draft-glyph {
-    font-size: 30px;
+    font-size: 20px;
   }
   .cp-draft-title {
-    font-size: 17px;
+    font-size: 14px;
+    line-height: 1.2;
+  }
+  .cp-draft-sub {
+    font-size: 11px;
+  }
+  .cp-draft-highlight {
+    font-size: 11px;
+    padding: 2px 6px;
+  }
+  .cp-draft-desc {
+    min-height: 0;
+    font-size: 11px;
+    line-height: 1.3;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+  }
+  .cp-draft-cta {
+    min-height: 28px;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  .cp-draft-back-ring {
+    width: 64px;
+    height: 64px;
+  }
+  .cp-draft-back-title {
+    font-size: 18px;
+  }
+}
+
+@container game (max-height: 460px) {
+  .cp-head {
+    padding: 4px 10px;
+  }
+  .cp-head-text h2 {
+    font-size: 15px;
+  }
+  .cp-head-sub,
+  .cp-footer-hint,
+  .cp-draft-hint,
+  .cp-draft-flavor {
+    display: none;
+  }
+  .cp-body {
+    padding: 4px 10px;
+    gap: 4px;
+  }
+  .cp-footer {
+    padding: 4px 10px;
+  }
+  .cp-draft-prompt {
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cp-draft-slot,
+  .cp-draft-tilt,
+  .cp-draft-card-3d {
+    min-height: clamp(190px, 58cqh, 232px);
+  }
+  .cp-draft-art-stage {
+    height: 36px;
+  }
+  .cp-draft-art-ring {
+    width: 34px;
+    height: 34px;
+  }
+  .cp-draft-glyph {
+    font-size: 18px;
+  }
+  .cp-draft-tags {
+    gap: 3px;
+  }
+  .cp-draft-cta {
+    min-height: 26px;
+    padding: 3px 6px;
+    font-size: 11.5px;
   }
 }
 
@@ -2372,7 +2501,7 @@
   align-items: stretch;
 }
 
-@media (max-width: 720px) {
+@container game (max-width: 720px) {
   .cp-image-stage--split,
   .cp-image-stage--flex.cp-image-stage--split {
     grid-template-columns: minmax(0, 1fr);
@@ -2546,8 +2675,8 @@
 }
 
 .cp-image-lightbox-img {
-  max-width: 96vw;
-  max-height: 94vh;
+  max-width: 96cqw;
+  max-height: 94cqh;
   margin: auto;
   object-fit: contain;
   border-radius: 6px;

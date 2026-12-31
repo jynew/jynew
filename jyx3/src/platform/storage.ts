@@ -122,14 +122,22 @@ async function idbPut<T>(storeName: string, key: string, value: T): Promise<bool
   const db = await openWorkspaceDb();
   if (!db) return false;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
     try {
       const tx = db.transaction(storeName, 'readwrite');
       const store = tx.objectStore(storeName);
       const req = store.put(value, key);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => resolve(false);
+      req.onerror = () => finish(false);
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
     } catch {
-      resolve(false);
+      finish(false);
     }
   });
 }
@@ -355,19 +363,121 @@ export async function getModAssetBlob(
   return idbGet<StoredModAssetBlob>(STORE_MOD_ASSETS, makeAssetBlobKey(modId, relPath));
 }
 
+function makeModAssetRange(modId: string): IDBKeyRange | null {
+  if (typeof IDBKeyRange === 'undefined') return null;
+  const prefix = `${modId}::`;
+  return IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+}
+
+async function listRawModAssetKeys(modId: string): Promise<string[]> {
+  const db = await openWorkspaceDb();
+  if (!db) return [];
+  const range = makeModAssetRange(modId);
+  const prefix = `${modId}::`;
+  return new Promise((resolve) => {
+    const keys: string[] = [];
+    try {
+      const tx = db.transaction(STORE_MOD_ASSETS, 'readonly');
+      const store = tx.objectStore(STORE_MOD_ASSETS);
+      const req = range ? store.openKeyCursor(range) : store.openKeyCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve(keys);
+          return;
+        }
+        const k = String(cursor.key);
+        if (k.startsWith(prefix)) keys.push(k);
+        cursor.continue();
+      };
+      req.onerror = () => resolve(keys);
+    } catch {
+      resolve(keys);
+    }
+  });
+}
+
+export async function iterateModAssetBlobs(
+  modId: string,
+  visitor: (entry: StoredModAssetBlob) => Promise<void> | void
+): Promise<number> {
+  const keys = await listRawModAssetKeys(modId);
+  let count = 0;
+  for (const key of keys) {
+    const entry = await idbGet<StoredModAssetBlob>(STORE_MOD_ASSETS, key);
+    if (!entry || entry.modId !== modId) continue;
+    await visitor(entry);
+    count++;
+  }
+  return count;
+}
+
 export async function listModAssetBlobs(modId: string): Promise<StoredModAssetBlob[]> {
-  const all = await idbGetAll<StoredModAssetBlob>(STORE_MOD_ASSETS);
-  return all.filter((entry) => entry && entry.modId === modId);
+  const list: StoredModAssetBlob[] = [];
+  await iterateModAssetBlobs(modId, (entry) => {
+    list.push(entry);
+  });
+  return list;
 }
 
 export async function listModAssetKeys(modId: string): Promise<Array<{ path: string; sizeBytes: number }>> {
-  const list = await listModAssetBlobs(modId);
-  return list
-    .map((entry) => ({
-      path: entry.relPath,
-      sizeBytes: entry.buffer?.byteLength ?? 0,
-    }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+  const db = await openWorkspaceDb();
+  if (!db) return [];
+  const range = makeModAssetRange(modId);
+  const prefix = `${modId}::`;
+  return new Promise((resolve) => {
+    const out: Array<{ path: string; sizeBytes: number }> = [];
+    try {
+      const tx = db.transaction(STORE_MOD_ASSETS, 'readonly');
+      const store = tx.objectStore(STORE_MOD_ASSETS);
+      const req = range ? store.openCursor(range) : store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve(out.sort((a, b) => a.path.localeCompare(b.path)));
+          return;
+        }
+        const k = String(cursor.key);
+        if (k.startsWith(prefix)) {
+          const entry = cursor.value as StoredModAssetBlob | undefined;
+          if (entry && entry.modId === modId) {
+            out.push({
+              path: entry.relPath,
+              sizeBytes: entry.buffer?.byteLength ?? 0,
+            });
+          }
+        }
+        cursor.continue();
+      };
+      req.onerror = () => resolve(out.sort((a, b) => a.path.localeCompare(b.path)));
+    } catch {
+      resolve(out.sort((a, b) => a.path.localeCompare(b.path)));
+    }
+  });
+}
+
+export async function moveModAssetBlobs(
+  fromModId: string,
+  toModId: string,
+  knownRelPaths?: string[]
+): Promise<{ moved: number; failed: string[] }> {
+  const failed: string[] = [];
+  let moved = 0;
+  const targets = knownRelPaths?.length
+    ? knownRelPaths.map((p) => makeAssetBlobKey(fromModId, p))
+    : await listRawModAssetKeys(fromModId);
+  for (const key of targets) {
+    const entry = await idbGet<StoredModAssetBlob>(STORE_MOD_ASSETS, key);
+    if (!entry || entry.modId !== fromModId) continue;
+    const ok = await saveModAssetBlob(toModId, entry.relPath, entry.buffer, entry.mimeType);
+    if (!ok) {
+      failed.push(entry.relPath);
+      continue;
+    }
+    await idbDelete(STORE_MOD_ASSETS, key);
+    moved++;
+  }
+  return { moved, failed };
 }
 
 export async function deleteModAssetBlob(modId: string, relPath: string): Promise<void> {
@@ -375,9 +485,9 @@ export async function deleteModAssetBlob(modId: string, relPath: string): Promis
 }
 
 export async function deleteModAssetBlobsByModId(modId: string): Promise<void> {
-  const list = await listModAssetBlobs(modId);
-  for (const item of list) {
-    await idbDelete(STORE_MOD_ASSETS, item.key);
+  const keys = await listRawModAssetKeys(modId);
+  for (const key of keys) {
+    await idbDelete(STORE_MOD_ASSETS, key);
   }
 }
 

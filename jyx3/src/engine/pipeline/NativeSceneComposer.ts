@@ -1454,7 +1454,7 @@ export async function composeNativeScene(
     const naturalWorld = sceneDef.isWorldMap;
     const [gltf, loadedMeta, heights] = await Promise.all([
       loadSceneGlb(sceneDef.sceneGltfUrl),
-      sceneDef.sceneMetaUrl ? fetchSceneMeta(sceneDef.sceneMetaUrl) : Promise.resolve(null),
+      sceneDef.sceneMetaUrl ? fetchSceneMeta(sceneDef.sceneMetaUrl).catch(() => null) : Promise.resolve(null),
       naturalWorld ? loadWorldTerrain(sceneDef.sceneGltfUrl) : null,
     ]);
     if (opts.isCancelled()) {

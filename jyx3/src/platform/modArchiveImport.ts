@@ -19,9 +19,8 @@ import { normalizeModAssetPath } from '../core/store/modAssetPlan';
 import { clearAssetBlobUrlCache, guessAssetMimeType } from './localWorkspace';
 import type { PortableImportProgress, PreparedPortableImport } from './modPortableImport';
 import {
-  deleteModAssetBlob,
   deleteModAssetBlobsByModId,
-  listModAssetBlobs,
+  moveModAssetBlobs,
   saveModAssetBlob,
 } from './storage';
 
@@ -348,13 +347,12 @@ export async function preparePortableModFromZipBlob(
 
   const commitStagedToMod = async (modId: string) => {
     if (stagedPaths.length === 0) return;
-    const blobs = await listModAssetBlobs(stagingKey);
-    for (const item of blobs) {
-      await saveModAssetBlob(modId, item.relPath, item.buffer, item.mimeType);
-      await deleteModAssetBlob(stagingKey, item.relPath);
-    }
+    const res = await moveModAssetBlobs(stagingKey, modId, stagedPaths);
     discarded = true;
     clearAssetBlobUrlCache();
+    if (res.failed.length > 0) {
+      throw new Error(`资源写入失败（${res.failed.length} 个文件，可能存储空间不足）`);
+    }
   };
 
   try {
