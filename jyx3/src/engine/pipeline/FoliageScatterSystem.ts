@@ -11,6 +11,7 @@ import {
   getRuntimeAssetContextVersion,
   isLocalModAssetPath,
 } from '../../assets/assetResolver';
+import { getMaterialProfileRevision, stripModelVariant } from '../../assets/modelProfiles';
 import {
   FOLIAGE_SPECIES_MAP,
   type FoliageSpeciesPreset,
@@ -20,6 +21,8 @@ import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
 import {
   applyNativeWuxiaMaterials,
   patchStylizedWuxiaLambert,
+  resolveAndPrepareModelMaterials,
+  type InstancedOccluderBounds,
   type MaterialAnimationContext,
 } from './NativeMaterialSystem';
 
@@ -30,8 +33,11 @@ const cachedSpeciesGeoms = new Map<string, THREE.BufferGeometry>();
 
 interface CustomFoliageSubmeshTemplate {
   geometry: THREE.BufferGeometry;
-  material: THREE.Material;
+  rawMaterials: THREE.Material[];
+  isMultiMat: boolean;
   castShadow: boolean;
+  localBox: THREE.Box3;
+  localSphere: THREE.Sphere;
 }
 
 interface CustomFoliageModelTemplate {
@@ -41,15 +47,18 @@ interface CustomFoliageModelTemplate {
 
 const resolvedCustomTemplates = new Map<string, CustomFoliageModelTemplate>();
 const inflightCustomTemplates = new Map<string, Promise<CustomFoliageModelTemplate | null>>();
+const MAX_CUSTOM_FOLIAGE_TEMPLATES = 64;
 
 function getCustomTemplateCacheKey(gltfUrl: string): string {
   const rev = isLocalModAssetPath(gltfUrl) ? getRuntimeAssetContextVersion() : 0;
-  return `${gltfUrl}|rev=${rev}`;
+  return `${gltfUrl}|rev=${rev}|mat=${getMaterialProfileRevision()}`;
 }
 
 /**
  * Loads and normalizes a custom 3D foliage asset (GLB/GLTF/FBX/OBJ) into baked
- * static submesh geometries anchored flush at `(0, 0, 0)` for zero-overhead GPU instancing.
+ * static submesh geometries anchored flush at `(0, 0, 0)` with RAW unconverted
+ * source materials (so `sync()` applies `applyNativeWuxiaMaterials` directly
+ * without calling `.clone()` afterward, which would drop `onBeforeCompile`!).
  */
 function ensureCustomFoliageTemplate(
   gltfUrl: string
@@ -61,13 +70,10 @@ function ensureCustomFoliageTemplate(
   const pending = inflightCustomTemplates.get(key);
   if (pending) return pending;
 
-  const task = loadNativeModelAsset(gltfUrl)
-    .then(({ root }) => {
-      applyNativeWuxiaMaterials(root, {
-        defaultShader: 'static',
-        enableOutlines: false,
-        maxAnisotropy: 4,
-      });
+  const task = loadNativeModelAsset(stripModelVariant(gltfUrl))
+    .then(async ({ root }) => {
+      // Resolve shared textures & custom material overrides onto raw materials BEFORE baking.
+      await resolveAndPrepareModelMaterials(root, gltfUrl);
       root.updateMatrixWorld(true);
 
       const box = new THREE.Box3().setFromObject(root);
@@ -105,27 +111,54 @@ function ensureCustomFoliageTemplate(
         if (!geo.getAttribute('normal')) {
           geo.computeVertexNormals();
         }
+        geo.computeBoundingBox();
         geo.computeBoundingSphere();
 
-        const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        const firstMat = rawMats.find((m): m is THREE.Material => Boolean(m));
-        const mat = firstMat
-          ? firstMat.clone()
-          : new THREE.MeshLambertMaterial({ color: 0x5c8a47 });
-        mat.userData = {
-          ...(mat.userData ?? {}),
-          jyx2Converted: 'grass',
-          jyx3GroundFoliage: height < 2.2,
-        };
+        const isMultiMat = Array.isArray(mesh.material) && mesh.material.length > 1;
+        const rawList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const clonedRawMats = rawList.map((m) => {
+          const base = m ? m.clone() : new THREE.MeshLambertMaterial({ color: 0x5c8a47 });
+          base.userData = {
+            ...(m?.userData ?? {}),
+            _sharedCachedMaterial: false,
+            jyx3AutoHeight: height,
+          };
+          return base;
+        });
+        if (clonedRawMats.length === 0) {
+          const fallback = new THREE.MeshLambertMaterial({ color: 0x5c8a47 });
+          fallback.userData = { _sharedCachedMaterial: false, jyx3AutoHeight: height };
+          clonedRawMats.push(fallback);
+        }
+
+        const localBox = geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3();
+        const localSphere = geo.boundingSphere ? geo.boundingSphere.clone() : new THREE.Sphere();
         submeshes.push({
           geometry: geo,
-          material: mat,
+          rawMaterials: clonedRawMats,
+          isMultiMat,
           castShadow: height >= 1.1,
+          localBox,
+          localSphere,
         });
       });
 
       disposeObjectSubtree(root);
       if (submeshes.length === 0) return null;
+
+      if (resolvedCustomTemplates.size >= MAX_CUSTOM_FOLIAGE_TEMPLATES) {
+        const oldestKey = resolvedCustomTemplates.keys().next().value;
+        if (oldestKey !== undefined) {
+          const evicted = resolvedCustomTemplates.get(oldestKey);
+          resolvedCustomTemplates.delete(oldestKey);
+          if (evicted) {
+            for (const s of evicted.submeshes) {
+              s.geometry.dispose();
+              for (const m of s.rawMaterials) m.dispose();
+            }
+          }
+        }
+      }
 
       const tpl: CustomFoliageModelTemplate = { submeshes, height };
       resolvedCustomTemplates.set(key, tpl);
@@ -359,12 +392,17 @@ export class FoliageScatterSystem {
   private ownedMaterials: THREE.Material[] = [];
   private registeredWindRefs: Array<{ uTime: { value: number }; uWindStrength: { value: number } }> = [];
   private matAnims?: MaterialAnimationContext;
+  private readonly enableOcclusionCutout: boolean;
   private lastConfig: SceneFoliageConfig | null = null;
   private disposed = false;
   private syncSeq = 0;
 
-  constructor(matAnims?: MaterialAnimationContext) {
+  constructor(
+    matAnims?: MaterialAnimationContext,
+    opts?: { enableOcclusionCutout?: boolean }
+  ) {
     this.matAnims = matAnims;
+    this.enableOcclusionCutout = opts?.enableOcclusionCutout ?? true;
     this.group.name = 'NativeScatteredFoliage';
   }
 
@@ -513,22 +551,83 @@ export class FoliageScatterSystem {
             this.pickableLayers.push({ layer, localBox: unionBox, localSphere });
           }
           const tint = layer.colorTint ? new THREE.Color(layer.colorTint) : null;
+          const isGroundFoliage = tpl.height < 2.2;
           for (let sIdx = 0; sIdx < tpl.submeshes.length; sIdx++) {
             const sub = tpl.submeshes[sIdx];
-            const mat = sub.material.clone();
-            if (tint && 'color' in mat && (mat as THREE.MeshLambertMaterial).color) {
-              (mat as THREE.MeshLambertMaterial).color.multiply(tint);
-            }
-            this.ownedMaterials.push(mat);
+            // Clone raw unconverted materials BEFORE applyNativeWuxiaMaterials so onBeforeCompile
+            // (wind sway + occlusion cutout + stylized shading) is never stripped!
+            const rawClones = sub.rawMaterials.map((rm) => {
+              const c = rm.clone();
+              c.userData = { ...(rm.userData ?? {}), _sharedCachedMaterial: false };
+              if (tint && 'color' in c && (c as THREE.MeshLambertMaterial).color) {
+                (c as THREE.MeshLambertMaterial).color.multiply(tint);
+              }
+              return c;
+            });
 
-            const inst = new THREE.InstancedMesh(sub.geometry, mat, count);
+            const explicitCutoutValues = rawClones
+              .map((m) => m.userData?.jyx3OcclusionCutout)
+              .filter((v): v is boolean => typeof v === 'boolean');
+            const allowCutout = explicitCutoutValues.includes(true)
+              ? true
+              : explicitCutoutValues.length > 0 && explicitCutoutValues.every((v) => v === false)
+                ? false
+                : tpl.height >= 1.2;
+
+            const instMat: THREE.Material | THREE.Material[] = sub.isMultiMat
+              ? rawClones
+              : rawClones[0];
+
+            const inst = new THREE.InstancedMesh(sub.geometry, instMat, count);
             inst.name = `ScatteredCustomFoliage_${layer.speciesId}_${sIdx}`;
+
+            applyNativeWuxiaMaterials(inst, {
+              defaultShader: 'static',
+              enableOutlines: false,
+              maxAnisotropy: 4,
+              viewTarget:
+                this.enableOcclusionCutout && allowCutout ? this.matAnims?.viewTarget : undefined,
+              cutoutWeight:
+                this.enableOcclusionCutout && allowCutout ? this.matAnims?.cutoutWeight : undefined,
+              actorScale:
+                this.enableOcclusionCutout && allowCutout ? this.matAnims?.actorScale : undefined,
+              onShaderCreated: (_m, refs) => {
+                if (this.matAnims && refs.uTime && refs.uWindStrength) {
+                  const entry = { uTime: refs.uTime, uWindStrength: refs.uWindStrength };
+                  this.matAnims.windMaterials.push(entry);
+                  this.registeredWindRefs.push(entry);
+                }
+              },
+            });
+
+            const finalMats = Array.isArray(inst.material) ? inst.material : [inst.material];
+            for (const fm of finalMats) {
+              if (!fm) continue;
+              fm.userData = {
+                ...(fm.userData ?? {}),
+                // Only low shrubs/grass hide under snow and are skipped by occlusion checks.
+                // Tall custom trees keep their native shader kind so they cast & trigger cutout!
+                ...(isGroundFoliage ? { jyx3GroundFoliage: true } : {}),
+                ...(tpl.height < 1.2 && fm.userData?.jyx3OcclusionCutout !== true
+                  ? { jyx2Converted: 'grass' }
+                  : {}),
+              };
+              this.ownedMaterials.push(fm);
+            }
+
             inst.castShadow = sub.castShadow;
             inst.receiveShadow = true;
             inst.frustumCulled = false;
             inst.raycast = NOOP_RAYCAST;
             inst.userData._jyx3StaticBatch = true;
             inst.userData.isLandscapeDetail = true;
+            if (allowCutout) {
+              const occBounds: InstancedOccluderBounds = {
+                localBox: sub.localBox,
+                localSphere: sub.localSphere,
+              };
+              inst.userData.jyx3InstancedOccluder = occBounds;
+            }
 
             for (let i = 0; i < count; i++) {
               const [x, y, z, rotY, scale] = layer.instances[i];
@@ -546,6 +645,7 @@ export class FoliageScatterSystem {
             }
             inst.instanceMatrix.needsUpdate = true;
             if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+            inst.computeBoundingSphere();
 
             this.group.add(inst);
             this.layerMeshes.push(inst);

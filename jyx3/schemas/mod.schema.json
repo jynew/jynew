@@ -1564,6 +1564,125 @@
                 "emissiveIntensity": {
                   "type": "number"
                 },
+                "materialOverrides": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "materialId": {
+                        "type": "string"
+                      },
+                      "shader": {
+                        "type": "string",
+                        "enum": [
+                          "auto",
+                          "static",
+                          "leaf",
+                          "foliage",
+                          "grass",
+                          "character",
+                          "mktoon",
+                          "unlit"
+                        ]
+                      },
+                      "map": {
+                        "type": "string"
+                      },
+                      "emissiveMap": {
+                        "type": "string"
+                      },
+                      "color": {
+                        "type": "string"
+                      },
+                      "emissive": {
+                        "type": "string"
+                      },
+                      "emissiveIntensity": {
+                        "type": "number"
+                      },
+                      "alphaTest": {
+                        "type": "number"
+                      },
+                      "transparent": {
+                        "type": "boolean"
+                      },
+                      "opacity": {
+                        "type": "number"
+                      },
+                      "doubleSide": {
+                        "type": "boolean"
+                      },
+                      "repeat": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      "offset": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      "flipY": {
+                        "type": "boolean"
+                      },
+                      "normalLift": {
+                        "type": "number"
+                      },
+                      "wind": {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean",
+                            "default": false
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "grass",
+                              "tree_trunk",
+                              "tree_leaf"
+                            ],
+                            "default": "tree_leaf"
+                          },
+                          "amplitude": {
+                            "type": "number"
+                          },
+                          "frequency": {
+                            "type": "number"
+                          },
+                          "leafFlutter": {
+                            "type": "number"
+                          },
+                          "baseY": {
+                            "type": "number"
+                          },
+                          "heightScale": {
+                            "type": "number"
+                          }
+                        }
+                      },
+                      "occlusionCutout": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
                 "collidable": {
                   "type": "boolean"
                 }
@@ -3293,6 +3412,125 @@
               "type": "string"
             }
           },
+          "materialOverrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "materialId": {
+                  "type": "string"
+                },
+                "shader": {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "static",
+                    "leaf",
+                    "foliage",
+                    "grass",
+                    "character",
+                    "mktoon",
+                    "unlit"
+                  ]
+                },
+                "map": {
+                  "type": "string"
+                },
+                "emissiveMap": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string"
+                },
+                "emissive": {
+                  "type": "string"
+                },
+                "emissiveIntensity": {
+                  "type": "number"
+                },
+                "alphaTest": {
+                  "type": "number"
+                },
+                "transparent": {
+                  "type": "boolean"
+                },
+                "opacity": {
+                  "type": "number"
+                },
+                "doubleSide": {
+                  "type": "boolean"
+                },
+                "repeat": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "offset": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "flipY": {
+                  "type": "boolean"
+                },
+                "normalLift": {
+                  "type": "number"
+                },
+                "wind": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "grass",
+                        "tree_trunk",
+                        "tree_leaf"
+                      ],
+                      "default": "tree_leaf"
+                    },
+                    "amplitude": {
+                      "type": "number"
+                    },
+                    "frequency": {
+                      "type": "number"
+                    },
+                    "leafFlutter": {
+                      "type": "number"
+                    },
+                    "baseY": {
+                      "type": "number"
+                    },
+                    "heightScale": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "occlusionCutout": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
           "sceneSkins": {
             "type": "array",
             "items": {
@@ -3494,6 +3732,135 @@
             }
           }
         }
+      }
+    },
+    "materials": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "shader": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "static",
+              "leaf",
+              "foliage",
+              "grass",
+              "character",
+              "mktoon",
+              "unlit"
+            ]
+          },
+          "map": {
+            "type": "string"
+          },
+          "emissiveMap": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "emissive": {
+            "type": "string"
+          },
+          "emissiveIntensity": {
+            "type": "number"
+          },
+          "alphaTest": {
+            "type": "number"
+          },
+          "transparent": {
+            "type": "boolean"
+          },
+          "opacity": {
+            "type": "number"
+          },
+          "doubleSide": {
+            "type": "boolean"
+          },
+          "repeat": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "offset": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "flipY": {
+            "type": "boolean"
+          },
+          "normalLift": {
+            "type": "number"
+          },
+          "wind": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "default": false
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "grass",
+                  "tree_trunk",
+                  "tree_leaf"
+                ],
+                "default": "tree_leaf"
+              },
+              "amplitude": {
+                "type": "number"
+              },
+              "frequency": {
+                "type": "number"
+              },
+              "leafFlutter": {
+                "type": "number"
+              },
+              "baseY": {
+                "type": "number"
+              },
+              "heightScale": {
+                "type": "number"
+              }
+            }
+          },
+          "occlusionCutout": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
       }
     },
     "weaponCatalog": {
@@ -3992,7 +4359,8 @@
               "ui",
               "video",
               "terrain",
-              "animation"
+              "animation",
+              "texture"
             ],
             "default": "prop"
           },

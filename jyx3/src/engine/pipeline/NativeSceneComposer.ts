@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hasAnyTerrainEdits } from '../../core/editor/terrainBrush';
-import type { SceneDef, SceneLight } from '../../core/schema/modSchema';
+import { stripModelVariant } from '../../assets/modelProfiles';
+import type { MaterialSlotOverride, SceneDef, SceneLight } from '../../core/schema/modSchema';
 import {
   disposeObjectSubtree,
   fetchSceneMeta,
@@ -23,6 +24,8 @@ import {
   createMaterialAnimationContext,
   isTerrainMeshNode,
   patchStylizedWuxiaLambert,
+  resolveAndPrepareModelMaterials,
+  type NativeShaderUniformRef,
 } from './NativeMaterialSystem';
 import {
   applyTerrainEditsToMesh,
@@ -1760,7 +1763,9 @@ export async function composeNativeScene(
     return matched.slice();
   };
 
-  const foliageSystem = new FoliageScatterSystem(matAnims);
+  const foliageSystem = new FoliageScatterSystem(matAnims, {
+    enableOcclusionCutout: !opts.isEditor,
+  });
   if (sceneDef.foliage?.layers?.length) {
     foliageSystem.sync(sceneDef.foliage);
   }
@@ -1823,17 +1828,23 @@ export async function buildScenePropObject(
     actorScale?: { value: number };
     emissive?: string;
     emissiveIntensity?: number;
+    materialOverrides?: Record<string, MaterialSlotOverride>;
+    onShaderCreated?: (mat: THREE.Material, refs: NativeShaderUniformRef) => void;
   }
 ): Promise<THREE.Object3D> {
   if (gltfUrl) {
     try {
-      const asset = await loadNativeModelAsset(gltfUrl);
+      const asset = await loadNativeModelAsset(stripModelVariant(gltfUrl));
+      await resolveAndPrepareModelMaterials(asset.root, gltfUrl, {
+        instanceOverrides: opts?.materialOverrides,
+      });
       applyNativeWuxiaMaterials(asset.root, {
         viewTarget: opts?.viewTarget,
         cutoutWeight: opts?.cutoutWeight,
         actorScale: opts?.actorScale,
         defaultShader: 'static',
         enableOutlines: false,
+        onShaderCreated: opts?.onShaderCreated,
       });
       if (colorTint || opts?.emissive || opts?.emissiveIntensity !== undefined) {
         applyPropMaterialOverrides(asset.root, {

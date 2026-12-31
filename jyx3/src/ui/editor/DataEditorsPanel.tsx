@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Film, Play, Plus, RotateCcw, Search, Sparkles, Trash2, Upload, UserCheck, Wind } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Film, Palette, Play, Plus, RotateCcw, Search, Sparkles, Trash2, Upload, UserCheck, Wind } from 'lucide-react';
 import {
   getFallbackItemIconUrl,
   getFallbackPortraitUrl,
@@ -10,6 +10,7 @@ import { withBasePath } from '../../platform/basePath';
 import { getAffectedCells } from '../../core/battle/battleEngine';
 import { createSplitNode, createTabsNode } from '../../core/editor/dockLayout';
 import { makeCustomClipRef, parseCustomClipRef } from '../../assets/customClips';
+import { getMaterialProfileRevision } from '../../assets/modelProfiles';
 import type {
   BattleGridConfig,
   CustomAnimationClipDef,
@@ -53,6 +54,7 @@ import { DockWorkspace } from './DockWorkspace';
 import { CustomClipLibraryModal } from './CustomClipLibraryModal';
 import { CustomVfxEditorModal } from './CustomVfxEditorModal';
 import { ModelSelectorField } from './ModelAssetLibrary';
+import { ModelMaterialEditorModal } from './ModelMaterialEditorModal';
 import { SkillMotionBindingSection } from './SkillMotionBindingSection';
 import {
   WeaponMountEditorSection,
@@ -190,6 +192,7 @@ export const CharactersEditor: React.FC = () => {
   );
   const [newSpringBoneName, setNewSpringBoneName] = useState('');
   const [newColliderBoneName, setNewColliderBoneName] = useState('');
+  const [materialEditorOpen, setMaterialEditorOpen] = useState(false);
   const ch =
     mod.characters.find((c) => c.id === selectedCharacterId) ?? mod.characters[0];
   if (!ch) return null;
@@ -432,6 +435,8 @@ export const CharactersEditor: React.FC = () => {
                 previewBuiltInClipId={previewBuiltInClipId}
                 previewCustomClip={previewCustomClip}
                 showCalibratedTPose={showCalibratedTPose}
+                materialProfileRev={getMaterialProfileRevision()}
+                customMaterialsOverride={mod.materials}
               />
             </div>
 
@@ -545,6 +550,24 @@ export const CharactersEditor: React.FC = () => {
                       })
                     }
                   />
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMaterialEditorOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-600/50 bg-amber-950/35 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
+                    >
+                      <Palette className="h-3.5 w-3.5" />
+                      {ch.gltfUrl ? tr('编辑材质与共享贴图') : tr('打开共享材质库')}
+                    </button>
+                  </div>
+                  {materialEditorOpen && (
+                    <ModelMaterialEditorModal
+                      modelUrl={ch.gltfUrl || undefined}
+                      modelTitle={ch.name}
+                      preset="character"
+                      onClose={() => setMaterialEditorOpen(false)}
+                    />
+                  )}
                 </div>
               </div>
             </div>

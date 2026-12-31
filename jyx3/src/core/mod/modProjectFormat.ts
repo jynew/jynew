@@ -4,8 +4,10 @@ import {
   CharacterDefSchema,
   CharacterItemEntrySchema,
   CustomAnimationClipDefSchema,
+  CustomMaterialDefSchema,
   CustomTableDefSchema,
   CustomVfxPrefabDefSchema,
+  type CustomMaterialDef,
   type CustomVfxPrefabDef,
   DEFAULT_LOCAL_COLLECTION,
   EventGraphSchema,
@@ -280,6 +282,7 @@ export function inferAssetCategoryFromPath(relPath: string): ModAssetCategory {
   if (norm.startsWith('assets/video/')) return 'video';
   if (norm.startsWith('assets/terrain/')) return 'terrain';
   if (norm.startsWith('assets/animations/')) return 'animation';
+  if (norm.startsWith('assets/textures/')) return 'texture';
   const fmt = inferAssetFormatFromPath(norm);
   if (fmt && isVideoAssetFormat(fmt)) return 'video';
   if (fmt && isAudioAssetFormat(fmt)) return 'audio';
@@ -328,7 +331,7 @@ export function mergeDiscoveredModelAssets(
     const fileName = normPath.split('/').pop() || normPath;
     const baseName = fileName.replace(/\.[^.]+$/, '') || fileName;
     const stem = sanitizeProjectFileStem(
-      normPath.replace(/^assets\/(?:models|portraits|icons|audio|vfx|ui)\//i, '').replace(/\.[^.]+$/, '')
+      normPath.replace(/^assets\/(?:models|portraits|icons|audio|vfx|ui|textures)\//i, '').replace(/\.[^.]+$/, '')
     );
     const entry: ModAssetEntry = {
       id: `asset_${stem}`,
@@ -616,6 +619,9 @@ export function serializeModToProjectFiles(
   if (mod.modelProfiles && Object.keys(mod.modelProfiles).length > 0) {
     files['data/model-profiles.json'] = JSON.stringify(mod.modelProfiles, null, 2);
   }
+  if (mod.materials && Object.keys(mod.materials).length > 0) {
+    files['data/materials.json'] = JSON.stringify(mod.materials, null, 2);
+  }
   if (mod.buffs?.length) {
     files['data/buffs.json'] = JSON.stringify(mod.buffs, null, 2);
   }
@@ -830,6 +836,25 @@ export function deserializeProjectFilesToMod(
       customVfx = res.data;
     }
 
+    let materials: Record<string, CustomMaterialDef> | undefined;
+    if (files['data/materials.json'] !== undefined) {
+      const j = parseJsonSafe<unknown>(files['data/materials.json'], 'data/materials.json');
+      if (!j.ok) return j;
+      const res = z.record(z.string(), CustomMaterialDefSchema).safeParse(j.data);
+      if (!res.success) {
+        const iss = res.error.issues[0];
+        return {
+          ok: false,
+          error: tr('{sf} 校验失败 ({val}: {message})', {
+            sf: 'data/materials.json',
+            val: iss?.path.join('.') || 'root',
+            message: iss?.message ?? tr('格式错误'),
+          }),
+        };
+      }
+      materials = res.data;
+    }
+
     const sceneFiles = Object.keys(files)
       .filter((k) => k.startsWith('scenes/') && k.endsWith('.scene.json'))
       .sort();
@@ -945,6 +970,7 @@ export function deserializeProjectFilesToMod(
       shops: shopsRes.items,
       ...(customTablesRes.items.length > 0 ? { customTables: customTablesRes.items } : {}),
       ...(modelProfiles && Object.keys(modelProfiles).length > 0 ? { modelProfiles } : {}),
+      ...(materials && Object.keys(materials).length > 0 ? { materials } : {}),
       ...(buffs?.length ? { buffs } : {}),
       ...(weaponCatalog ? { weaponCatalog } : {}),
       ...(customVfx?.length ? { customVfx } : {}),

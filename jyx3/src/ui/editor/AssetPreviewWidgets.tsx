@@ -39,13 +39,22 @@ import { getAffectedCells } from '../../core/battle/battleEngine';
 import type {
   BattleGridConfig,
   CustomAnimationClipDef,
+  CustomMaterialDef,
   HumanoidAvatarConfig,
+  MaterialSlotOverride,
   ModelStyle,
   SkillDef,
   SkillVfxLayer,
   SpringBoneConfig,
   SpringColliderConfig,
 } from '../../core/schema/modSchema';
+import { stripModelVariant } from '../../assets/modelProfiles';
+import {
+  applyNativeWuxiaMaterials,
+  inspectModelMaterials,
+  resolveAndPrepareModelMaterials,
+  type InspectedModelMaterialSlot,
+} from '../../engine/pipeline/NativeMaterialSystem';
 import { loadAndAdaptCustomClip } from '../../engine/character/CustomClipLibrary';
 import {
   collectModelAttachNodes,
@@ -329,6 +338,11 @@ export const Model3DInteractivePreview: React.FC<{
   previewCustomClip?: CustomAnimationClipDef | null;
   showCalibratedTPose?: boolean;
   onNodesInspected?: (nodes: AttachNodeInfo[]) => void;
+  materialProfileRev?: number;
+  materialInstanceOverrides?: Record<string, MaterialSlotOverride>;
+  customMaterialsOverride?: Record<string, CustomMaterialDef>;
+  onMaterialsInspected?: (slots: InspectedModelMaterialSlot[]) => void;
+  previewWindStrength?: number;
   weaponPreview?: {
     weaponCode: number;
     specOverride?: Jyx2WeaponMountSpec;
@@ -353,6 +367,11 @@ export const Model3DInteractivePreview: React.FC<{
   previewCustomClip,
   showCalibratedTPose,
   onNodesInspected,
+  materialProfileRev = 0,
+  materialInstanceOverrides,
+  customMaterialsOverride,
+  onMaterialsInspected,
+  previewWindStrength = 1.0,
   weaponPreview,
 }) => {
   useLocale();
@@ -362,6 +381,19 @@ export const Model3DInteractivePreview: React.FC<{
   const socketAxesRef = useRef<THREE.AxesHelper | null>(null);
   const onNodesInspectedRef = useRef(onNodesInspected);
   onNodesInspectedRef.current = onNodesInspected;
+  const onMaterialsInspectedRef = useRef(onMaterialsInspected);
+  onMaterialsInspectedRef.current = onMaterialsInspected;
+  const previewWindStrengthRef = useRef(previewWindStrength);
+  previewWindStrengthRef.current = previewWindStrength;
+  const previewWindRefsRef = useRef<
+    Array<{ uTime: { value: number }; uWindStrength: { value: number } }>
+  >([]);
+  const materialInstOvKey = materialInstanceOverrides
+    ? JSON.stringify(materialInstanceOverrides)
+    : '';
+  const customMatsKey = customMaterialsOverride
+    ? JSON.stringify(customMaterialsOverride)
+    : '';
   const actionsRef = useRef<Array<{ name: string; action: THREE.AnimationAction }>>([]);
   const retargetActionRef = useRef<THREE.AnimationAction | null>(null);
   const restPoseRef = useRef<CapturedRestPose | null>(null);
@@ -592,9 +624,39 @@ export const Model3DInteractivePreview: React.FC<{
       setLoading(false);
     };
 
+    const previewWindRefs: Array<{ uTime: { value: number }; uWindStrength: { value: number } }> = [];
+    previewWindRefsRef.current = previewWindRefs;
+
     if (url) {
-      void loadNativeModelAsset(url)
-        .then(({ root, animations }) => mountObject(root, animations))
+      void loadNativeModelAsset(stripModelVariant(url))
+        .then(async ({ root, animations }) => {
+          if (disposed) {
+            disposeObjectSubtree(root);
+            return;
+          }
+          if (onMaterialsInspectedRef.current) {
+            onMaterialsInspectedRef.current(inspectModelMaterials(root));
+          }
+          await resolveAndPrepareModelMaterials(root, url, {
+            instanceOverrides: materialInstanceOverrides,
+            ...(customMaterialsOverride ? { materials: customMaterialsOverride } : {}),
+          });
+          if (disposed) {
+            disposeObjectSubtree(root);
+            return;
+          }
+          applyNativeWuxiaMaterials(root, {
+            defaultShader: preset === 'character' ? 'character' : 'static',
+            enableOutlines: false,
+            maxAnisotropy: 4,
+            onShaderCreated: (_m, refs) => {
+              if (refs.uTime && refs.uWindStrength) {
+                previewWindRefs.push({ uTime: refs.uTime, uWindStrength: refs.uWindStrength });
+              }
+            },
+          });
+          mountObject(root, animations);
+        })
         .catch((err) => {
           if (!disposed) {
             setError((err as Error).message || t('加载 3D 模型失败'));
@@ -622,11 +684,20 @@ export const Model3DInteractivePreview: React.FC<{
     let rafId = 0;
     let prevTs = performance.now();
     let swayPhase = 0;
+    let windElapsed = 0;
     const tick = (ts: number) => {
       if (disposed) return;
       rafId = requestAnimationFrame(tick);
       const dt = Math.min(0.05, (ts - prevTs) / 1000);
       prevTs = ts;
+      windElapsed += dt;
+      if (previewWindRefsRef.current.length > 0) {
+        const ws = previewWindStrengthRef.current;
+        for (const entry of previewWindRefsRef.current) {
+          entry.uTime.value = windElapsed;
+          entry.uWindStrength.value = ws;
+        }
+      }
       if (autoRotateRef.current && !dragging) {
         yaw += dt * 0.55;
         updateCamera();
@@ -662,10 +733,11 @@ export const Model3DInteractivePreview: React.FC<{
       mixerRef.current?.stopAllAction();
       mixerRef.current = null;
       actionsRef.current = [];
+      previewWindRefsRef.current = [];
       disposeObjectSubtree(pivot);
       renderer.dispose();
     };
-  }, [url, modelStyle, height, preset, localRev]);
+  }, [url, modelStyle, height, preset, localRev, materialProfileRev, materialInstOvKey, customMatsKey]);
 
   const selectClip = (name: string) => {
     setActiveClip(name);
@@ -1774,7 +1846,7 @@ export const Jyx2VfxLayerPicker: React.FC<{
 export const ImageAssetField: React.FC<{
   label: string;
   value: string;
-  category: 'portrait' | 'icon' | 'ui' | 'vfx' | 'terrain';
+  category: 'portrait' | 'icon' | 'ui' | 'vfx' | 'terrain' | 'texture';
   headPrefix?: string;
   fallbackName?: string;
   placeholder?: string;

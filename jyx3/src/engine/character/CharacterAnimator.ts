@@ -1,9 +1,8 @@
 import * as THREE from 'three';
-import { isLocalModAssetPath, resolveModAssetUrlAsync } from '../../assets/assetResolver';
 import { getCustomClips, parseCustomClipRef } from '../../assets/customClips';
 import { getModelProfile, stripModelVariant } from '../../assets/modelProfiles';
-import type { CustomSkillMotionClips, ModelProfile } from '../../core/schema/modSchema';
-import { loadCachedTexture, loadNativeModelAsset } from '../core/AssetCache';
+import type { CustomSkillMotionClips } from '../../core/schema/modSchema';
+import { loadNativeModelAsset } from '../core/AssetCache';
 import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
 import {
   applyCharacterClipMap,
@@ -24,6 +23,7 @@ import {
 } from './Jyx2MotionBank';
 import {
   applyNativeWuxiaMaterials,
+  resolveAndPrepareModelMaterials,
   type NativeShaderUniformRef,
 } from '../pipeline/NativeMaterialSystem';
 import {
@@ -46,46 +46,6 @@ function createSoftContactShadowTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-
-/**
- * MOD-local texture paths resolved the way GLBs are. The sync resolver only knows assets that were
- * already cached, so a MOD installed from a zip or the workshop would load a missing texture and the
- * re-skinned model would render black.
- */
-async function resolveMaterialTextures(
-  textures: ModelProfile['materialTextures']
-): Promise<ModelProfile['materialTextures']> {
-  if (!textures) return textures;
-  const entries = await Promise.all(
-    Object.entries(textures).map(async ([name, url]) => {
-      if (!isLocalModAssetPath(url)) return [name, url] as const;
-      try {
-        return [name, await resolveModAssetUrlAsync(url)] as const;
-      } catch {
-        return [name, url] as const;
-      }
-    })
-  );
-  return Object.fromEntries(entries);
-}
-
-/** Swap the base-colour map of the named materials (a MOD re-skin). Materials are cloned per actor. */
-function applyMaterialTextures(root: THREE.Object3D, textures: ModelProfile['materialTextures']): void {
-  if (!textures || Object.keys(textures).length === 0) return;
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.material) return;
-    const swap = (mat: THREE.Material) => {
-      const url = textures[mat.name] ?? textures['*'];
-      if (!url || !('map' in mat)) return mat;
-      const next = mat.clone() as THREE.Material & { map: THREE.Texture | null };
-      next.map = loadCachedTexture(url);
-      next.userData = { ...mat.userData, _sharedCachedMaterial: false };
-      return next;
-    };
-    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
-  });
 }
 
 let sharedShadowTex: THREE.CanvasTexture | null = null;
@@ -116,17 +76,16 @@ export async function loadNativeCharacter(
   if (needsBank && !bankNow) {
     void loadJyx2MotionBank();
   }
-  const [loaded, bank, materialTextures] = await Promise.all([
+  const [loaded, bank] = await Promise.all([
     loadNativeModelAsset(stripModelVariant(modelUrl)),
     Promise.resolve(bankNow),
-    resolveMaterialTextures(profile?.materialTextures),
   ]);
   const wrapper = new THREE.Group();
   const cloned = loaded.root;
   // The battle transform restores the exporter's outer transform of that exact GLB.
   const urlModel = jyx2ModelName(modelUrl);
   if (opts.battle && urlModel) bank?.applyBattleTransform(urlModel, cloned);
-  applyMaterialTextures(cloned, materialTextures);
+  await resolveAndPrepareModelMaterials(cloned, modelUrl, { profile });
 
   const hitFlashRefs: NativeShaderUniformRef[] = [];
   applyNativeWuxiaMaterials(cloned, {

@@ -15,6 +15,7 @@ import {
   Mountain,
   Music,
   Package,
+  Palette,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -41,6 +42,7 @@ import type { SelectedEditorTarget } from '../../../engine/core/types';
 import { editorTargetKey } from '../../../store/editorStore';
 import { AudioAssetField, ImageAssetField } from '../AssetPreviewWidgets';
 import { ModelSelectorField } from '../ModelAssetLibrary';
+import { ModelMaterialEditorModal } from '../ModelMaterialEditorModal';
 import {
   ComponentSection,
   degToRad,
@@ -123,6 +125,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
 
   const isMultiSelected = selectedTargets.length > 1;
 
+  const [propMaterialEditorOpen, setPropMaterialEditorOpen] = useState(false);
   const selectedProp =
     selectedTarget?.kind === 'prop'
       ? scene.props.find((p) => p.id === selectedTarget.id)
@@ -600,6 +603,33 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       })
                     }
                   />
+                  {selectedProp.gltfUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPropMaterialEditorOpen(true)}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-600/50 bg-amber-950/35 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
+                    >
+                      <Palette className="h-3.5 w-3.5" />
+                      {tr('材质、共享贴图与风摆编辑')}
+                    </button>
+                  )}
+                  {propMaterialEditorOpen && selectedProp.gltfUrl && (
+                    <ModelMaterialEditorModal
+                      modelUrl={selectedProp.gltfUrl}
+                      modelTitle={selectedProp.name}
+                      preset="prop"
+                      instanceOverrides={selectedProp.materialOverrides}
+                      onChangeInstanceOverrides={(next) =>
+                        onMutateMod((d) => {
+                          const p = d.scenes
+                            .find((s) => s.id === scene.id)
+                            ?.props.find((x) => x.id === selectedProp.id);
+                          if (p) p.materialOverrides = next;
+                        })
+                      }
+                      onClose={() => setPropMaterialEditorOpen(false)}
+                    />
+                  )}
                   <Field label={tr('染色 Tint（可选）')}>
                     <div className="flex items-center gap-2">
                       <input

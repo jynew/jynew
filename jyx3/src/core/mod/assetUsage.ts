@@ -196,5 +196,43 @@ export function findAssetReferences(
     }
   }
 
+  for (const mat of Object.values(mod.materials ?? {})) {
+    if (matchesStr(mat.map)) {
+      hits.push({ section: t('共享材质'), entityId: mat.id, label: mat.name, field: t('主贴图') });
+    }
+    if (matchesStr(mat.emissiveMap)) {
+      hits.push({ section: t('共享材质'), entityId: mat.id, label: mat.name, field: t('自发光贴图') });
+    }
+  }
+
+  for (const [modelUrl, prof] of Object.entries(mod.modelProfiles ?? {})) {
+    for (const [slot, tex] of Object.entries(prof.materialTextures ?? {})) {
+      if (matchesStr(tex)) {
+        hits.push({ section: t('模型材质'), entityId: modelUrl, label: modelUrl, field: slot });
+      }
+    }
+    for (const [slot, ov] of Object.entries(prof.materialOverrides ?? {})) {
+      if (matchesStr(ov.map)) {
+        hits.push({ section: t('模型材质'), entityId: modelUrl, label: modelUrl, field: `${slot} (map)` });
+      }
+      if (matchesStr(ov.emissiveMap)) {
+        hits.push({ section: t('模型材质'), entityId: modelUrl, label: modelUrl, field: `${slot} (emissiveMap)` });
+      }
+    }
+  }
+
+  for (const sc of mod.scenes) {
+    for (const pr of sc.props) {
+      for (const [slot, ov] of Object.entries(pr.materialOverrides ?? {})) {
+        if (matchesStr(ov.map)) {
+          hits.push({ section: t('场景'), entityId: sc.id, label: `${sc.name} / ${pr.name}`, field: `${slot} (map)` });
+        }
+        if (matchesStr(ov.emissiveMap)) {
+          hits.push({ section: t('场景'), entityId: sc.id, label: `${sc.name} / ${pr.name}`, field: `${slot} (emissiveMap)` });
+        }
+      }
+    }
+  }
+
   return hits;
 }

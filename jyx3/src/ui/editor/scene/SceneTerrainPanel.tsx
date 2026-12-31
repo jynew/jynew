@@ -10,6 +10,7 @@ import {
   Mountain,
   Package,
   Paintbrush,
+  Palette,
   Plus,
   RefreshCw,
   RotateCw,
@@ -55,6 +56,7 @@ import { resolveImageAssetUrl } from '../../../assets/jyx2Assets';
 import { ImageAssetField } from '../AssetPreviewWidgets';
 import { ComponentSection } from './EditorFieldWidgets';
 import { ModelPickerModal } from '../ModelPickerModal';
+import { ModelMaterialEditorModal } from '../ModelMaterialEditorModal';
 import {
   importHeightmapImageFile,
   loadSavedTerrainBrushPresets,
@@ -313,6 +315,10 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   const [presetNameDraft, setPresetNameDraft] = useState('');
   const [heightmapImportError, setHeightmapImportError] = useState<string | null>(null);
   const [customFoliageUrlInput, setCustomFoliageUrlInput] = useState('');
+  const [editingFoliageMat, setEditingFoliageMat] = useState<{
+    gltfUrl: string;
+    label: string;
+  } | null>(null);
   const [foliagePickerOpen, setFoliagePickerOpen] = useState(false);
   const heightmapInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1498,6 +1504,19 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                           </button>
                           <button
                             type="button"
+                            onClick={() =>
+                              setEditingFoliageMat({
+                                gltfUrl: entry.gltfUrl,
+                                label: entry.label,
+                              })
+                            }
+                            title={t('编辑材质、共享贴图与风摆')}
+                            className="shrink-0 text-stone-400 hover:text-amber-300"
+                          >
+                            <Palette className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => onRemoveCustomFoliageModel(entry.speciesId)}
                             title={t('移除此植被模型')}
                             className="shrink-0 text-stone-500 hover:text-rose-400"
@@ -1534,6 +1553,14 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                       if (url) onAddCustomFoliageModel(url);
                     }}
                     onClose={() => setFoliagePickerOpen(false)}
+                  />
+                )}
+                {editingFoliageMat && (
+                  <ModelMaterialEditorModal
+                    modelUrl={editingFoliageMat.gltfUrl}
+                    modelTitle={editingFoliageMat.label}
+                    preset="prop"
+                    onClose={() => setEditingFoliageMat(null)}
                   />
                 )}
 

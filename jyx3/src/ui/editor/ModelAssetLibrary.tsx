@@ -8,6 +8,7 @@ import {
   Link2,
   MapPin,
   Paintbrush,
+  Palette,
   Search,
   Trash2,
   Upload,
@@ -49,6 +50,7 @@ import {
   type InspectableAsset,
 } from './AssetDetailModal';
 import { Model3DThumbnail, ModelPreviewModal } from './AssetPreviewWidgets';
+import { ModelMaterialEditorModal } from './ModelMaterialEditorModal';
 import { ModelPickerModal } from './ModelPickerModal';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
@@ -66,6 +68,7 @@ const CATEGORY_LABELS: Record<ModAssetCategory, string> = {
   video: '过场视频',
   terrain: '自定义地形贴图',
   animation: '动画片段',
+  texture: '共享材质贴图',
 };
 
 const MODEL_CATEGORIES: Array<Extract<ModAssetCategory, 'prop' | 'character' | 'chest'>> = [
@@ -349,6 +352,7 @@ export const ModelAssetLibrary: React.FC<{
   const [inspectAsset, setInspectAsset] = useState<InspectableAsset | null>(null);
   const [pendingDeleteAsset, setPendingDeleteAsset] = useState<ModAssetEntry | null>(null);
   const [deletingAsset, setDeletingAsset] = useState(false);
+  const [materialLibraryOpen, setMaterialLibraryOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const allCollections = useMemo(
@@ -510,7 +514,17 @@ export const ModelAssetLibrary: React.FC<{
       {/* Import Category & Dropzone */}
       <div className="space-y-2 rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-1">
-          <span className="font-semibold text-amber-200">{t('导入外部 3D 模型')}</span>
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-amber-200">{t('导入外部 3D 模型')}</span>
+            <button
+              type="button"
+              onClick={() => setMaterialLibraryOpen(true)}
+              className="inline-flex items-center gap-1 rounded border border-amber-600/50 bg-amber-950/35 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
+            >
+              <Palette className="h-3 w-3" />
+              {t('共享材质库')}
+            </button>
+          </div>
           <div className="flex items-center gap-1">
             <select
               value={category}
@@ -812,6 +826,10 @@ export const ModelAssetLibrary: React.FC<{
               : undefined
           }
         />
+      )}
+
+      {materialLibraryOpen && (
+        <ModelMaterialEditorModal onClose={() => setMaterialLibraryOpen(false)} />
       )}
 
       {pendingDeleteAsset && (

@@ -84,6 +84,10 @@ import { SteamWorkshopPublishModal } from './SteamWorkshopPublishModal';
 import type { StudioBootStage } from './StudioLoadingScreen';
 import { t as tr, tMod } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
+import {
+  setEditorMaterialLibrarySource,
+  setEditorModelProfileSource,
+} from '../../assets/modelProfiles';
 
 const TABS: Array<{ id: EditorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'scene', label: '3D 场景', icon: Map },
@@ -192,6 +196,15 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
   useEffect(() => {
     setActiveModAssetContext(activeProject, mod.meta.id);
   }, [activeProject, mod.meta.id]);
+
+  useEffect(() => {
+    setEditorModelProfileSource(() => useEditorStore.getState().mod?.modelProfiles);
+    setEditorMaterialLibrarySource(() => useEditorStore.getState().mod?.materials);
+    return () => {
+      setEditorModelProfileSource(() => undefined);
+      setEditorMaterialLibrarySource(() => undefined);
+    };
+  }, []);
 
   useEscapeKey(() => {
     setExitConfirmOpen(false);

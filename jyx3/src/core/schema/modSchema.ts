@@ -352,6 +352,74 @@ export const PropKindSchema = z.enum([
 ]);
 export type PropKind = z.infer<typeof PropKindSchema>;
 
+export const WindSwayModeSchema = z.enum(['grass', 'tree_trunk', 'tree_leaf']);
+export type WindSwayMode = z.infer<typeof WindSwayModeSchema>;
+
+export const WindSwayConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  mode: WindSwayModeSchema.default('tree_leaf'),
+  /** Displacement amplitude multiplier (world meters at normalized top height). */
+  amplitude: z.number().min(0).max(2).optional(),
+  /** Sway frequency multiplier (`1.0` = default breeze speed). */
+  frequency: z.number().min(0.1).max(6).optional(),
+  /** Extra high-frequency per-vertex flutter when `mode === 'tree_leaf'`. */
+  leafFlutter: z.number().min(0).max(2).optional(),
+  /** Local Y anchor where sway starts (`0` = model ground base). */
+  baseY: z.number().optional(),
+  /** Height over which sway ramps from 0 to full amplitude (auto-detected from model box when omitted). */
+  heightScale: z.number().min(0.2).max(30).optional(),
+});
+export type WindSwayConfig = z.infer<typeof WindSwayConfigSchema>;
+
+export const CustomMaterialShaderSchema = z.enum([
+  'auto',
+  'static',
+  'leaf',
+  'foliage',
+  'grass',
+  'character',
+  'mktoon',
+  'unlit',
+]);
+export type CustomMaterialShader = z.infer<typeof CustomMaterialShaderSchema>;
+
+const MATERIAL_OVERRIDE_FIELDS = {
+  shader: CustomMaterialShaderSchema.optional(),
+  /** Shared texture path (e.g. `assets/textures/pine.png`) or URL. */
+  map: z.string().optional(),
+  /** Optional shared emissive map path or URL. */
+  emissiveMap: z.string().optional(),
+  color: z.string().optional(),
+  emissive: z.string().optional(),
+  emissiveIntensity: z.number().min(0).max(10).optional(),
+  alphaTest: z.number().min(0).max(1).optional(),
+  transparent: z.boolean().optional(),
+  opacity: z.number().min(0).max(1).optional(),
+  doubleSide: z.boolean().optional(),
+  repeat: z.tuple([z.number(), z.number()]).optional(),
+  offset: z.tuple([z.number(), z.number()]).optional(),
+  flipY: z.boolean().optional(),
+  normalLift: z.number().min(0).max(0.98).optional(),
+  wind: WindSwayConfigSchema.optional(),
+  /** Explicitly opt this material in or out of camera-to-actor occlusion cutout. */
+  occlusionCutout: z.boolean().optional(),
+};
+
+export const CustomMaterialDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  ...MATERIAL_OVERRIDE_FIELDS,
+});
+export type CustomMaterialDef = z.infer<typeof CustomMaterialDefSchema>;
+
+export const MaterialSlotOverrideSchema = z.object({
+  /** Reference to a reusable material definition in `ModPackage.materials`. */
+  materialId: z.string().optional(),
+  ...MATERIAL_OVERRIDE_FIELDS,
+});
+export type MaterialSlotOverride = z.infer<typeof MaterialSlotOverrideSchema>;
+
 export const ScenePropSchema = z.object({
   id: z.string().min(1),
   name: z.string().default('摆件'),
@@ -365,6 +433,8 @@ export const ScenePropSchema = z.object({
   emissive: z.string().optional(),
   /** Optional custom emissive intensity multiplier (`0..20`, pairs with `emissive` or existing `emissiveMap`). */
   emissiveIntensity: z.number().min(0).max(20).optional(),
+  /** Optional per-instance material slot overrides layered on top of `modelProfiles[gltfUrl]` (#1572). */
+  materialOverrides: z.record(z.string(), MaterialSlotOverrideSchema).optional(),
   /**
    * Whether this prop blocks player movement (`true` = solid collider, `false` = walkthrough).
    * When omitted (`undefined`), grass/flowers/foliage/water/rugs/bridges default to non-collidable
@@ -1017,6 +1087,7 @@ export const ModAssetCategorySchema = z.enum([
   'video',
   'terrain',
   'animation',
+  'texture',
 ]);
 export type ModAssetCategory = z.infer<typeof ModAssetCategorySchema>;
 
@@ -1487,6 +1558,8 @@ export const ModelProfileSchema = z.object({
   motionRig: z.string().min(1).optional(),
   /** Replace the base-colour texture of materials by name (`"*"` matches every material). */
   materialTextures: z.record(z.string(), z.string()).optional(),
+  /** Per-material-slot custom material binding & parameter overrides (`"*"` matches all slots) (#1572). */
+  materialOverrides: z.record(z.string(), MaterialSlotOverrideSchema).optional(),
   /**
    * Skinned mesh names of the same character inside scene GLBs. When a story switches such an actor's
    * animation controller and the scene skeleton is not one the motion bank knows, this model stands in
@@ -1606,6 +1679,8 @@ export const ModPackageSchema = z.object({
   network: ModNetworkSchema.optional(),
   /** Per-model presentation overrides (borrowed motion rig, re-skinned textures), keyed by model URL. */
   modelProfiles: z.record(z.string(), ModelProfileSchema).optional(),
+  /** Shared reusable custom material definitions (`data/materials.json`) (#1572). */
+  materials: z.record(z.string(), CustomMaterialDefSchema).optional(),
   /** The MOD's own weapon meshes and hand mounts, merged over the built-in weapon catalog. */
   weaponCatalog: WeaponCatalogOverlaySchema.optional(),
   /** Battle status effects (`data/buffs.json`): icon, stacks, duration and per-stack effects. */

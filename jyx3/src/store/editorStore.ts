@@ -49,6 +49,7 @@ import {
   type WalkableAreaConfig,
 } from '../core/schema/modSchema';
 import { createBlankMod } from '../data/blankMod';
+import { bumpMaterialProfileRevision } from '../assets/modelProfiles';
 import type {
   EditorBatchTransformItem,
   EditorWalkablePaintMode,
@@ -597,6 +598,17 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       updater(next);
       const nextJson = JSON.stringify(next);
       if (nextJson === prevJson) return;
+      if (
+        prev.materials !== next.materials &&
+        JSON.stringify(prev.materials ?? null) !== JSON.stringify(next.materials ?? null)
+      ) {
+        bumpMaterialProfileRevision();
+      } else if (
+        prev.modelProfiles !== next.modelProfiles &&
+        JSON.stringify(prev.modelProfiles ?? null) !== JSON.stringify(next.modelProfiles ?? null)
+      ) {
+        bumpMaterialProfileRevision();
+      }
       const validation = validateMod(next);
       const now = Date.now();
       const canCoalesce = Boolean(
@@ -625,6 +637,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     applyModReplacement: (nextMod, recordHistory = true, focus) => {
       const prev = get().mod;
       const cloned = deepClone(nextMod);
+      bumpMaterialProfileRevision();
       const validation = validateMod(cloned);
       lastCoalesceKey = null;
       lastCoalesceAt = 0;
@@ -672,6 +685,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       const previous = s.history[s.history.length - 1];
       lastCoalesceKey = null;
       lastCoalesceAt = 0;
+      bumpMaterialProfileRevision();
       set({
         mod: previous,
         history: s.history.slice(0, -1),
@@ -689,6 +703,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       const next = s.future[0];
       lastCoalesceKey = null;
       lastCoalesceAt = 0;
+      bumpMaterialProfileRevision();
       set({
         mod: next,
         history: [...s.history.slice(-(MAX_UNDO_HISTORY - 1)), s.mod],

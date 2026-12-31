@@ -16,7 +16,7 @@ import type { DynamicBattleEnemySpec } from '../sdk/story';
 import { resolveDynamicBattleArena } from '../core/mod/dynamicBattleArena';
 import { setCustomClipsSource } from '../assets/customClips';
 import { setCustomVfxSource } from '../assets/customVfx';
-import { setModelProfileSource } from '../assets/modelProfiles';
+import { setMaterialLibrarySource, setModelProfileSource } from '../assets/modelProfiles';
 import { setRegisteredWeaponOverlaySource } from '../assets/assetResolver';
 import { withBasePath } from '../platform/basePath';
 import { fetchWithRetry } from '../platform/resilientFetch';
@@ -6905,6 +6905,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
 // The engine reads per-model overrides (borrowed motion rigs, re-skins) of whichever MOD is active.
 setModelProfileSource(() => useGameStore.getState().activeMod?.modelProfiles);
+setMaterialLibrarySource(() => useGameStore.getState().activeMod?.materials);
 setCustomClipsSource(() => useGameStore.getState().activeMod?.customClips);
 setCustomVfxSource(() => useGameStore.getState().activeMod?.customVfx);
 setRegisteredWeaponOverlaySource(() => useGameStore.getState().activeMod?.weaponCatalog);

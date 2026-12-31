@@ -110,6 +110,7 @@ import type {
   WuxiaEngineCallbacks,
 } from './core/types';
 import { SceneEditorController } from './editor/SceneEditorController';
+import { getMaterialProfileRevision } from '../assets/modelProfiles';
 import { EnvironmentRig } from './pipeline/EnvironmentRig';
 import { revealMapPlayer, worldCaveTarget } from './pipeline/WorldLandmarks';
 import {
@@ -257,6 +258,10 @@ export class WuxiaEngine {
   private characterCatalog = new Map<string, CharacterCatalogEntry>();
   private entityObjects = new Map<string, { kind: EditorEntityKind; id: string; obj: THREE.Object3D }>();
   private entityVisualSigs = new Map<string, string>();
+  private propWindByKey = new Map<
+    string,
+    Array<{ uTime: { value: number }; uWindStrength: { value: number } }>
+  >();
   private overriddenSceneNodePaths = new Set<string>();
   private allowSceneNodePicking = true;
   private entityTargetPaths = new Map<string, string[]>();
@@ -2483,7 +2488,11 @@ export class WuxiaEngine {
     pending?: Promise<void>[]
   ): { obj: THREE.Object3D; sig: string } {
     const rev = isLocalModAssetPath(prop.gltfUrl) ? getRuntimeAssetContextVersion() : 0;
-    const sig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|rev=${rev}|${prop.colorTint ?? ''}`;
+    const matRev = getMaterialProfileRevision();
+    const ovKey = prop.materialOverrides ? JSON.stringify(prop.materialOverrides) : '';
+    const sig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|rev=${rev}|mat=${matRev}|${ovKey}|${prop.colorTint ?? ''}`;
+    const propKey = `prop:${prop.id}`;
+    this.propWindByKey.delete(propKey);
     const holder = new THREE.Group();
     holder.position.set(prop.position.x, prop.position.y, prop.position.z);
     holder.rotation.set(prop.rotation.x, prop.rotation.y, prop.rotation.z);
@@ -2494,12 +2503,19 @@ export class WuxiaEngine {
     const actorScale = this.mode === 'editor' ? undefined : this.actorScaleUniform;
     if (prop.gltfUrl) {
       holder.add(this.createLoadingPlaceholderBox(0xfbbf24));
+      const windRefs: Array<{ uTime: { value: number }; uWindStrength: { value: number } }> = [];
       const p = buildScenePropObject(prop.kind, prop.colorTint, prop.gltfUrl, {
         viewTarget,
         cutoutWeight,
         actorScale,
         emissive: prop.emissive,
         emissiveIntensity: prop.emissiveIntensity,
+        materialOverrides: prop.materialOverrides,
+        onShaderCreated: (_m, refs) => {
+          if (refs.uTime && refs.uWindStrength) {
+            windRefs.push({ uTime: refs.uTime, uWindStrength: refs.uWindStrength });
+          }
+        },
         onError: (err) => {
           this.callbacks.onEditorModelError?.(
             `prop:${prop.id}`,
@@ -2515,6 +2531,9 @@ export class WuxiaEngine {
         disposeObjectSubtree(holder);
         holder.clear();
         holder.add(obj);
+        if (windRefs.length > 0) {
+          this.propWindByKey.set(propKey, windRefs);
+        }
         this.tagEntitySubtree('prop', prop.id, holder);
         this.rebuildDynamicNavCollisions(this.currentSceneDef);
         if (
@@ -3027,6 +3046,7 @@ export class WuxiaEngine {
     this.player.setAreaMask(NAV_AREA_NORMAL);
     this.entityObjects.clear();
     this.entityVisualSigs.clear();
+    this.propWindByKey.clear();
     this.overriddenSceneNodePaths.clear();
     this.entityTargetPaths.clear();
     this.pickableEntities = [];
@@ -3525,6 +3545,7 @@ export class WuxiaEngine {
         this.entityObjects.delete(key);
       }
       this.entityVisualSigs.delete(key);
+      this.propWindByKey.delete(key);
       this.entityTargetPaths.delete(key);
       this.chestLids.delete(key);
     };
@@ -3557,7 +3578,9 @@ export class WuxiaEngine {
 
     for (const prop of sceneDef.props) {
       const rev = isLocalModAssetPath(prop.gltfUrl) ? getRuntimeAssetContextVersion() : 0;
-      const nextSig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|rev=${rev}|${prop.colorTint ?? ''}`;
+      const matRev = getMaterialProfileRevision();
+      const ovKey = prop.materialOverrides ? JSON.stringify(prop.materialOverrides) : '';
+      const nextSig = `prop|${prop.kind}|${prop.gltfUrl ?? ''}|rev=${rev}|mat=${matRev}|${ovKey}|${prop.colorTint ?? ''}`;
       rebuildIfChanged(
         `prop:${prop.id}`,
         'prop',
@@ -3585,7 +3608,8 @@ export class WuxiaEngine {
         !npc.gltfUrl &&
         (Boolean(npc.embeddedInScene) || Boolean(npc.targetNodePaths?.length));
       const rev = isLocalModAssetPath(customUrl) ? getRuntimeAssetContextVersion() : 0;
-      const nextSig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|rev=${rev}|${
+      const matRev = getMaterialProfileRevision();
+      const nextSig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|rev=${rev}|mat=${matRev}|${
         isBakedInGlb ? 1 : 0
       }|${npc.interactRadius}|${info?.modelStyle ?? 'hero'}`;
       rebuildIfChanged(
@@ -3610,7 +3634,8 @@ export class WuxiaEngine {
         !chest.gltfUrl &&
         (Boolean(chest.embeddedInScene) || Boolean(chest.targetNodePaths?.length));
       const rev = isLocalModAssetPath(chest.gltfUrl) ? getRuntimeAssetContextVersion() : 0;
-      const nextSig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}|rev=${rev}`;
+      const matRev = getMaterialProfileRevision();
+      const nextSig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}|rev=${rev}|mat=${matRev}`;
       rebuildIfChanged(
         `chest:${chest.id}`,
         'chest',
@@ -5894,6 +5919,15 @@ export class WuxiaEngine {
           this.actorCutoutWeight.value = 0;
           this.terrainRevealWeight.value = 0;
           this.mapRevealSetVisible?.(false);
+        }
+        if (this.propWindByKey.size > 0) {
+          const wStrength = this.env.getWindStrength();
+          for (const list of this.propWindByKey.values()) {
+            for (const entry of list) {
+              entry.uTime.value = elapsed;
+              entry.uWindStrength.value = wStrength;
+            }
+          }
         }
       }
       if (this.activeChestAnims.length > 0) {

@@ -626,7 +626,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     });
     renderer.setEditorPlaceActive(Boolean(placementTool));
     renderer.setEditorPlacePreviewColor(getToolPreviewColor(placementTool));
-  }, [scene, mod.characters, mod.protagonistId, mod.meta.id, activeProject, assetVersion]);
+  }, [scene, mod.characters, mod.protagonistId, mod.meta.id, mod.materials, mod.modelProfiles, activeProject, assetVersion]);
 
   useEffect(() => {
     rendererRef.current?.setGizmoMode(gizmoMode);
