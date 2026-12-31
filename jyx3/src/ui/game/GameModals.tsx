@@ -199,7 +199,7 @@ export const SystemModal: React.FC<{
   initialView?: 'menu' | 'console';
 }> = ({ onClose, initialView = 'menu' }) => {
   useLocale();
-  const { exitToTitle, runDebugCommand, modExtensionRuntime, checkCanOpenConsole, debugLogs, clearDebugLogs } = useGameStore();
+  const { exitToTitle, returnToEditor, returnToEditorAfterTest, runDebugCommand, modExtensionRuntime, checkCanOpenConsole, debugLogs, clearDebugLogs } = useGameStore();
   const consoleGate = checkCanOpenConsole('menu');
   const [view, setView] = useState<'menu' | 'save' | 'load' | 'settings' | 'console'>(initialView);
   const [confirmExit, setConfirmExit] = useState(false);
@@ -373,6 +373,12 @@ export const SystemModal: React.FC<{
           <LogOut />
           {t('回到主菜单')}
         </button>
+        {returnToEditorAfterTest && (
+          <button onClick={returnToEditor}>
+            <ChevronLeft />
+            {t('返回 侠启Studio')}
+          </button>
+        )}
         <button data-command="back start" onClick={onClose}>
           <ChevronLeft />
           {t('返回游戏')}
@@ -410,7 +416,7 @@ export const SystemModal: React.FC<{
 
 export const EndingModal: React.FC = () => {
   useLocale();
-  const { ending, runtime, exitToTitle } = useGameStore();
+  const { ending, runtime, exitToTitle, returnToEditor, returnToEditorAfterTest } = useGameStore();
   const [creditsDone, setCreditsDone] = useState(false);
   const [fastForward, setFastForward] = useState(false);
 
@@ -529,6 +535,18 @@ export const EndingModal: React.FC = () => {
           >
             {t('回到主菜单')}
           </button>
+          {returnToEditorAfterTest && (
+            <button
+              className="ink-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                ending.resolve();
+                returnToEditor();
+              }}
+            >
+              {t('返回 侠启Studio')}
+            </button>
+          )}
         </div>
       )}
     </section>
@@ -537,7 +555,7 @@ export const EndingModal: React.FC = () => {
 
 export const GameOverModal: React.FC = () => {
   useLocale();
-  const { gameOver, exitToTitle } = useGameStore();
+  const { gameOver, exitToTitle, returnToEditor, returnToEditorAfterTest } = useGameStore();
   const [loads, setLoads] = useState(false);
   if (!gameOver) return null;
   if (loads)
@@ -556,6 +574,11 @@ export const GameOverModal: React.FC = () => {
         <button className="ink-btn" onClick={exitToTitle}>
           {t('返回标题')}
         </button>
+        {returnToEditorAfterTest && (
+          <button className="ink-btn" onClick={returnToEditor}>
+            {t('返回 侠启Studio')}
+          </button>
+        )}
       </div>
     </section>
   );

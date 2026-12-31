@@ -230,6 +230,8 @@ pub struct SteamWorkshopItemPayload {
     pub jyx3_mod_description: Option<String>,
     pub jyx3_mod_cover_path: Option<String>,
     pub jyx3_mod_logo_path: Option<String>,
+    #[serde(default)]
+    pub jyx3_mod_protected: bool,
     pub jyx3_metadata: bool,
     pub visibility: Option<String>,
     pub compatibility: String,
@@ -1491,6 +1493,7 @@ pub struct InspectedWorkshopDir {
     pub mod_description: Option<String>,
     pub mod_cover_path: Option<String>,
     pub mod_logo_path: Option<String>,
+    pub mod_protected: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1502,6 +1505,12 @@ struct ParsedManifestMeta {
     mod_description: Option<String>,
     mod_cover_path: Option<String>,
     mod_logo_path: Option<String>,
+    mod_protected: bool,
+}
+
+fn is_protected_mod_json(json: &Value) -> bool {
+    json.get("protected").and_then(|v| v.as_bool()) == Some(true)
+        || json.get("format").and_then(|v| v.as_str()) == Some("jyx3-protected-mod/v1")
 }
 
 fn extract_cover_and_logo(json: &Value, project_dir: Option<&Path>) -> (Option<String>, Option<String>) {
@@ -1562,6 +1571,7 @@ fn parsed_meta_from_json_value(json: &Value, project_dir: Option<&Path>) -> Pars
         mod_description: get_str("description"),
         mod_cover_path,
         mod_logo_path,
+        mod_protected: is_protected_mod_json(json),
     }
 }
 
@@ -1686,8 +1696,11 @@ fn read_large_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMet
     if !trimmed.trim_start().starts_with('{') {
         return None;
     }
+    let has_protected_marker = trimmed.contains("\"jyx3-protected-mod/v1\"")
+        || trimmed.contains("\"protected\":true")
+        || trimmed.contains("\"protected\": true");
     let has_mod_marker = trimmed.contains("\"scenes\"")
-        || trimmed.contains("\"protected\"")
+        || has_protected_marker
         || trimmed.contains("\"payload\"");
     if !has_mod_marker {
         return None;
@@ -1695,12 +1708,19 @@ fn read_large_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMet
     if let Some(meta_slice) = extract_json_object_after_key(trimmed, "meta") {
         if let Ok(meta_val) = serde_json::from_str::<Value>(meta_slice) {
             if meta_val.is_object() {
-                let wrapped = serde_json::json!({ "meta": meta_val });
+                let wrapped = if has_protected_marker {
+                    serde_json::json!({ "meta": meta_val, "protected": true })
+                } else {
+                    serde_json::json!({ "meta": meta_val })
+                };
                 return Some(parsed_meta_from_json_value(&wrapped, None));
             }
         }
     }
-    Some(ParsedManifestMeta::default())
+    Some(ParsedManifestMeta {
+        mod_protected: has_protected_marker,
+        ..Default::default()
+    })
 }
 
 fn read_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMeta> {
@@ -1714,8 +1734,13 @@ fn read_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMeta> {
     let raw = fs::read_to_string(json_path).ok()?;
     let json: Value = serde_json::from_str(&raw).ok()?;
     let mod_meta = json.get("meta")?;
-    let scenes = json.get("scenes")?;
-    if !mod_meta.is_object() || !scenes.is_array() {
+    if !mod_meta.is_object() {
+        return None;
+    }
+    let is_plain_mod = json.get("scenes").map(|v| v.is_array()).unwrap_or(false);
+    let is_protected_env =
+        is_protected_mod_json(&json) && json.get("payload").map(|v| v.is_string()).unwrap_or(false);
+    if !is_plain_mod && !is_protected_env {
         return None;
     }
     Some(parsed_meta_from_json_value(&json, None))
@@ -1841,6 +1866,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
             mod_description: meta.mod_description,
             mod_cover_path: meta.mod_cover_path,
             mod_logo_path: meta.mod_logo_path,
+            mod_protected: meta.mod_protected,
         };
     }
 
@@ -1890,7 +1916,38 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                     mod_description: meta.mod_description,
                     mod_cover_path: meta.mod_cover_path,
                     mod_logo_path: meta.mod_logo_path,
+                    mod_protected: meta.mod_protected,
                 };
+            }
+            if let Ok(sub_ents) = fs::read_dir(sub) {
+                let mut sub_pkgs: Vec<PathBuf> = sub_ents
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.is_file()
+                            && p.file_name()
+                                .map(|n| n.to_string_lossy().to_ascii_lowercase().ends_with(".jyx3mod.json"))
+                                .unwrap_or(false)
+                    })
+                    .collect();
+                sub_pkgs.sort();
+                for jf in &sub_pkgs {
+                    if let Some(meta) = read_single_file_mod_meta(jf) {
+                        return InspectedWorkshopDir {
+                            compatibility: "jyx3-single-file".to_string(),
+                            project_path: Some(jf.to_string_lossy().to_string()),
+                            project_format: Some("single-file".to_string()),
+                            mod_id: meta.mod_id,
+                            mod_name: meta.mod_name,
+                            mod_version: meta.mod_version,
+                            mod_author: meta.mod_author,
+                            mod_description: meta.mod_description,
+                            mod_cover_path: meta.mod_cover_path,
+                            mod_logo_path: meta.mod_logo_path,
+                            mod_protected: meta.mod_protected,
+                        };
+                    }
+                }
             }
         }
 
@@ -1919,6 +1976,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                 mod_description: legacy_meta.mod_description,
                 mod_cover_path: None,
                 mod_logo_path: None,
+                mod_protected: false,
             };
         }
 
@@ -1941,6 +1999,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                     mod_description: meta.mod_description,
                     mod_cover_path: meta.mod_cover_path,
                     mod_logo_path: meta.mod_logo_path,
+                    mod_protected: meta.mod_protected,
                 };
             }
         }
@@ -1968,6 +2027,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                 mod_description: legacy_meta.mod_description,
                 mod_cover_path: None,
                 mod_logo_path: None,
+                mod_protected: false,
             };
         }
 
@@ -1988,6 +2048,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                         mod_description: sub_meta.mod_description,
                         mod_cover_path: None,
                         mod_logo_path: None,
+                        mod_protected: false,
                     };
                 }
             }
@@ -2515,6 +2576,7 @@ fn assemble_item_payload(
         jyx3_mod_description: inspected.mod_description,
         jyx3_mod_cover_path: inspected.mod_cover_path,
         jyx3_mod_logo_path: inspected.mod_logo_path,
+        jyx3_mod_protected: inspected.mod_protected,
         jyx3_metadata: web.map(|w| w.is_jyx3_metadata).unwrap_or(false),
         visibility: web.and_then(|w| w.visibility.clone()),
         compatibility: inspected.compatibility,

@@ -744,6 +744,20 @@ export const DataConfigHubPanel: React.FC = () => {
             if (x) x.description = String(v);
           }, true, `skill:${s.id}:desc`),
       },
+      {
+        key: 'iconUrl',
+        label: tr('武学图标'),
+        schemaKey: 'iconUrl',
+        kind: 'string',
+        widthClass: 'w-44',
+        defaultHidden: true,
+        getValue: (s) => s.iconUrl ?? '',
+        setValue: (s, v) =>
+          mutateMod((d) => {
+            const x = d.skills.find((r) => r.id === s.id);
+            if (x) x.iconUrl = String(v ?? '').trim() || undefined;
+          }, true, `skill:${s.id}:iconUrl`),
+      },
     ],
     [mutateMod, locale]
   );

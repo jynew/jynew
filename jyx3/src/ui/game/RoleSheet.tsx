@@ -178,7 +178,7 @@ export function RoleSheetPages({
               const skStyle = skillStyles?.[sk.skillId];
               return (
                 <div key={sk.skillId} title={skStyle?.hint ? tMod(skStyle.hint) : undefined}>
-                  <SkillArt name={def.name} category={def.category} />
+                  <SkillArt name={def.name} category={def.category} iconUrl={def.iconUrl} />
                   {skStyle?.prefix && (
                     <span className="role-sheet-skill-prefix">{rich(skStyle.prefix)}</span>
                   )}

@@ -30,6 +30,7 @@ const SMOKE_FRAGMENT_SHADER = /* glsl */ `
 uniform sampler2D uMap;
 uniform float uHasMap;
 uniform float uMaskMode;
+uniform float uFallbackMode;
 uniform vec3 uColor;
 uniform float uOpacity;
 varying vec2 vUv;
@@ -50,6 +51,25 @@ void main() {
       texRgb = t.rgb;
       mask = t.a;
     }
+  } else if (uFallbackMode > 1.5) {
+    // Procedural turbulent splash droplets
+    vec2 p = (vUv - 0.5) * 2.0;
+    float d = length(p);
+    float ang = atan(p.y, p.x);
+    float wobble = 0.72 + 0.22 * sin(ang * 5.0) + 0.12 * cos(ang * 9.0 + 1.1);
+    float core = smoothstep(wobble, wobble * 0.25, d);
+    float mist = smoothstep(1.0, 0.25, d) * 0.45;
+    mask = clamp(max(core, mist), 0.0, 1.0);
+  } else if (uFallbackMode > 0.5) {
+    // Procedural frothy water foam ring
+    vec2 p = (vUv - 0.5) * 2.0;
+    float d = length(p);
+    float ang = atan(p.y, p.x);
+    float n = 0.07 * sin(ang * 6.0) + 0.05 * cos(ang * 11.0 - 0.6);
+    float outer = smoothstep(0.95 + n, 0.62 + n, d);
+    float inner = smoothstep(0.28 + n * 0.5, 0.62 + n * 0.5, d);
+    float wisps = 0.65 + 0.35 * sin(ang * 7.0 + d * 8.0);
+    mask = clamp(outer * (0.45 + 0.55 * inner) * wisps, 0.0, 1.0);
   } else {
     vec2 p = (vUv - 0.5) * 2.0;
     mask = clamp(1.0 - dot(p, p), 0.0, 1.0);
@@ -276,6 +296,7 @@ interface SmokeParticle {
   age: number;
   life: number;
   speed: number;
+  upVel: number;
   offsetX: number;
   offsetZ: number;
   driftX: number;
@@ -287,7 +308,7 @@ interface SmokeParticle {
 
 interface EmitterHandle {
   def: SceneVfxEmitter;
-  kind: 'smoke' | 'butterflies' | 'bees';
+  kind: 'smoke' | 'butterflies' | 'bees' | 'water_foam' | 'water_splash';
   group: THREE.Group;
   inst: THREE.InstancedMesh;
   mat: THREE.ShaderMaterial;
@@ -334,6 +355,7 @@ export class SceneVfxSystem {
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpRoll = new THREE.Quaternion();
   private readonly zAxis = new THREE.Vector3(0, 0, 1);
+  private readonly flatQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
   private disposed = false;
 
   constructor(defs: readonly SceneVfxEmitter[] = []) {
@@ -368,9 +390,14 @@ export class SceneVfxSystem {
       this.addButterflyEmitter(def);
       return;
     }
+    if (def.kind === 'water_foam' || def.kind === 'water_splash') {
+      this.addWaterEmitter(def);
+      return;
+    }
     const group = new THREE.Group();
     group.name = `SceneVfx_${def.id}`;
     group.position.set(def.position.x, def.position.y, def.position.z);
+    if (def.rotY) group.rotation.y = def.rotY;
 
     const maxParticles = Math.max(1, Math.min(120, Math.floor(def.maxParticles ?? 30)));
     const geo = new THREE.PlaneGeometry(1, 1);
@@ -388,6 +415,7 @@ export class SceneVfxSystem {
         uMap: { value: placeholderTex },
         uHasMap: { value: 0.0 },
         uMaskMode: { value: 0.0 },
+        uFallbackMode: { value: 0.0 },
         uColor: { value: new THREE.Color(def.color || '#ffffff') },
         uOpacity: { value: baseOpacity },
       },
@@ -417,6 +445,7 @@ export class SceneVfxSystem {
         age,
         life,
         speed: baseSpeed * (0.78 + rand() * 0.44),
+        upVel: 0,
         offsetX: Math.cos(angle) * r,
         offsetZ: Math.sin(angle) * r,
         driftX: Math.cos(angle) * spread * (0.35 + rand() * 0.65),
@@ -451,6 +480,147 @@ export class SceneVfxSystem {
     this.emitters.set(def.id, handle);
     this.updateEmitter(handle, 0, null);
     this.loadTextureAsync(handle, def.textureUrl || DEFAULT_SMOKE_TEXTURE);
+  }
+
+  private addWaterEmitter(def: SceneVfxEmitter): void {
+    const isSplash = def.kind === 'water_splash';
+    const group = new THREE.Group();
+    group.name = `SceneVfx_${def.id}`;
+    group.position.set(def.position.x, def.position.y, def.position.z);
+    if (def.rotY) group.rotation.y = def.rotY;
+
+    const maxParticles = Math.max(1, Math.min(120, Math.floor(def.maxParticles ?? (isSplash ? 28 : 22))));
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const alphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(maxParticles), 1);
+    geo.setAttribute('aAlpha', alphaAttr);
+
+    const placeholderTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    placeholderTex.needsUpdate = true;
+
+    const baseOpacity = Math.max(0, Math.min(1, def.opacity ?? (isSplash ? 0.68 : 0.58)));
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: SMOKE_VERTEX_SHADER,
+      fragmentShader: SMOKE_FRAGMENT_SHADER,
+      uniforms: {
+        uMap: { value: placeholderTex },
+        uHasMap: { value: 0.0 },
+        uMaskMode: { value: 0.0 },
+        uFallbackMode: { value: isSplash ? 2.0 : 1.0 },
+        uColor: { value: new THREE.Color(def.color || (isSplash ? '#e8f7ff' : '#d8f1fa')) },
+        uOpacity: { value: baseOpacity },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const inst = new THREE.InstancedMesh(geo, mat, maxParticles);
+    inst.name = `SceneVfxMesh_${def.id}`;
+    inst.frustumCulled = false;
+    inst.renderOrder = isSplash ? 6 : 5;
+    inst.raycast = () => {};
+
+    const rand = makeSeededRand(hashString(def.id));
+    const baseLife = Math.max(0.4, def.lifetime ?? (isSplash ? 1.8 : 2.6));
+    const baseSpeed = Math.max(0, def.speed ?? (isSplash ? 2.2 : 0.9));
+    const spread = Math.max(0.1, def.spread ?? (isSplash ? 2.4 : 4.0));
+    const particles: SmokeParticle[] = [];
+    for (let i = 0; i < maxParticles; i++) {
+      const life = baseLife * (0.75 + rand() * 0.5);
+      const age = def.prewarm !== false ? (i / maxParticles) * life : -(i / maxParticles) * life;
+      const angle = rand() * Math.PI * 2;
+      const r = Math.sqrt(rand()) * spread * (isSplash ? 0.55 : 0.65);
+      const driftDist = spread * (isSplash ? 0.35 + rand() * 0.45 : 0.25 + rand() * 0.4);
+      particles.push({
+        age,
+        life,
+        speed: baseSpeed * (0.7 + rand() * 0.6),
+        upVel: isSplash ? baseSpeed * (0.9 + rand() * 0.7) : baseSpeed * (0.28 + rand() * 0.35),
+        offsetX: Math.cos(angle) * r,
+        offsetZ: Math.sin(angle) * r,
+        driftX: Math.cos(angle) * driftDist + (isSplash ? 0 : baseSpeed * 0.45),
+        driftZ: Math.sin(angle) * driftDist,
+        rot: rand() * Math.PI * 2,
+        rotSpeed: (rand() * 2 - 1) * (isSplash ? 0.65 : 0.45),
+        sizeMul: 0.72 + rand() * 0.58,
+      });
+    }
+
+    group.add(inst);
+    group.visible = !def.hiddenByDefault;
+    this.root.add(group);
+
+    const handle: EmitterHandle = {
+      def,
+      kind: isSplash ? 'water_splash' : 'water_foam',
+      group,
+      inst,
+      mat,
+      geo,
+      alphaAttr,
+      placeholderTex,
+      tex: null,
+      ownedTex: false,
+      particles,
+      butterflies: [],
+      elapsed: 0,
+      visibleByNode: !def.hiddenByDefault,
+      disposed: false,
+    };
+    this.emitters.set(def.id, handle);
+    this.updateWaterEmitter(handle, 0, null);
+    if (def.textureUrl) {
+      this.loadTextureAsync(handle, def.textureUrl);
+    }
+  }
+
+  private updateWaterEmitter(handle: EmitterHandle, dt: number, camera: THREE.Camera | null): void {
+    const isSplash = handle.kind === 'water_splash';
+    const baseSize = Math.max(0.1, handle.def.size ?? (isSplash ? 2.4 : 4.2));
+    const camQuat = camera ? camera.quaternion : null;
+    const alphaAttr = handle.alphaAttr;
+    if (!alphaAttr) return;
+    const gravity = isSplash ? 4.2 : 1.1;
+    for (let i = 0; i < handle.particles.length; i++) {
+      const p = handle.particles[i];
+      p.age += dt;
+      if (p.age >= p.life) p.age -= p.life;
+      if (p.age < 0) {
+        this.tmpScale.set(0, 0, 0);
+        this.tmpPos.set(0, 0, 0);
+        this.tmpMat.compose(this.tmpPos, this.tmpQuat.identity(), this.tmpScale);
+        handle.inst.setMatrixAt(i, this.tmpMat);
+        alphaAttr.setX(i, 0);
+        continue;
+      }
+      const t = Math.max(0, Math.min(1, p.age / p.life));
+      const sizeCurve = isSplash
+        ? (t < 0.45 ? 0.35 + (t / 0.45) * 0.65 : 1.0 - ((t - 0.45) / 0.55) * 0.3)
+        : (t < 0.5 ? 0.45 + (t / 0.5) * 0.6 : 1.05 - ((t - 0.5) / 0.5) * 0.2);
+      const alphaCurve = isSplash
+        ? (t < 0.16 ? t / 0.16 : t < 0.48 ? 1.0 : Math.max(0, 1.0 - (t - 0.48) / 0.52))
+        : (t < 0.18 ? t / 0.18 : t < 0.55 ? 1.0 : Math.max(0, 1.0 - (t - 0.55) / 0.45));
+      const s = baseSize * p.sizeMul * sizeCurve;
+      const y = isSplash
+        ? Math.max(-0.15, p.upVel * p.age - 0.5 * gravity * p.age * p.age)
+        : Math.max(0.06, p.upVel * p.age - 0.5 * gravity * p.age * p.age);
+      const x = p.offsetX + p.driftX * t;
+      const z = p.offsetZ + p.driftZ * t;
+      this.tmpPos.set(x, y, z);
+      this.tmpScale.set(s, s, s);
+      const angle = p.rot + p.rotSpeed * p.age;
+      this.tmpRoll.setFromAxisAngle(this.zAxis, angle);
+      if (isSplash && camQuat) {
+        this.tmpQuat.copy(camQuat).multiply(this.tmpRoll);
+      } else {
+        this.tmpQuat.copy(this.flatQuat).multiply(this.tmpRoll);
+      }
+      this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+      handle.inst.setMatrixAt(i, this.tmpMat);
+      alphaAttr.setX(i, alphaCurve);
+    }
+    handle.inst.instanceMatrix.needsUpdate = true;
+    alphaAttr.needsUpdate = true;
   }
 
   private addButterflyEmitter(def: SceneVfxEmitter): void {
@@ -654,6 +824,8 @@ export class SceneVfxSystem {
       if (!handle.group.visible) continue;
       if (handle.kind === 'butterflies' || handle.kind === 'bees') {
         this.updateButterflyEmitter(handle, clamped);
+      } else if (handle.kind === 'water_foam' || handle.kind === 'water_splash') {
+        this.updateWaterEmitter(handle, clamped, camera);
       } else {
         this.updateEmitter(handle, clamped, camera);
       }

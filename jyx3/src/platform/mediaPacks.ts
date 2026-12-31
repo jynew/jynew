@@ -8,7 +8,8 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { readZipArchive } from '../core/editor/zipArchive';
+import { openLazyZipBlob, readZipArchive, type LazyZipArchive } from '../core/editor/zipArchive';
+import type { ModMediaPackDecl } from '../core/schema/modSchema';
 import { notifyRuntimeAssetContextChanged } from '../assets/assetResolver';
 import { isTauriRuntime } from './storage';
 import { t as tr } from '../core/i18n';
@@ -19,6 +20,8 @@ export interface ModMediaPackInfo {
   fileCount: number;
   totalBytes: number;
   importedAt: string;
+  source?: 'imported' | 'auto';
+  archivePath?: string;
 }
 
 export interface ModMediaPackImportResult {
@@ -135,7 +138,15 @@ interface StoredPackFileRecord {
 let packDbPromise: Promise<IDBDatabase | null> | null = null;
 const memoryPacksFallback = new Map<string, StoredPackRecord>();
 const memoryFilesFallback = new Map<string, StoredPackFileRecord>();
+interface AutoMountedWebPack {
+  info: ModMediaPackInfo;
+  archive: LazyZipArchive;
+  /** Maps normalized relative path (single common root unwrapped) -> raw ZIP entry name. */
+  entries: Map<string, string>;
+}
+
 const blobUrlCache = new Map<string, string>();
+const autoMountedWebPacks = new Map<string, Map<string, AutoMountedWebPack>>();
 const MAX_BLOB_URL_CACHE = 96;
 
 function revokeAllPackBlobUrls(): void {
@@ -475,6 +486,159 @@ export function resolveMediaPackUriSync(rawUri: string, modId = activeMediaPackM
   return blobUrlCache.get(cacheKey) ?? rawUri;
 }
 
+function stripCommonSingleRootPaths(rawPaths: string[]): Map<string, string> {
+  const items = rawPaths.map((orig) => ({ rel: orig, orig }));
+  let cur = items;
+  for (let pass = 0; pass < 3; pass++) {
+    const firstSegs = new Set<string>();
+    let allNested = true;
+    for (const e of cur) {
+      const slash = e.rel.indexOf('/');
+      if (slash < 0) {
+        allNested = false;
+        break;
+      }
+      firstSegs.add(e.rel.slice(0, slash));
+    }
+    if (allNested && firstSegs.size === 1) {
+      const prefixLen = Array.from(firstSegs)[0].length + 1;
+      cur = cur.map((e) => ({ rel: e.rel.slice(prefixLen), orig: e.orig }));
+    } else {
+      break;
+    }
+  }
+  const out = new Map<string, string>();
+  for (const e of cur) out.set(e.rel, e.orig);
+  return out;
+}
+
+function mergeWebPackInfos(modId: string, imported: ModMediaPackInfo[]): ModMediaPackInfo[] {
+  const safeMod = sanitizeId(modId);
+  const byId = new Map<string, ModMediaPackInfo>();
+  const autoMap = autoMountedWebPacks.get(safeMod);
+  if (autoMap) {
+    for (const [k, pack] of autoMap.entries()) {
+      byId.set(k, pack.info);
+    }
+  }
+  for (const info of imported) {
+    byId.set(info.packId, { ...info, source: 'imported' });
+  }
+  return Array.from(byId.values()).sort((a, b) => a.packId.localeCompare(b.packId));
+}
+
+export interface SyncAutoMediaPacksOptions {
+  searchDirs?: string[];
+  dirHandles?: FileSystemDirectoryHandle[];
+  decls?: ModMediaPackDecl[];
+}
+
+export async function syncAutoMediaPacksForMod(
+  modId: string,
+  opts: SyncAutoMediaPacksOptions = {}
+): Promise<ModMediaPackInfo[]> {
+  const safeMod = sanitizeId(modId);
+  const searchDirs = (opts.searchDirs ?? []).filter((d) => d && d.trim().length > 0);
+  const decls = opts.decls ?? [];
+
+  if (isTauriRuntime()) {
+    const merged = await invoke<ModMediaPackInfo[]>('media_pack_sync_auto_mounts', {
+      modId: safeMod,
+      searchDirs,
+      decls: decls.length > 0 ? decls : null,
+    });
+    notifyRuntimeAssetContextChanged();
+    return merged;
+  }
+
+  // Web / Mobile browser directory-handle lazy ZIP auto-mount
+  autoMountedWebPacks.delete(safeMod);
+  revokeAllPackBlobUrls();
+  const dirHandles = opts.dirHandles ?? [];
+  if (dirHandles.length > 0) {
+    const discovered = new Map<string, AutoMountedWebPack>();
+    const mountFromFile = async (packId: string, file: File, label?: string) => {
+      const safePack = sanitizeId(packId);
+      if (discovered.has(safePack)) return;
+      try {
+        const archive = await openLazyZipBlob(file);
+        const mediaRawNames = archive.listEntries().filter((name) => {
+          const parts = name.split('/').filter(Boolean);
+          if (parts.length === 0) return false;
+          if (parts.some((p) => p === '.' || p === '..' || p.startsWith('.') || p === '__MACOSX')) {
+            return false;
+          }
+          return isSupportedMediaFileName(parts[parts.length - 1]);
+        });
+        if (mediaRawNames.length === 0) return;
+        const entries = stripCommonSingleRootPaths(mediaRawNames);
+        let totalBytes = 0;
+        for (const orig of entries.values()) {
+          totalBytes += archive.getEntryMeta(orig)?.uncompressedSize ?? 0;
+        }
+        discovered.set(safePack, {
+          info: {
+            packId: safePack,
+            label,
+            fileCount: entries.size,
+            totalBytes,
+            importedAt: '',
+            source: 'auto',
+            archivePath: file.name,
+          },
+          archive,
+          entries,
+        });
+      } catch {
+        // Ignore corrupt/unreadable ZIP archives without blocking MOD launch.
+      }
+    };
+
+    for (const handle of dirHandles) {
+      // 1. Explicit manifest declarations
+      for (const decl of decls) {
+        const candidates = decl.filenames?.length ? decl.filenames : [`${decl.id}.zip`];
+        for (const fname of candidates) {
+          try {
+            const fh = await handle.getFileHandle(fname);
+            await mountFromFile(decl.id, await fh.getFile(), decl.label);
+            break;
+          } catch {
+            // file absent in this dir
+          }
+        }
+      }
+      // 2. Generic `media_pack*.zip` auto-discovery
+      try {
+        const iter = (
+          handle as FileSystemDirectoryHandle & {
+            values?: () => AsyncIterable<FileSystemHandle>;
+          }
+        ).values?.();
+        if (iter) {
+          for await (const ent of iter) {
+            if (ent.kind !== 'file') continue;
+            const lower = ent.name.toLowerCase();
+            if (!lower.startsWith('media_pack') || !lower.endsWith('.zip')) continue;
+            const stem = ent.name.slice(0, -4);
+            const declLabel = decls.find((d) => sanitizeId(d.id) === sanitizeId(stem))?.label;
+            const file = await (ent as FileSystemFileHandle).getFile();
+            await mountFromFile(stem, file, declLabel);
+          }
+        }
+      } catch {
+        // Ignore directory iteration errors
+      }
+    }
+    if (discovered.size > 0) {
+      autoMountedWebPacks.set(safeMod, discovered);
+    }
+  }
+  notifyRuntimeAssetContextChanged();
+  const imported = await idbListPacks(safeMod);
+  return mergeWebPackInfos(safeMod, imported);
+}
+
 export async function resolveMediaPackUriAsync(
   rawUri: string,
   modId = activeMediaPackModId
@@ -484,19 +648,35 @@ export async function resolveMediaPackUriAsync(
   if (isTauriRuntime()) {
     return buildDesktopPackUrl(modId, parsed.packId, parsed.relPath);
   }
-  const cacheKey = `${sanitizeId(modId)}::${sanitizeId(parsed.packId)}::${parsed.relPath}`;
+  const safeMod = sanitizeId(modId);
+  const safePack = sanitizeId(parsed.packId);
+  const cacheKey = `${safeMod}::${safePack}::${parsed.relPath}`;
   const cached = blobUrlCache.get(cacheKey);
   if (cached) return cached;
   const rec = await idbGetPackFile(modId, parsed.packId, parsed.relPath);
-  if (!rec) return rawUri;
-  return cacheBlobUrl(cacheKey, new Blob([rec.data], { type: rec.mimeType }));
+  if (rec) {
+    return cacheBlobUrl(cacheKey, new Blob([rec.data], { type: rec.mimeType }));
+  }
+  const autoPack = autoMountedWebPacks.get(safeMod)?.get(safePack);
+  const rawEntryName = autoPack?.entries.get(parsed.relPath);
+  if (autoPack && rawEntryName) {
+    const bytes = await autoPack.archive.readEntry(rawEntryName);
+    if (bytes) {
+      return cacheBlobUrl(
+        cacheKey,
+        new Blob([bytes as Uint8Array<ArrayBuffer>], { type: guessMediaMime(parsed.relPath) })
+      );
+    }
+  }
+  return rawUri;
 }
 
 export async function listModMediaPacks(modId: string): Promise<ModMediaPackInfo[]> {
   if (isTauriRuntime()) {
     return invoke<ModMediaPackInfo[]>('media_pack_list', { modId });
   }
-  return idbListPacks(modId);
+  const imported = await idbListPacks(modId);
+  return mergeWebPackInfos(modId, imported);
 }
 
 export async function hasModMediaPack(modId: string, packId: string): Promise<boolean> {
@@ -509,7 +689,13 @@ export async function listModMediaPackFiles(modId: string, packId: string): Prom
   if (isTauriRuntime()) {
     return invoke<string[]>('media_pack_list_files', { modId, packId });
   }
-  return idbListPackFiles(modId, packId);
+  const importedFiles = await idbListPackFiles(modId, packId);
+  if (importedFiles.length > 0) return importedFiles;
+  const autoPack = autoMountedWebPacks.get(sanitizeId(modId))?.get(sanitizeId(packId));
+  if (autoPack) {
+    return Array.from(autoPack.entries.keys()).sort();
+  }
+  return [];
 }
 
 export async function importModMediaPack(

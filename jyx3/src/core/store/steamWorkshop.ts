@@ -193,6 +193,7 @@ export interface SteamWorkshopItemPayload {
   jyx3ModDescription?: string;
   jyx3ModCoverPath?: string;
   jyx3ModLogoPath?: string;
+  jyx3ModProtected?: boolean;
   jyx3Metadata?: boolean;
   visibility?: SteamPublishVisibility;
   compatibility: SteamWorkshopCompatibility;
@@ -543,6 +544,7 @@ export function buildCatalogEntryFromWorkshopItem(
     featured: isWorkshopEntryInLibrary({ projectPath: raw.projectPath, steamWorkshop: statusMeta }),
     projectPath: raw.projectPath,
     projectFormat: raw.projectFormat,
+    protected: raw.jyx3ModProtected ? true : undefined,
     writable: false,
     steamWorkshop: statusMeta,
   };

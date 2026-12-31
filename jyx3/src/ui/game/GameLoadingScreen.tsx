@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { useResolvedAsset } from '../../assets/assetResolver';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import type { CoreHookInvoker, LoadingScreenKind } from '../../core/extensions/coreHookTypes';
 import {
@@ -54,32 +54,6 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
   transitionKey,
 }) => {
   useLocale();
-  const liveState = useMemo(
-    () =>
-      resolveLoadingScreenState({
-        mod,
-        kind,
-        sceneId,
-        sceneName,
-        battleId,
-        battleName,
-        runtime,
-        hooks,
-        seed: transitionKey,
-      }),
-    [mod, kind, sceneId, sceneName, battleId, battleName, runtime, hooks, transitionKey]
-  );
-
-  const asyncBg = useResolvedAssetUrl(liveState.backgroundUrl);
-  const liveBgSrc = asyncBg || resolveImageAssetUrl(liveState.backgroundUrl);
-  const asyncLogo = useResolvedAssetUrl(liveState.logoUrl);
-  const liveLogoSrc = asyncLogo || resolveImageAssetUrl(liveState.logoUrl);
-
-  const protDef = useMemo(
-    () => mod.characters.find((c) => c.id === mod.protagonistId) ?? mod.characters[0],
-    [mod.characters, mod.protagonistId]
-  );
-
   const [prevVisible, setPrevVisible] = useState(visible);
   const [prevTransitionKey, setPrevTransitionKey] = useState(transitionKey);
   const [phase, setPhase] = useState<LoadingPhase>(visible ? 'visible' : 'hidden');
@@ -100,6 +74,37 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
     setPrevTransitionKey(transitionKey);
     setAnimCycle((c) => c + 1);
   }
+
+  const effectiveSeed = `${transitionKey || `${kind}:${sceneId || battleId || ''}`}#${animCycle}`;
+  const liveState = useMemo(
+    () =>
+      resolveLoadingScreenState({
+        mod,
+        kind,
+        sceneId,
+        sceneName,
+        battleId,
+        battleName,
+        runtime,
+        hooks,
+        seed: effectiveSeed,
+      }),
+    [mod, kind, sceneId, sceneName, battleId, battleName, runtime, hooks, effectiveSeed]
+  );
+
+  const bgAsset = useResolvedAsset(liveState.backgroundUrl);
+  const liveBgSrc = bgAsset.pending
+    ? undefined
+    : bgAsset.url || resolveImageAssetUrl(liveState.backgroundUrl);
+  const logoAsset = useResolvedAsset(liveState.logoUrl);
+  const liveLogoSrc = logoAsset.pending
+    ? undefined
+    : logoAsset.url || resolveImageAssetUrl(liveState.logoUrl);
+
+  const protDef = useMemo(
+    () => mod.characters.find((c) => c.id === mod.protagonistId) ?? mod.characters[0],
+    [mod.characters, mod.protagonistId]
+  );
 
   // Keep a frozen copy of the latest visible payload so exit animation never flickers or swaps copy mid-fade.
   useEffect(() => {

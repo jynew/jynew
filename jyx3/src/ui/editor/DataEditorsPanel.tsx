@@ -2010,6 +2010,19 @@ export const SkillsEditor: React.FC = () => {
                   </div>
                 </div>
 
+                <ImageAssetField
+                  label={tr('自定义武学图标 (iconUrl，可选)')}
+                  category="icon"
+                  value={skill.iconUrl ?? ''}
+                  placeholder={tr('留空则使用默认武学图标')}
+                  onChange={(val) =>
+                    mutateMod((d) => {
+                      const s = d.skills.find((x) => x.id === skill.id);
+                      if (s) s.iconUrl = val.trim() || undefined;
+                    })
+                  }
+                />
+
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   <LabeledNumber
                     label={tr('施展距离')}
@@ -2966,6 +2979,26 @@ export const ItemsEditor: React.FC = () => {
                   <option value="yang">{tr('阳性 (yang)')}</option>
                 </select>
               </div>
+              <div>
+                <label className="mb-1 block text-stone-400">{tr('修炼/使用后内力属性')}</label>
+                <select
+                  value={item.setsMpType ?? ''}
+                  onChange={(e) =>
+                    mutateMod((d) => {
+                      const it = d.items.find((x) => x.id === item.id);
+                      if (it)
+                        it.setsMpType =
+                          (e.target.value as 'yin' | 'yang' | 'harmony') || undefined;
+                    })
+                  }
+                  className="w-full rounded border border-stone-700 bg-stone-950 px-2 py-1.5"
+                >
+                  <option value="">{tr('（不改变）')}</option>
+                  <option value="harmony">{tr('调和 (harmony)')}</option>
+                  <option value="yin">{tr('阴性 (yin)')}</option>
+                  <option value="yang">{tr('阳性 (yang)')}</option>
+                </select>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-4">
@@ -3396,6 +3429,19 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
                 mutateMod((d) => {
                   const b = d.battles.find((x) => x.id === battle.id);
                   if (b) b.bgmId = val;
+                })
+              }
+            />
+
+            <ImageAssetField
+              label={tr('专属加载背景图 (loadingImageUrl，可选)')}
+              category="ui"
+              value={battle.loadingImageUrl ?? ''}
+              placeholder={tr('留空则使用图池或默认封面')}
+              onChange={(val) =>
+                mutateMod((d) => {
+                  const b = d.battles.find((x) => x.id === battle.id);
+                  if (b) b.loadingImageUrl = val.trim() || undefined;
                 })
               }
             />

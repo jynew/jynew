@@ -37,7 +37,9 @@ export interface SteamWorkshopPublishModalProps {
   mod: ModPackage;
   projectPath?: string;
   /** Optional hook to save/persist the project to disk and return the saved disk path before publishing. */
-  ensureSavedProjectPath?: () => Promise<string | null>;
+  ensureSavedProjectPath?: () => Promise<
+    { ok: true; projectPath: string } | { ok: false; error: string }
+  >;
   initialPublishedFileId?: string;
   initialVisibility?: SteamPublishVisibility;
   onPublished?: (publishedFileId: string) => void;
@@ -80,6 +82,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
   const [progress, setProgress] = useState<SteamPublishProgress | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const backdropMouseDownRef = useRef(false);
 
   const validation = useMemo(() => validateMod(mod), [mod]);
 
@@ -144,12 +147,12 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
       let resolvedPath = projectPath?.trim() || '';
       if (ensureSavedProjectPath) {
         const saved = await ensureSavedProjectPath();
-        if (!saved) {
-          setLocalError(tr('发布前未能将工程保存到本地磁盘目录，请先保存本地工程'));
+        if (!saved.ok) {
+          setLocalError(saved.error || tr('发布前未能将工程保存到本地磁盘目录，请先保存本地工程'));
           setSubmitting(false);
           return;
         }
-        resolvedPath = saved;
+        resolvedPath = saved.projectPath;
       }
       if (!resolvedPath) {
         setLocalError(tr('当前工程尚未绑定本地磁盘路径，请先保存为本地磁盘工程后再发布'));
@@ -220,8 +223,14 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
     <div
       data-testid="steam-workshop-publish-modal"
       className="fixed inset-0 z-[130] flex items-center justify-center bg-black/80 p-4"
-      onClick={() => {
-        if (!submitting) onClose();
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !submitting) {
+          onClose();
+        }
+        backdropMouseDownRef.current = false;
       }}
     >
       <div
@@ -425,12 +434,13 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
           {/* Change Note */}
           <div>
             <label className="mb-1 block font-medium text-stone-300">{tr('本次更新日志 (Change Note)')}</label>
-            <input
+            <textarea
+              rows={3}
               value={changeNote}
               disabled={submitting}
               onChange={(e) => setChangeNote(e.target.value)}
               placeholder={tr('例如 v1.0.0 首次发布 / 新增场景与武学')}
-              className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
+              className="w-full resize-y rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
 

@@ -3113,7 +3113,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     void get().syncCreateTeamDebugSave();
     set({
       appMode: 'title',
-      returnToEditorAfterTest: false,
       runtime: null,
       playerWarp: null,
       sceneWeather: null,
@@ -3156,7 +3155,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       appMode: 'editor',
       returnToEditorAfterTest: false,
+      runtime: null,
       playerWarp: null,
+      sceneWeather: null,
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
@@ -3166,6 +3167,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeShopId: null,
       activeCustomPanel: null,
       ending: null,
+      gameOver: false,
+      screenRedFlash: false,
+      pendingBattleSelect: null,
+      pendingOwnerTransfer: null,
+      pendingCastration: null,
       isEventRunning: false,
       isEventBlockingInput: false,
       isTimelineActive: false,
@@ -4442,7 +4448,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               craftedInv = crafted.inventory;
               craftLogs.push(...crafted.logs);
             }
-            if (showHint && res.logs[0] && isInParty(rid)) get().pushToast(res.logs[0], 'success');
+            if (showHint && res.logs.length > 0 && isInParty(rid)) {
+              const first = res.logs[0];
+              const important = res.logs.slice(1).filter((msg) => msg && msg !== first);
+              get().pushToast(first, 'success');
+              for (const msg of important) {
+                get().pushToast(msg, 'success');
+              }
+            }
           });
           if (craftedInv) {
             set((s) => (s.runtime ? { runtime: { ...s.runtime, inventory: craftedInv! } } : s));

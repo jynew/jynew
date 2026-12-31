@@ -98,6 +98,7 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
   const [progress, setProgress] = useState<SteamPublishProgress | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const backdropMouseDownRef = useRef(false);
 
   const [candidates, setCandidates] = useState<LocalDiskProjectCandidate[]>([]);
   const [loadingCandidates, setLoadingCandidates] = useState(true);
@@ -291,8 +292,20 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
     <div
       data-testid="steam-workshop-manage-modal"
       className="fixed inset-0 z-[125] flex items-center justify-center bg-black/75 p-4"
-      onClick={() => {
-        if (!submitting && !deleting && !loadingProjectPkg) onClose();
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (
+          backdropMouseDownRef.current &&
+          e.target === e.currentTarget &&
+          !submitting &&
+          !deleting &&
+          !loadingProjectPkg
+        ) {
+          onClose();
+        }
+        backdropMouseDownRef.current = false;
       }}
     >
       <div
@@ -483,12 +496,13 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
                 <label className="mb-1 block font-medium text-stone-300">
                   {t('本次更新说明（可选）')}
                 </label>
-                <input
+                <textarea
+                  rows={3}
                   value={changeNote}
                   disabled={submitting}
                   onChange={(e) => setChangeNote(e.target.value)}
                   placeholder={t('例如：调整可见性 / 更新作品介绍')}
-                  className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
+                  className="w-full resize-y rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
                 />
               </div>
 

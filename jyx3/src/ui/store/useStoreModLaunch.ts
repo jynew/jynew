@@ -5,6 +5,8 @@ import {
   readModPackageFromLocalEntry,
   setActiveModAssetContext,
 } from '../../platform/localWorkspace';
+import { getDirectoryHandle } from '../../platform/storage';
+import { syncAutoMediaPacksForMod } from '../../platform/mediaPacks';
 import {
   downloadSteamWorkshopItem,
   getWorkshopItemStates,
@@ -107,6 +109,56 @@ export function useStoreModLaunch(onNeedsClone: (item: ResolvedStoreModItem) => 
         recordPlayed(launchItem.entry.id);
         const localBinding = buildStoreItemBinding(launchItem, pkg.meta.id);
         setActiveModAssetContext(localBinding ?? null, pkg.meta.id);
+        // Auto-discover sibling `media_pack*.zip` archives for directory-backed sources (Steam/local).
+        const isDirSource =
+          launchItem.sourceKind === 'steam-workshop' ||
+          launchItem.sourceKind === 'local' ||
+          launchItem.sourceKind === 'local-dir';
+        const searchDirs: string[] = [];
+        const dirHandles: FileSystemDirectoryHandle[] = [];
+        if (isDirSource) {
+          const pushDir = (p?: string) => {
+            const clean = p?.trim();
+            if (clean && !searchDirs.includes(clean)) searchDirs.push(clean);
+          };
+          if (localBinding?.backend === 'disk-path' && localBinding.projectPath) {
+            if (localBinding.format === 'single-file') {
+              const idx = Math.max(
+                localBinding.projectPath.lastIndexOf('/'),
+                localBinding.projectPath.lastIndexOf('\\')
+              );
+              if (idx > 0) pushDir(localBinding.projectPath.slice(0, idx));
+            } else {
+              pushDir(localBinding.projectPath);
+            }
+          }
+          if (launchItem.entry.steamWorkshop?.installDir) {
+            pushDir(launchItem.entry.steamWorkshop.installDir);
+          }
+          const srcCfg = useModStore
+            .getState()
+            .sources.find((st) => st.config.id === launchItem.sourceId)?.config;
+          if (srcCfg?.localPath) pushDir(srcCfg.localPath);
+          if (localBinding?.backend === 'fs-handle' && localBinding.handleKey) {
+            const rootHandle = await getDirectoryHandle(localBinding.handleKey).catch(() => null);
+            if (rootHandle) {
+              if (localBinding.relativePath && localBinding.format === 'directory') {
+                let sub: FileSystemDirectoryHandle | null = rootHandle;
+                for (const seg of localBinding.relativePath.split('/').filter(Boolean)) {
+                  sub = await sub.getDirectoryHandle(seg).catch(() => null);
+                  if (!sub) break;
+                }
+                if (sub) dirHandles.push(sub);
+              }
+              dirHandles.push(rootHandle);
+            }
+          }
+        }
+        await syncAutoMediaPacksForMod(pkg.meta.id, {
+          searchDirs,
+          dirHandles,
+          decls: pkg.mediaPacks,
+        }).catch(() => undefined);
         await setActiveModI18nContext(pkg.meta.id, pkg.locales, pkg.uiTerms);
         launchModFromStore(pkg, 'title', {
           sourceKind: launchItem.sourceKind,

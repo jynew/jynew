@@ -60,6 +60,9 @@ export function findAssetReferences(
     if (matchesStr(sc.sceneGltfUrl)) {
       hits.push({ section: t('场景'), entityId: sc.id, label: sc.name, field: t('场景底图 3D') });
     }
+    if (matchesStr(sc.loadingImageUrl)) {
+      hits.push({ section: t('场景'), entityId: sc.id, label: sc.name, field: t('专属加载图') });
+    }
     if (matchesStr(sc.bgmId)) {
       hits.push({ section: t('场景'), entityId: sc.id, label: sc.name, field: t('场景 BGM') });
     }
@@ -145,6 +148,9 @@ export function findAssetReferences(
     if (matchesStr(sk.audio) || matchesStr(sk.audio2)) {
       hits.push({ section: t('武功'), entityId: sk.id, label: sk.name, field: t('招式音效') });
     }
+    if (matchesStr(sk.iconUrl)) {
+      hits.push({ section: t('武功'), entityId: sk.id, label: sk.name, field: t('武学图标') });
+    }
   }
 
   for (const it of mod.items) {
@@ -156,6 +162,9 @@ export function findAssetReferences(
   for (const bt of mod.battles) {
     if (matchesStr(bt.battleSceneGltfUrl)) {
       hits.push({ section: t('战斗'), entityId: bt.id, label: bt.name, field: t('战场底图 3D') });
+    }
+    if (matchesStr(bt.loadingImageUrl)) {
+      hits.push({ section: t('战斗'), entityId: bt.id, label: bt.name, field: t('专属加载图') });
     }
     if (matchesStr(bt.bgmId)) {
       hits.push({ section: t('战斗'), entityId: bt.id, label: bt.name, field: t('战斗 BGM') });
@@ -170,6 +179,21 @@ export function findAssetReferences(
   }
   if (matchesStr(mod.jyx2Meta?.titleMusicId)) {
     hits.push({ section: t('标题界面'), entityId: mod.meta.id, label: mod.meta.name, field: t('标题音乐') });
+  }
+  for (const img of mod.meta.loadingImages ?? []) {
+    if (matchesStr(img)) {
+      hits.push({ section: t('加载界面'), entityId: mod.meta.id, label: mod.meta.name, field: t('通用加载图池') });
+    }
+  }
+  for (const img of mod.meta.sceneLoadingImages ?? []) {
+    if (matchesStr(img)) {
+      hits.push({ section: t('加载界面'), entityId: mod.meta.id, label: mod.meta.name, field: t('场景加载图池') });
+    }
+  }
+  for (const img of mod.meta.battleLoadingImages ?? []) {
+    if (matchesStr(img)) {
+      hits.push({ section: t('加载界面'), entityId: mod.meta.id, label: mod.meta.name, field: t('战斗加载图池') });
+    }
   }
 
   return hits;

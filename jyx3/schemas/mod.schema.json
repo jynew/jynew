@@ -56,6 +56,18 @@
             "type": "string"
           }
         },
+        "sceneLoadingImages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "battleLoadingImages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "loadingTips": {
           "type": "array",
           "items": {
@@ -137,6 +149,29 @@
         "saveWorldMapOnly": {
           "type": "boolean"
         }
+      }
+    },
+    "mediaPacks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "filenames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id"
+        ]
       }
     },
     "startSceneId": {
@@ -725,6 +760,9 @@
                 "type": "string"
               }
             }
+          },
+          "iconUrl": {
+            "type": "string"
           }
         },
         "required": [
@@ -1000,6 +1038,9 @@
           "sceneMetaUrl": {
             "type": "string"
           },
+          "loadingImageUrl": {
+            "type": "string"
+          },
           "variants": {
             "type": "object",
             "additionalProperties": {
@@ -1152,7 +1193,9 @@
                   "enum": [
                     "smoke",
                     "butterflies",
-                    "bees"
+                    "bees",
+                    "water_foam",
+                    "water_splash"
                   ],
                   "default": "smoke"
                 },
@@ -1209,6 +1252,9 @@
                   "type": "integer",
                   "default": 30
                 },
+                "rotY": {
+                  "type": "number"
+                },
                 "textureUrl": {
                   "type": "string"
                 },
@@ -1244,6 +1290,9 @@
               "rotY": {
                 "type": "number",
                 "default": 0
+              },
+              "modelYawOffset": {
+                "type": "number"
               },
               "scale": {
                 "type": "number",
@@ -2565,6 +2614,9 @@
             "type": "string"
           },
           "battleSceneMetaUrl": {
+            "type": "string"
+          },
+          "loadingImageUrl": {
             "type": "string"
           },
           "shadowOnlyNodePaths": {

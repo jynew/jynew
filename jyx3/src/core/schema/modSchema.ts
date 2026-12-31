@@ -129,6 +129,11 @@ export const SkillDefSchema = z.object({
    * used by custom-rig characters (#1560).
    */
   customMotionClips: CustomSkillMotionClipsSchema.optional(),
+  /**
+   * Optional custom icon image (URL or MOD-relative `assets/...` path). Empty or omitted falls
+   * back to the built-in category sprite art.
+   */
+  iconUrl: z.string().optional(),
 });
 export type SkillDef = z.infer<typeof SkillDefSchema>;
 
@@ -679,17 +684,18 @@ export type SceneAtmosphere = z.infer<typeof SceneAtmosphereSchema>;
 
 export const SceneVfxEmitterSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['smoke', 'butterflies', 'bees']).default('smoke'),
+  kind: z.enum(['smoke', 'butterflies', 'bees', 'water_foam', 'water_splash']).default('smoke'),
   position: Vec3Schema,
   targetNodePath: z.string().optional(),
   hiddenByDefault: z.boolean().optional(),
   color: z.string().default('#ffffff'),
   opacity: z.number().min(0).max(1).default(0.5),
-  size: z.number().min(0.05).max(10).default(1.0),
+  size: z.number().min(0.05).max(30).default(1.0),
   speed: z.number().min(0).max(10).default(0.25),
   lifetime: z.number().min(0.2).max(30).default(6),
   spread: z.number().min(0).max(20).default(0.15),
   maxParticles: z.number().int().min(1).max(120).default(30),
+  rotY: z.number().optional(),
   textureUrl: z.string().optional(),
   prewarm: z.boolean().default(true),
 });
@@ -702,6 +708,7 @@ export const SceneBoatSpawnSchema = z.object({
   y: z.number(),
   z: z.number(),
   rotY: z.number().default(0),
+  modelYawOffset: z.number().optional(),
   scale: z.number().positive().default(1),
   minShoreY: z.number().optional(),
 });
@@ -724,6 +731,8 @@ export const SceneDefSchema = z.object({
   unitySceneName: z.string().optional(),
   sceneGltfUrl: z.string().optional(),
   sceneMetaUrl: z.string().optional(),
+  /** Optional custom loading screen background image (URL or MOD-relative `assets/...` path) for entering this scene. */
+  loadingImageUrl: z.string().optional(),
   /** Optional named visual variants (e.g. `{ night: { sceneGltfUrl, sceneMetaUrl } }`) switchable via `sdk.game.setSceneWeather({ sceneVariant })`. */
   variants: z.record(z.string(), SceneVariantSchema).optional(),
   isWorldMap: z.boolean().default(false),
@@ -792,6 +801,8 @@ export const BattleDefSchema = z.object({
   sceneId: z.string().min(1),
   battleSceneGltfUrl: z.string().optional(),
   battleSceneMetaUrl: z.string().optional(),
+  /** Optional custom loading screen background image (URL or MOD-relative `assets/...` path) for entering this battle. */
+  loadingImageUrl: z.string().optional(),
   shadowOnlyNodePaths: z.array(z.string()).optional(),
   battleGrid: BattleGridConfigSchema.optional(),
   /**
@@ -895,6 +906,10 @@ export const ModMetaSchema = z.object({
   engineApi: z.string().optional(),
   /** Optional custom images (URLs or MOD-relative `assets/...` paths) cycled on the full-screen MOD preload screen. */
   loadingImages: z.array(z.string().min(1)).optional(),
+  /** Optional random loading screen background pool for scene transitions (falls back to `loadingImages`). */
+  sceneLoadingImages: z.array(z.string().min(1)).optional(),
+  /** Optional random loading screen background pool for battle transitions (falls back to `loadingImages`). */
+  battleLoadingImages: z.array(z.string().min(1)).optional(),
   /** Optional custom tips cycled on the full-screen MOD preload screen. */
   loadingTips: z.array(z.string().min(1)).optional(),
   /** Optional custom UI font file (URL or MOD-relative `assets/...` .woff2/.ttf/.otf) applied while playing this MOD. */
@@ -1337,10 +1352,19 @@ export const ModSaveSlotsSchema = z.object({
 });
 export type ModSaveSlots = z.infer<typeof ModSaveSlotsSchema>;
 
+export const ModMediaPackDeclSchema = z.object({
+  id: z.string().min(1).regex(/^[a-zA-Z0-9_-]+$/),
+  label: z.string().optional(),
+  filenames: z.array(z.string().min(1)).optional(),
+});
+export type ModMediaPackDecl = z.infer<typeof ModMediaPackDeclSchema>;
+
 export const ModPackageSchema = z.object({
   schemaVersion: z.literal('1.0.0').default('1.0.0'),
   meta: ModMetaSchema,
   jyx2Meta: Jyx2ModMetaSchema.optional(),
+  /** Optional declarations of sibling/bundled `media_pack*.zip` archives for auto-discovery on desktop/mobile directory sources. */
+  mediaPacks: z.array(ModMediaPackDeclSchema).optional(),
   startSceneId: z.string().min(1),
   protagonistId: z.string().min(1),
   startingPartyIds: z.array(z.string()).default([]),

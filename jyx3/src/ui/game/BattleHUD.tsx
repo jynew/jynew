@@ -231,8 +231,11 @@ function PredictedHit({
   const { unit, hpLoss, mpLoss } = hit;
   const role = unit.role;
   const eff = getEffectiveStats(role, items, hooks);
-  const mp = mpLoss !== undefined;
-  const loss = mpLoss ?? hpLoss;
+  // Show HP bar whenever hpLoss is present (even if mpLoss also applies); only switch to MP bar
+  // for pure MP-drain skills where hpLoss is undefined.
+  const mp = hpLoss === undefined && mpLoss !== undefined;
+  const loss = mp ? mpLoss : hpLoss;
+  const secondaryMpLoss = !mp && mpLoss !== undefined && mpLoss > 0 ? mpLoss : undefined;
   const val = mp ? role.mp : role.hp;
   const total = mp ? eff.maxMp : eff.maxHp;
   return (
@@ -259,6 +262,9 @@ function PredictedHit({
         <div className="ink-row forecast-loss">
           {mp ? tr('预计削减') : tr('预估伤害')}
           <b>{tr('约')} {loss}</b>
+          {secondaryMpLoss !== undefined && (
+            <small> · {tr('内力')} -{secondaryMpLoss}</small>
+          )}
         </div>
       )}
       <Tags unit={unit} extra={extra} />
@@ -405,7 +411,7 @@ function Aim({ tactics: t, extra }: { tactics: Tactics; extra: BattleHudExtraDat
       </aside>
       <div className="battle-decide">
         <div className="battle-choice">
-          {!move && <SkillArt name={item ? tr('暗器') : (o.skill?.name ?? title)} category={o.skill?.category} />}
+          {!move && <SkillArt name={item ? tr('暗器') : (o.skill?.name ?? title)} category={o.skill?.category} iconUrl={item ? undefined : o.skill?.iconUrl} />}
           <div>
             <b>{move ? tr('移动 ') + count + tr(' 格') : title}</b>
             {o.skill && <small> {o.level} {tr('级')}</small>}
@@ -983,7 +989,7 @@ export function BattleHUD({
                   onBlur={() => setHovered(null)}
                   onClick={() => setBattleMode({ mode: 'skill', selectedSkillId: def.id })}
                 >
-                  <SkillArt name={def.name} category={def.category} />
+                  <SkillArt name={def.name} category={def.category} iconUrl={def.iconUrl} />
                   <div>
                     <b>{tMod(def.name)}</b>
                     <small>

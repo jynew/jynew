@@ -1197,7 +1197,22 @@ export const GamePlayView: React.FC = () => {
     }
   }, [pendingVfx, battle, battlePopupDelayMs]);
 
-  if (!runtime || !currentScene) return null;
+  if (!runtime || !currentScene) {
+    if (!returnToEditorAfterTest) return null;
+    return (
+      <div className="pointer-events-none fixed inset-0 z-[120]">
+        <button
+          type="button"
+          onClick={returnToEditor}
+          data-testid="return-to-editor-fab"
+          className="pointer-events-auto fixed top-3 right-3 inline-flex items-center gap-1.5 rounded-full border border-amber-500/60 bg-stone-950/85 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-lg backdrop-blur hover:border-amber-400 hover:bg-stone-900/95 hover:text-amber-100"
+        >
+          <Hammer size={14} />
+          {tr('返回 侠启Studio')}
+        </button>
+      </div>
+    );
+  }
   const lead = getPartyLeader(runtime.party, activeMod.protagonistId);
   const expNeed = lead ? expNeededForLevel(lead.level, lead, modExtensionRuntime) : 100;
   // Exploration HUD only: skip the MOD hook while a battle re-renders this view.
@@ -1263,6 +1278,17 @@ export const GamePlayView: React.FC = () => {
       />
 
       {/* ScreenVignette & DarkScence */}
+      {returnToEditorAfterTest && (
+        <button
+          type="button"
+          onClick={returnToEditor}
+          data-testid="return-to-editor-fab"
+          className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[120] inline-flex items-center gap-1.5 rounded-full border border-amber-500/60 bg-stone-950/85 px-3 py-1 text-xs font-medium text-amber-200 shadow-lg backdrop-blur transition hover:border-amber-400 hover:bg-stone-900/95 hover:text-amber-100"
+        >
+          <Hammer size={13} />
+          {tr('返回 侠启Studio')}
+        </button>
+      )}
       {screenVignette && (
         <div className="pointer-events-none fixed inset-0 z-10 bg-[radial-gradient(circle,_transparent_55%,_rgba(12,6,8,0.68)_100%)]" />
       )}
@@ -1418,12 +1444,6 @@ export const GamePlayView: React.FC = () => {
                 })()}
               </button>
             ))}
-            {returnToEditorAfterTest && (
-              <button onClick={returnToEditor}>
-                <Hammer size={16} />
-                {tr('返回 侠启Studio')}
-              </button>
-            )}
           </aside>
           {currentScene.isWorldMap &&
             (runtime.flags['获得罗盘'] === 1 ||

@@ -2310,6 +2310,24 @@ export class WuxiaEngine {
           void loadNativeModelAsset(boatUrl)
             .then((asset) => {
               if (this.disposed || this.loadSeq !== mySeq) return;
+              // When extracting a boat node from a scene GLB via `#node=`, buildNormalizedPrefabFromSourceNode
+              // bakes the source node's world quaternion (including yaw) onto asset.root.children[0].
+              // Strip only the baked world Y-axis yaw so wrapper.rotation.y === player.rotY matches
+              // the world map where Level/PlayerBoat.rotation.y is overwritten directly.
+              if (boatUrl.includes('#node=') && asset.root.children.length > 0) {
+                const inner = asset.root.children[0];
+                const euler = new THREE.Euler(0, 0, 0, 'YXZ').setFromQuaternion(inner.quaternion);
+                if (Math.abs(euler.y) > 1e-4) {
+                  const stripYaw = new THREE.Quaternion().setFromAxisAngle(
+                    new THREE.Vector3(0, 1, 0),
+                    -euler.y
+                  );
+                  inner.quaternion.premultiply(stripYaw);
+                }
+              }
+              if (boatCfg.modelYawOffset) {
+                asset.root.rotation.y += boatCfg.modelYawOffset;
+              }
               const wrapper = new THREE.Group();
               wrapper.name = 'ScenePlayerBoat';
               wrapper.add(asset.root);

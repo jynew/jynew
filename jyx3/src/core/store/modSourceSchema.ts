@@ -448,6 +448,12 @@ export function rewriteModAssetUrls(
 
   return {
     ...mod,
+    meta: {
+      ...mod.meta,
+      loadingImages: mod.meta.loadingImages?.map((u) => rw(u) ?? u),
+      sceneLoadingImages: mod.meta.sceneLoadingImages?.map((u) => rw(u) ?? u),
+      battleLoadingImages: mod.meta.battleLoadingImages?.map((u) => rw(u) ?? u),
+    },
     jyx2Meta: mod.jyx2Meta
       ? {
           ...mod.jyx2Meta,
@@ -468,10 +474,15 @@ export function rewriteModAssetUrls(
       ...c,
       gltfUrl: rw(c.gltfUrl),
     })),
+    skills: mod.skills.map((sk) => ({
+      ...sk,
+      iconUrl: rw(sk.iconUrl),
+    })),
     scenes: mod.scenes.map((sc) => ({
       ...sc,
       sceneGltfUrl: rw(sc.sceneGltfUrl),
       sceneMetaUrl: rw(sc.sceneMetaUrl),
+      loadingImageUrl: rw(sc.loadingImageUrl),
       props: sc.props.map((p) => ({
         ...p,
         gltfUrl: rw(p.gltfUrl),
@@ -481,6 +492,7 @@ export function rewriteModAssetUrls(
       ...b,
       battleSceneGltfUrl: rw(b.battleSceneGltfUrl),
       battleSceneMetaUrl: rw(b.battleSceneMetaUrl),
+      loadingImageUrl: rw(b.loadingImageUrl),
     })),
   };
 }

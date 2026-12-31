@@ -1397,6 +1397,41 @@ export const BannerVisualStudio: React.FC = () => {
         </div>
       </SettingsCard>
 
+      <SettingsCard
+        title={t('随机加载图池')}
+        subtitle={t('切入场景或战斗时，若目标未配置专属加载图，将从此随机图池中抽取背景图。')}
+      >
+        <div className="space-y-4">
+          <LoadingImagePoolField
+            label={t('场景随机加载图池 (sceneLoadingImages)')}
+            values={mod.meta.sceneLoadingImages ?? []}
+            onChange={(next) =>
+              mutateMod((d) => {
+                d.meta.sceneLoadingImages = next.length > 0 ? next : undefined;
+              })
+            }
+          />
+          <LoadingImagePoolField
+            label={t('战斗随机加载图池 (battleLoadingImages)')}
+            values={mod.meta.battleLoadingImages ?? []}
+            onChange={(next) =>
+              mutateMod((d) => {
+                d.meta.battleLoadingImages = next.length > 0 ? next : undefined;
+              })
+            }
+          />
+          <LoadingImagePoolField
+            label={t('通用随机加载图池 (loadingImages)')}
+            values={mod.meta.loadingImages ?? []}
+            onChange={(next) =>
+              mutateMod((d) => {
+                d.meta.loadingImages = next.length > 0 ? next : undefined;
+              })
+            }
+          />
+        </div>
+      </SettingsCard>
+
       {lightboxTarget === 'bg' && bgSrc && (
         <FullscreenImageLightbox
           src={bgSrc}
@@ -1426,5 +1461,66 @@ const ImportedUiMiniThumb: React.FC<{ path: string; alt: string }> = ({ path, al
     <img src={src} alt={alt} className="h-full w-full object-contain" />
   ) : (
     <ImageIcon className="h-4 w-4 text-stone-600" />
+  );
+};
+
+const LoadingImagePoolField: React.FC<{
+  label: string;
+  values: string[];
+  onChange: (next: string[]) => void;
+}> = ({ label, values, onChange }) => {
+  useLocale();
+  const [draft, setDraft] = useState('');
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <FieldLabel label={label} />
+        <span className="text-[11px] text-stone-500">{values.length}</span>
+      </div>
+      {values.length > 0 && (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {values.map((url, idx) => (
+            <div
+              key={`${url}-${idx}`}
+              className="flex items-center gap-2 rounded-lg border border-stone-800 bg-stone-950/70 p-2"
+            >
+              <div className="flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded bg-stone-900">
+                <ImportedUiMiniThumb path={url} alt={url} />
+              </div>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-stone-300">
+                {url}
+              </span>
+              <button
+                type="button"
+                onClick={() => onChange(values.filter((_, i) => i !== idx))}
+                className="shrink-0 rounded p-1 text-stone-500 hover:bg-stone-800 hover:text-rose-300"
+                title={t('删除')}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex items-end gap-2">
+        <div className="min-w-0 flex-1">
+          <ImageAssetField
+            label={t('添加加载图')}
+            value={draft}
+            category="ui"
+            placeholder="assets/ui/loading_01.jpg"
+            onChange={(nextVal) => {
+              const trimmed = nextVal.trim();
+              if (!trimmed) {
+                setDraft('');
+                return;
+              }
+              if (!values.includes(trimmed)) onChange([...values, trimmed]);
+              setDraft('');
+            }}
+          />
+        </div>
+      </div>
+    </div>
   );
 };

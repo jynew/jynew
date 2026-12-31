@@ -12,7 +12,7 @@ import {
 
 export interface ResolvedLoadingScreenState {
   backgroundUrl?: string;
-  /** True when the MOD's `ui.getLoadingScreen` hook explicitly provided `backgroundUrl`. */
+  /** True when a custom background was supplied by `ui.getLoadingScreen`, scene/battle `loadingImageUrl`, or MOD loading image pools. */
   hasCustomBackground: boolean;
   backgroundFit: 'cover' | 'contain';
   backgroundColor: string;
@@ -111,12 +111,46 @@ export function resolveLoadingScreenState(params: {
       ? custom.theme
       : 'poster';
 
-  const backgroundUrl =
-    custom?.backgroundUrl !== undefined
-      ? custom.backgroundUrl.trim() || undefined
+  const sceneObj = sceneId ? mod.scenes.find((s) => s.id === sceneId) : undefined;
+  const battleObj = battleId ? mod.battles.find((b) => b.id === battleId) : undefined;
+  const battleSceneObj =
+    kind === 'battle' && battleObj?.sceneId
+      ? mod.scenes.find((s) => s.id === battleObj.sceneId)
+      : sceneObj;
+
+  const dedicatedBg = (
+    kind === 'battle'
+      ? battleObj?.loadingImageUrl?.trim() ||
+        (battleSceneObj?.isBattleScene ? battleSceneObj.loadingImageUrl?.trim() : undefined)
+      : kind === 'scene'
+        ? sceneObj?.loadingImageUrl?.trim()
+        : undefined
+  ) || undefined;
+
+  const cleanList = (arr?: readonly string[]): string[] =>
+    (arr ?? []).map((x) => String(x ?? '').trim()).filter(Boolean);
+
+  const kindPool =
+    kind === 'battle'
+      ? cleanList(mod.meta.battleLoadingImages)
+      : kind === 'scene'
+        ? cleanList(mod.meta.sceneLoadingImages)
+        : [];
+  const generalPool = cleanList(mod.meta.loadingImages);
+  const pool = kindPool.length > 0 ? kindPool : generalPool;
+  const resolvedSeed = seed || `${mod.meta.id}:${kind}:${sceneId || battleId || ''}`;
+  const poolBg = pool.length > 0 ? pool[hashSeed(resolvedSeed) % pool.length] : undefined;
+
+  const hookHasBg = custom?.backgroundUrl !== undefined;
+  const configBg = dedicatedBg || poolBg;
+  const backgroundUrl = hookHasBg
+    ? custom!.backgroundUrl!.trim() || undefined
+    : configBg
+      ? configBg
       : theme === 'minimal'
         ? undefined
         : defaultPosterUrl;
+  const hasCustomBackground = hookHasBg || Boolean(configBg);
 
   const logoUrl =
     custom?.logoUrl !== undefined
@@ -166,7 +200,7 @@ export function resolveLoadingScreenState(params: {
 
   return {
     backgroundUrl,
-    hasCustomBackground: custom?.backgroundUrl !== undefined,
+    hasCustomBackground,
     backgroundFit: custom?.backgroundFit === 'cover' ? 'cover' : 'contain',
     backgroundColor: custom?.backgroundColor?.trim() || '#11100e',
     overlayOpacity: clamp01(custom?.overlayOpacity ?? 0.42, 0.42),

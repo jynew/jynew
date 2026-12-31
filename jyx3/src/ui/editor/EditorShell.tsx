@@ -375,17 +375,71 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
     });
   }, []);
 
-  const ensureDiskProjectPathForPublish = async (): Promise<string | null> => {
-    if (activeProject?.backend === 'disk-path' && !dirty) {
-      return activeProject.projectPath;
+  const ensureDiskProjectPathForPublish = async (): Promise<
+    { ok: true; projectPath: string } | { ok: false; error: string }
+  > => {
+    if (isReadOnlyPreview) {
+      return { ok: false, error: tr('当前处于只读预览模式，请先克隆为本地磁盘工程后再发布') };
     }
-    const ok = await handleSave();
-    if (!ok) return null;
-    const updated = useEditorStore.getState().activeProject;
-    if (updated?.backend === 'disk-path') {
-      return updated.projectPath;
+    if (activeProject?.backend === 'disk-path') {
+      if (!dirty) {
+        return { ok: true, projectPath: activeProject.projectPath };
+      }
+      setSaving(true);
+      try {
+        const res = await saveLocalModProject(activeProject, mod);
+        if (!res.ok) {
+          return { ok: false, error: res.error || tr('保存本地磁盘工程失败') };
+        }
+        useModStore.getState().invalidateModCache(mod.meta.id);
+        void useModStore
+          .getState()
+          .syncLocalWorkspace(customMods)
+          .catch((err) => {
+            editorLog(String(err), { level: 'warn', source: 'Editor' });
+          });
+        setActiveMod(mod);
+        markSaved();
+        return { ok: true, projectPath: activeProject.projectPath };
+      } catch (err) {
+        return { ok: false, error: (err as Error).message || tr('保存本地磁盘工程失败') };
+      } finally {
+        setSaving(false);
+      }
     }
-    return null;
+    setSaving(true);
+    try {
+      const caps = await detectLocalWorkspaceCapabilities();
+      if (!caps.hasDiskBridge) {
+        return { ok: false, error: tr('当前运行环境不支持本地磁盘工程，请在桌面端发布') };
+      }
+      const created = await createLocalModProject(mod, {
+        target: 'workspace-disk',
+        parentDir: caps.defaultWorkspaceDir,
+        folderName: mod.meta.id,
+        onConflict: 'rename',
+      });
+      if (!created.ok || !created.binding || created.binding.backend !== 'disk-path') {
+        return { ok: false, error: created.error || tr('未能将工程保存到本地磁盘目录') };
+      }
+      await migrateStagedAssetsToBinding(mod.meta.id, created.binding);
+      setActiveModAssetContext(created.binding, mod.meta.id);
+      setActiveProjectBinding(created.binding);
+      useModStore.getState().invalidateModCache(mod.meta.id);
+      void useModStore
+        .getState()
+        .syncLocalWorkspace(customMods)
+        .catch((err) => {
+          editorLog(String(err), { level: 'warn', source: 'Editor' });
+        });
+      setActiveMod(mod);
+      markSaved();
+      return { ok: true, projectPath: created.binding.projectPath };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message || tr('未能将工程保存到本地磁盘目录') };
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleApplyProjectTablesPlan = (

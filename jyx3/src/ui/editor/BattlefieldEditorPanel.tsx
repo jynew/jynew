@@ -27,6 +27,7 @@ import { setActiveModAssetContext } from '../../platform/localWorkspace';
 import { useEditorStore, type GridPaintTool } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { DockWorkspace } from './DockWorkspace';
+import { ModelSelectorField } from './ModelAssetLibrary';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 
@@ -937,10 +938,49 @@ export const BattlefieldEditorPanel: React.FC = () => {
                   </div>
                 )}
               </div>
+              <ModelSelectorField
+                label={t('独立战场 3D 底图 (battleSceneGltfUrl，可选)')}
+                value={activeBattle.battleSceneGltfUrl ?? ''}
+                category="scene"
+                builtinKind="battleScene"
+                placeholder={t('留空则沿用所属场景')}
+                onChange={(url) =>
+                  mutateMod((d) => {
+                    const b = d.battles.find((x) => x.id === activeBattle.id);
+                    if (!b) return;
+                    b.battleSceneGltfUrl = url || undefined;
+                    if (!url) delete b.battleSceneMetaUrl;
+                  })
+                }
+                onSelectSceneWithMeta={(gltfUrl, metaUrl) =>
+                  mutateMod((d) => {
+                    const b = d.battles.find((x) => x.id === activeBattle.id);
+                    if (!b) return;
+                    b.battleSceneGltfUrl = gltfUrl;
+                    b.battleSceneMetaUrl = metaUrl;
+                  })
+                }
+              />
               {activeBattle.battleSceneGltfUrl && (
                 <div className="rounded-lg border border-amber-600/40 bg-amber-950/30 p-2 text-[11px] text-amber-200 space-y-1.5">
-                  <div className="truncate font-mono text-[10px] text-amber-300/90">
-                    {t('独立底图:')} {activeBattle.battleSceneGltfUrl.split('/').pop()}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="truncate font-mono text-[10px] text-amber-300/90">
+                      {t('独立底图:')} {activeBattle.battleSceneGltfUrl.split('/').pop()}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        mutateMod((d) => {
+                          const b = d.battles.find((x) => x.id === activeBattle.id);
+                          if (!b) return;
+                          delete b.battleSceneGltfUrl;
+                          delete b.battleSceneMetaUrl;
+                        })
+                      }
+                      className="shrink-0 text-[10px] text-stone-400 hover:text-rose-300"
+                    >
+                      {t('清除')}
+                    </button>
                   </div>
                   <button
                     type="button"

@@ -19,6 +19,7 @@ import {
   BuffDefSchema,
   WeaponCatalogOverlaySchema,
   ModNetworkSchema,
+  ModMediaPackDeclSchema,
   ModRulesSchema,
   ModSaveSlotsSchema,
   ModelStyleSchema,
@@ -46,7 +47,7 @@ import {
   JYX3_GITHUB_REPO_URL,
 } from './modAgentsDocs';
 import { t as tr } from '../i18n';
-import { isProtectedModEnvelope } from './modProtection';
+import { isProtectedModEnvelope, unpackProtectedModEnvelope } from './modProtection';
 
 export { JYX3_GITHUB_REPO_URL };
 
@@ -69,6 +70,7 @@ export const ModManifestSchema = z.object({
   rules: ModRulesSchema.optional(),
   network: ModNetworkSchema.optional(),
   saveSlots: ModSaveSlotsSchema.optional(),
+  mediaPacks: z.array(ModMediaPackDeclSchema).optional(),
   startSceneId: z.string().min(1),
   protagonistId: z.string().min(1),
   startingPartyIds: z.array(z.string()).default([]),
@@ -559,6 +561,7 @@ export function serializeModToProjectFiles(
     ...(mod.rules ? { rules: mod.rules } : {}),
     ...(mod.network ? { network: mod.network } : {}),
     ...(mod.saveSlots ? { saveSlots: mod.saveSlots } : {}),
+    ...(mod.mediaPacks && mod.mediaPacks.length > 0 ? { mediaPacks: mod.mediaPacks } : {}),
     startSceneId: mod.startSceneId,
     protagonistId: mod.protagonistId,
     startingPartyIds: mod.startingPartyIds,
@@ -687,7 +690,8 @@ export async function findWrappedProject<T extends { name: string }>(
 }
 
 export function deserializeProjectFilesToMod(
-  rawFiles: Record<string, string>
+  rawFiles: Record<string, string>,
+  opts?: { allowProtectedForPlay?: boolean }
 ): DeserializeProjectResult {
   const files = normalizeFilesMap(rawFiles);
   let marker: ProjectMarker | undefined;
@@ -888,6 +892,7 @@ export function deserializeProjectFilesToMod(
       ...(manifest.rules ? { rules: manifest.rules } : {}),
       ...(manifest.network ? { network: manifest.network } : {}),
       ...(manifest.saveSlots ? { saveSlots: manifest.saveSlots } : {}),
+      ...(manifest.mediaPacks && manifest.mediaPacks.length > 0 ? { mediaPacks: manifest.mediaPacks } : {}),
       startSceneId: manifest.startSceneId,
       protagonistId: manifest.protagonistId,
       startingPartyIds: manifest.startingPartyIds,
@@ -955,9 +960,29 @@ export function deserializeProjectFilesToMod(
     const j = parseJsonSafe<unknown>(files[cand], cand);
     if (!j.ok) continue;
     if (isProtectedModEnvelope(j.data)) {
+      if (!opts?.allowProtectedForPlay) {
+        return {
+          ok: false,
+          error: tr('该文件为加密 MOD 发行包，仅支持在「数据源设置」导入游玩，无法直接作为工程打开'),
+        };
+      }
+      const unpacked = unpackProtectedModEnvelope(j.data, { forEdit: false });
+      if (!unpacked.ok) {
+        return { ok: false, error: unpacked.error || tr('加密 MOD 解包失败') };
+      }
+      const pkgRes = ModPackageSchema.safeParse(unpacked.mod);
+      if (!pkgRes.success) {
+        const iss = pkgRes.error.issues[0];
+        return {
+          ok: false,
+          error: tr('加密 MOD 校验失败 ({val}: {message})', { val: iss?.path.join('.') || 'root', message: iss?.message ?? tr('格式错误') }),
+        };
+      }
       return {
-        ok: false,
-        error: tr('该文件为加密 MOD 发行包，仅支持在「数据源设置」导入游玩，无法直接作为工程打开'),
+        ok: true,
+        mod: { ...pkgRes.data, protected: true },
+        marker,
+        format: 'single-file',
       };
     }
     const pkgRes = ModPackageSchema.safeParse(j.data);

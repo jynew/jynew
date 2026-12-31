@@ -1,4 +1,6 @@
 import { resolveRemoteModAsset } from '../assets/remoteModAssets';
+import { splitBundledAssets } from '../core/mod/modBundle';
+import { isProtectedModEnvelope } from '../core/mod/modProtection';
 import {
   deserializeProjectFilesToMod,
   findWrappedProject,
@@ -1074,12 +1076,73 @@ async function scanDiskDirTauri(dirPath: string): Promise<{
         ent.name !== 'mod.manifest.json'
       ) {
         try {
+          if (ent.name.toLowerCase().endsWith('.jyx3mod.json')) {
+            const loaded = await tauriInvoke<{
+              baseJson: string;
+              modId: string;
+              assetCount: number;
+              totalBytes: number;
+            }>('load_portable_mod_from_path', { filePath: ent.path });
+            if (loaded.assetCount > 0) invalidateTauriStagedAssetsCache(loaded.modId);
+            const rawObj = JSON.parse(loaded.baseJson) as unknown;
+            if (isProtectedModEnvelope(rawObj) && !seen.has(ent.path)) {
+              seen.add(ent.path);
+              mods.push({
+                id: rawObj.meta.id,
+                slug: rawObj.meta.id,
+                name: rawObj.meta.name,
+                subtitle: rawObj.meta.author || t('加密 MOD'),
+                description: rawObj.meta.description || '',
+                version: rawObj.meta.version || '1.0.0',
+                author: rawObj.meta.author || t('群侠传创作者'),
+                category: 'community',
+                tags: rawObj.meta.tags ?? [],
+                projectPath: ent.path,
+                projectFormat: 'single-file',
+                protected: true,
+                writable: false,
+              });
+              continue;
+            }
+            const pkgRes = ModPackageSchema.safeParse(rawObj);
+            if (pkgRes.success && !seen.has(ent.path)) {
+              seen.add(ent.path);
+              mods.push(
+                buildEntryFromModPackage(pkgRes.data, {
+                  projectPath: ent.path,
+                  projectFormat: 'single-file',
+                  writable: true,
+                })
+              );
+            }
+            continue;
+          }
           const files = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
             projectPath: ent.path,
           });
           const rawText = Object.values(files)[0];
           if (!rawText) continue;
-          const pkgRes = ModPackageSchema.safeParse(JSON.parse(rawText));
+          const rawObj = JSON.parse(rawText) as unknown;
+          if (isProtectedModEnvelope(rawObj) && !seen.has(ent.path)) {
+            seen.add(ent.path);
+            mods.push({
+              id: rawObj.meta.id,
+              slug: rawObj.meta.id,
+              name: rawObj.meta.name,
+              subtitle: rawObj.meta.author || t('加密 MOD'),
+              description: rawObj.meta.description || '',
+              version: rawObj.meta.version || '1.0.0',
+              author: rawObj.meta.author || t('群侠传创作者'),
+              category: 'community',
+              tags: rawObj.meta.tags ?? [],
+              projectPath: ent.path,
+              projectFormat: 'single-file',
+              protected: true,
+              writable: false,
+            });
+            continue;
+          }
+          const pkgRes = ModPackageSchema.safeParse(rawObj);
           if (pkgRes.success && !seen.has(ent.path)) {
             seen.add(ent.path);
             mods.push(
@@ -1544,7 +1607,7 @@ export async function openLocalProjectFromPicker(): Promise<{
 
 export async function openLocalProjectFromPath(
   projectPath: string,
-  opts: { recordRecent?: boolean; optional?: boolean } = {}
+  opts: { recordRecent?: boolean; optional?: boolean; forPlay?: boolean } = {}
 ): Promise<{
   ok: boolean;
   mod?: ModPackage;
@@ -1562,6 +1625,7 @@ export async function openLocalProjectFromPath(
     let format: 'directory' | 'single-file' = 'directory';
     let resolvedPath = clean;
     let discoveredAssets: Array<{ path: string; sizeBytes: number }> = [];
+    let alreadyParsed: ReturnType<typeof deserializeProjectFilesToMod> | null = null;
     if (cap.runtimeKind === 'vite-dev') {
       const res = await fetchFsBridge<{
         ok: boolean;
@@ -1579,18 +1643,41 @@ export async function openLocalProjectFromPath(
       format = res.format ?? 'directory';
       resolvedPath = res.projectPath;
       discoveredAssets = res.discoveredAssets ?? [];
+    } else if (/\.json$/i.test(clean)) {
+      const loaded = await tauriInvoke<{
+        baseJson: string;
+        modId: string;
+        assetCount: number;
+        totalBytes: number;
+      }>('load_portable_mod_from_path', { filePath: clean });
+      if (loaded.assetCount > 0) {
+        invalidateTauriStagedAssetsCache(loaded.modId);
+      }
+      const fileName = clean.split(/[\\/]/).pop() || 'mod.jyx3mod.json';
+      files = { [fileName]: loaded.baseJson };
+      format = 'single-file';
+      resolvedPath = clean;
     } else {
       files = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
         projectPath: clean,
       });
-      if (!files['mod.manifest.json'] && !deserializeProjectFilesToMod(files).ok) {
-        // A file path cannot be listed: keep the original parse error for it.
-        const inner = await findWrappedProjectTauri(clean).catch(() => undefined);
-        if (inner) {
-          resolvedPath = inner.path;
-          files = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
-            projectPath: resolvedPath,
-          });
+      if (!files['mod.manifest.json']) {
+        const firstTry = deserializeProjectFilesToMod(files, {
+          allowProtectedForPlay: Boolean(opts.forPlay),
+        });
+        if (firstTry.ok) {
+          alreadyParsed = firstTry;
+        } else {
+          // A file path cannot be listed: keep the original parse error for it.
+          const inner = await findWrappedProjectTauri(clean).catch(() => undefined);
+          if (inner) {
+            resolvedPath = inner.path;
+            files = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
+              projectPath: resolvedPath,
+            });
+          } else {
+            return { ok: false, error: firstTry.error };
+          }
         }
       }
       format = files['mod.manifest.json'] ? 'directory' : 'single-file';
@@ -1603,15 +1690,32 @@ export async function openLocalProjectFromPath(
           .catch(() => []);
       }
     }
-    const parsed = deserializeProjectFilesToMod(files);
+    const parsed =
+      alreadyParsed ??
+      deserializeProjectFilesToMod(files, {
+        allowProtectedForPlay: Boolean(opts.forPlay),
+      });
     if (!parsed.ok) return { ok: false, error: parsed.error };
+    let modOut = parsed.mod;
+    if (
+      cap.runtimeKind !== 'tauri' &&
+      format === 'single-file' &&
+      modOut.bundledAssets &&
+      Object.keys(modOut.bundledAssets).length > 0
+    ) {
+      const split = splitBundledAssets(modOut);
+      if (split.files.length > 0) {
+        await stageBundledModAssets(split.mod.meta.id, split.files);
+      }
+      modOut = split.mod;
+    }
     const mergedAssets = mergeDiscoveredModelAssets(
-      parsed.mod.assets,
+      modOut.assets,
       discoveredAssets,
-      parsed.mod.ignoredAssetPaths
+      modOut.ignoredAssetPaths
     );
     const modWithAssets =
-      mergedAssets.length > 0 ? { ...parsed.mod, assets: mergedAssets } : parsed.mod;
+      mergedAssets.length > 0 ? { ...modOut, assets: mergedAssets } : modOut;
     if (opts.recordRecent !== false) {
       recordRecentLocalProject(resolvedPath);
     }
@@ -1940,13 +2044,35 @@ export async function scanLocalDirectorySource(
       ) {
         try {
           const f = await (ent as FileSystemFileHandle).getFile();
-          const pkg = JSON.parse(await f.text()) as unknown;
-          const pkgRes = ModPackageSchema.safeParse(pkg);
+          const rawObj = JSON.parse(await f.text()) as unknown;
+          if (isProtectedModEnvelope(rawObj) && !seen.has(rawObj.meta.id)) {
+            seen.add(rawObj.meta.id);
+            mods.push({
+              id: rawObj.meta.id,
+              slug: rawObj.meta.id,
+              name: rawObj.meta.name,
+              subtitle: rawObj.meta.author || t('加密 MOD'),
+              description: rawObj.meta.description || '',
+              version: rawObj.meta.version || '1.0.0',
+              author: rawObj.meta.author || t('群侠传创作者'),
+              category: 'community',
+              tags: rawObj.meta.tags ?? [],
+              fsHandleKey: config.fsHandleKey,
+              fsRelativePath: ent.name,
+              projectFormat: 'single-file',
+              protected: true,
+              writable: false,
+            });
+            continue;
+          }
+          const pkgRes = ModPackageSchema.safeParse(rawObj);
           if (pkgRes.success && !seen.has(pkgRes.data.meta.id)) {
             seen.add(pkgRes.data.meta.id);
             mods.push(
               buildEntryFromModPackage(pkgRes.data, {
                 inlinePackage: pkgRes.data,
+                fsHandleKey: config.fsHandleKey,
+                fsRelativePath: ent.name,
                 projectFormat: 'single-file',
                 writable: false,
               })
@@ -1978,12 +2104,17 @@ export async function scanLocalDirectorySource(
   };
 }
 
-export async function readModPackageFromLocalEntry(entry: ModCatalogEntry): Promise<{
+export async function readModPackageFromLocalEntry(
+  entry: ModCatalogEntry,
+  opts: { forPlay?: boolean } = {}
+): Promise<{
   mod: ModPackage;
   binding: LocalProjectBinding;
 }> {
   if (entry.projectPath) {
-    const res = await openLocalProjectFromPath(entry.projectPath);
+    const res = await openLocalProjectFromPath(entry.projectPath, {
+      forPlay: opts.forPlay,
+    });
     if (!res.ok || !res.mod || !res.binding) {
       throw new Error(res.error || t('无法读取本地工程: {projectPath}', { projectPath: entry.projectPath }));
     }
@@ -1999,11 +2130,43 @@ export async function readModPackageFromLocalEntry(entry: ModCatalogEntry): Prom
     if (!granted) {
       throw new Error(t('未获得该本地目录的读写权限'));
     }
+    if (entry.projectFormat === 'single-file' && entry.fsRelativePath) {
+      const fh = await rootHandle.getFileHandle(entry.fsRelativePath);
+      const file = await fh.getFile();
+      const text = await file.text();
+      const parsed = deserializeProjectFilesToMod(
+        { [entry.fsRelativePath]: text },
+        { allowProtectedForPlay: Boolean(opts.forPlay) }
+      );
+      if (!parsed.ok) throw new Error(parsed.error);
+      let modOut = parsed.mod;
+      if (modOut.bundledAssets && Object.keys(modOut.bundledAssets).length > 0) {
+        const split = splitBundledAssets(modOut);
+        if (split.files.length > 0) {
+          await stageBundledModAssets(split.mod.meta.id, split.files);
+        }
+        modOut = split.mod;
+      }
+      return {
+        mod: modOut,
+        binding: {
+          backend: 'fs-handle',
+          handleKey: entry.fsHandleKey,
+          dirName: rootHandle.name,
+          relativePath: undefined,
+          modId: modOut.meta.id,
+          format: 'directory',
+          clonedFrom: parsed.marker?.clonedFrom ?? entry.clonedFrom,
+        },
+      };
+    }
     const targetHandle = entry.fsRelativePath
       ? await getSubDirHandle(rootHandle, entry.fsRelativePath, false)
       : rootHandle;
     const files = await readFilesFromDirHandle(targetHandle);
-    const parsed = deserializeProjectFilesToMod(files);
+    const parsed = deserializeProjectFilesToMod(files, {
+      allowProtectedForPlay: Boolean(opts.forPlay),
+    });
     if (!parsed.ok) {
       throw new Error(parsed.error);
     }
@@ -2432,7 +2595,10 @@ export function buildStoreItemBinding(
       backend: 'fs-handle',
       handleKey: item.entry.fsHandleKey,
       dirName: item.sourceName,
-      relativePath: item.entry.fsRelativePath || undefined,
+      relativePath:
+        item.entry.projectFormat === 'single-file'
+          ? undefined
+          : item.entry.fsRelativePath || undefined,
       modId,
       format: 'directory',
       clonedFrom: item.entry.clonedFrom,

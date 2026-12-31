@@ -21,6 +21,20 @@ export interface ZipEntryOutput {
   data: Uint8Array;
 }
 
+export interface LazyZipEntryMeta {
+  name: string;
+  compressionMethod: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localHeaderOffset: number;
+}
+
+export interface LazyZipArchive {
+  listEntries(): string[];
+  getEntryMeta(name: string): LazyZipEntryMeta | undefined;
+  readEntry(name: string): Promise<Uint8Array | null>;
+}
+
 const textEncoder = new TextEncoder();
 
 // Precompute IEEE 802.3 CRC-32 lookup table
@@ -315,4 +329,96 @@ export async function readZipArchive(bytes: Uint8Array): Promise<ZipEntryOutput[
   }
 
   return results;
+}
+
+/**
+ * Opens a ZIP archive backed by a `Blob` / `File` lazily using `Blob.slice`:
+ * reads only the EOCD + Central Directory up front (never loads a 190 MB pack into RAM),
+ * and slices + inflates single entries strictly on demand.
+ */
+export async function openLazyZipBlob(blob: Blob): Promise<LazyZipArchive> {
+  if (blob.size < 22) {
+    throw new Error(t('ZIP 文件长度无效或已损坏'));
+  }
+  const tailLen = Math.min(blob.size, 65557);
+  const tailStart = blob.size - tailLen;
+  const tailBytes = new Uint8Array(await blob.slice(tailStart, blob.size).arrayBuffer());
+  const tailView = new DataView(tailBytes.buffer, tailBytes.byteOffset, tailBytes.byteLength);
+
+  let eocdOffsetInTail = -1;
+  for (let pos = tailBytes.length - 22; pos >= 0; pos--) {
+    if (tailView.getUint32(pos, true) === 0x06054b50) {
+      const commentLen = tailView.getUint16(pos + 20, true);
+      if (pos + 22 + commentLen === tailBytes.length) {
+        eocdOffsetInTail = pos;
+        break;
+      }
+    }
+  }
+  if (eocdOffsetInTail < 0) {
+    throw new Error(t('未找到合法的 ZIP 中央目录结束标记 (EOCD)'));
+  }
+
+  const totalEntries = tailView.getUint16(eocdOffsetInTail + 10, true);
+  const centralSize = tailView.getUint32(eocdOffsetInTail + 12, true);
+  const centralOffset = tailView.getUint32(eocdOffsetInTail + 16, true);
+  if (centralOffset + centralSize > blob.size) {
+    throw new Error(t('ZIP 中央目录偏移越界，文件可能不完整'));
+  }
+
+  const cdBytes = new Uint8Array(
+    await blob.slice(centralOffset, centralOffset + centralSize).arrayBuffer()
+  );
+  const cdView = new DataView(cdBytes.buffer, cdBytes.byteOffset, cdBytes.byteLength);
+  const entries = new Map<string, LazyZipEntryMeta>();
+  const utf8Decoder = new TextDecoder('utf-8');
+
+  let cursor = 0;
+  for (let idx = 0; idx < totalEntries && cursor + 46 <= cdBytes.length; idx++) {
+    if (cdView.getUint32(cursor, true) !== 0x02014b50) break;
+    const method = cdView.getUint16(cursor + 10, true);
+    const compressedSize = cdView.getUint32(cursor + 20, true);
+    const uncompressedSize = cdView.getUint32(cursor + 24, true);
+    const nameLen = cdView.getUint16(cursor + 28, true);
+    const extraLen = cdView.getUint16(cursor + 30, true);
+    const commentLen = cdView.getUint16(cursor + 32, true);
+    const localHeaderOffset = cdView.getUint32(cursor + 42, true);
+    const nameStart = cursor + 46;
+    const nameEnd = nameStart + nameLen;
+    if (nameEnd > cdBytes.length) break;
+    const rawName = normalizeZipPath(utf8Decoder.decode(cdBytes.subarray(nameStart, nameEnd)));
+    cursor = nameEnd + extraLen + commentLen;
+    if (!rawName || rawName.endsWith('/')) continue;
+    entries.set(rawName, {
+      name: rawName,
+      compressionMethod: method,
+      compressedSize,
+      uncompressedSize,
+      localHeaderOffset,
+    });
+  }
+
+  return {
+    listEntries: () => Array.from(entries.keys()),
+    getEntryMeta: (name: string) => entries.get(normalizeZipPath(name)),
+    async readEntry(name: string): Promise<Uint8Array | null> {
+      const meta = entries.get(normalizeZipPath(name));
+      if (!meta) return null;
+      const hdrBytes = new Uint8Array(
+        await blob.slice(meta.localHeaderOffset, meta.localHeaderOffset + 30).arrayBuffer()
+      );
+      if (hdrBytes.length < 30) return null;
+      const hdrView = new DataView(hdrBytes.buffer, hdrBytes.byteOffset, hdrBytes.byteLength);
+      if (hdrView.getUint32(0, true) !== 0x04034b50) return null;
+      const localNameLen = hdrView.getUint16(26, true);
+      const localExtraLen = hdrView.getUint16(28, true);
+      const dataStart = meta.localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const dataEnd = dataStart + meta.compressedSize;
+      if (dataEnd > blob.size) return null;
+      const payload = new Uint8Array(await blob.slice(dataStart, dataEnd).arrayBuffer());
+      if (meta.compressionMethod === 0) return payload;
+      if (meta.compressionMethod === 8) return inflateRawBytes(payload);
+      throw new Error(t('不支持的 ZIP 压缩算法: {method}', { method: meta.compressionMethod }));
+    },
+  };
 }

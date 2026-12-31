@@ -564,13 +564,30 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
 
   return (
     <div className="cp-draft-stage" data-testid="custom-panel-card-draft">
-      {(widget.prompt || widget.hint) && (
-        <div className="cp-draft-header">
-          {widget.prompt && (
-            <div className="cp-draft-prompt">{renderPanelRichText(widget.prompt, theme)}</div>
+      {(widget.prompt || widget.hint || (unflippedCount > 0 && !chosenId)) && (
+        <div className="cp-draft-header-row">
+          {(widget.prompt || widget.hint) && (
+            <div className="cp-draft-header">
+              {widget.prompt && (
+                <div className="cp-draft-prompt">{renderPanelRichText(widget.prompt, theme)}</div>
+              )}
+              {widget.hint && (
+                <div className="cp-draft-hint">{renderPanelRichText(widget.hint, theme)}</div>
+              )}
+            </div>
           )}
-          {widget.hint && (
-            <div className="cp-draft-hint">{renderPanelRichText(widget.hint, theme)}</div>
+          {unflippedCount > 0 && !chosenId && (
+            <div className="cp-draft-controls">
+              <button
+                type="button"
+                data-testid="custom-panel-draft-reveal-all"
+                className="cp-btn cp-btn--gold"
+                onClick={handleRevealAll}
+              >
+                <Sparkles size={15} />
+                {(tMod(widget.revealAllLabel) || tr('一键全揭')).replace(/^[✦✧✨]\s*/, '')}
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -666,6 +683,11 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                       )}
                     </div>
 
+                    <div className="cp-draft-titles">
+                      <div className="cp-draft-title">{tMod(card.title)}</div>
+                      {card.subtitle && <div className="cp-draft-sub">{tMod(card.subtitle)}</div>}
+                    </div>
+
                     <div className="cp-draft-art-stage">
                       <div className="cp-draft-art-aura" />
                       <div className="cp-draft-art-ring">
@@ -678,11 +700,6 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
                           draft
                         />
                       </div>
-                    </div>
-
-                    <div className="cp-draft-titles">
-                      <div className="cp-draft-title">{tMod(card.title)}</div>
-                      {card.subtitle && <div className="cp-draft-sub">{tMod(card.subtitle)}</div>}
                     </div>
 
                     {card.highlight && (
@@ -737,20 +754,6 @@ const CardDraftStage: React.FC<CardDraftStageProps> = ({ widget, theme, onTrigge
           );
         })}
       </div>
-
-      {unflippedCount > 0 && !chosenId && (
-        <div className="cp-draft-controls">
-          <button
-            type="button"
-            data-testid="custom-panel-draft-reveal-all"
-            className="cp-btn cp-btn--gold"
-            onClick={handleRevealAll}
-          >
-            <Sparkles size={15} />
-            {(tMod(widget.revealAllLabel) || tr('一键全揭')).replace(/^[✦✧✨]\s*/, '')}
-          </button>
-        </div>
-      )}
     </div>
   );
 };

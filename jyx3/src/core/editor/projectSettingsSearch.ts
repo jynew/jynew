@@ -114,6 +114,7 @@ export const PROJECT_SETTINGS_INDEX: readonly ProjectSettingsSearchEntry[] = [
   { id: 'jyx2Meta.titleBgUrl', section: 'branding', label: '标题背景图 / Banner', field: 'jyx2Meta.titleBgUrl', keywords: ['banner', 'bg', 'cover', '背景', '封面'] },
   { id: 'jyx2Meta.titleLogoUrl', section: 'branding', label: '标题 Logo 图', field: 'jyx2Meta.titleLogoUrl', keywords: ['logo', '标志', '标题字'] },
   { id: 'jyx2Meta.titleMusicId', section: 'branding', label: '标题背景音乐 (BGM)', field: 'jyx2Meta.titleMusicId', keywords: ['bgm', 'music', '音乐', '配乐'] },
+  { id: 'meta.loadingImages', section: 'branding', label: '场景与战斗随机加载图池', field: 'meta.sceneLoadingImages / meta.battleLoadingImages', keywords: ['loading', '加载', '过场', '随机', 'loadingImages', 'sceneLoadingImages', 'battleLoadingImages'] },
   { id: 'preset', section: 'gameplay', label: '玩法规则预设', field: 'preset', keywords: ['preset', 'classic-wuxia', 'blank', '预设', '规则'] },
   { id: 'entryScript', section: 'gameplay', label: '入口脚本 (entryScript)', field: 'entryScript', keywords: ['entry', 'script', 'index', '入口脚本', 'ts'] },
   { id: 'startSceneId', section: 'gameplay', label: '开局出生场景', field: 'startSceneId', keywords: ['start', 'scene', '出生', '初始场景'] },

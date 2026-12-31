@@ -1844,6 +1844,7 @@ fn resolve_mod_protocol_asset(
     guard: &PathGuard,
     app_www: Option<&Path>,
     app_data_dir: Option<&Path>,
+    auto_packs: Option<&media_packs::AutoMountedMediaPacks>,
     raw_req_path: &str,
 ) -> Result<(Vec<u8>, &'static str), u16> {
     let trimmed_req = raw_req_path.trim_start_matches('/');
@@ -1855,7 +1856,7 @@ fn resolve_mod_protocol_asset(
     let norm = rel_decoded.replace('\\', "/");
     let rel_path = norm.trim_start_matches("./");
 
-    // Optional imported media pack assets (`pack~<modId>~<packId>/<relPath>`)
+    // Optional imported or auto-mounted media pack assets (`pack~<modId>~<packId>/<relPath>`)
     if let Some(pack_token) = token.strip_prefix("pack~") {
         let (raw_mod_id, raw_pack_id) = pack_token.split_once('~').ok_or(400u16)?;
         let safe_mod = sanitize_id(raw_mod_id).map_err(|_| 400u16)?;
@@ -1871,6 +1872,13 @@ fn resolve_mod_protocol_asset(
                 .join(rel_path);
             if target.is_file() {
                 let bytes = fs::read(&target).map_err(|_| 404u16)?;
+                return Ok((bytes, guess_asset_mime(rel_path)));
+            }
+        }
+        if let Some(packs) = auto_packs {
+            if let Some(bytes) =
+                media_packs::read_auto_pack_entry(packs, &safe_mod, &safe_pack, rel_path)
+            {
                 return Ok((bytes, guess_asset_mime(rel_path)));
             }
         }
@@ -1972,10 +1980,12 @@ pub fn run() {
             let guard = ctx.app_handle().state::<PathGuard>();
             let app_www = ctx.app_handle().state::<AppWwwDir>();
             let app_data = ctx.app_handle().state::<AppDataDirState>();
+            let auto_packs = ctx.app_handle().state::<media_packs::AutoMountedMediaPacks>();
             match resolve_mod_protocol_asset(
                 &guard,
                 app_www.0.as_deref(),
                 app_data.0.as_deref(),
+                Some(&auto_packs),
                 request.uri().path(),
             ) {
                 Ok((bytes, mime)) => {
@@ -2011,6 +2021,7 @@ pub fn run() {
             app.manage(mod_export::ExportTargetRegistry::default());
             app.manage(mod_export::ImportSourceRegistry::default());
             app.manage(mod_export::StreamingExportSessions::default());
+            app.manage(media_packs::AutoMountedMediaPacks::default());
             // Re-open in the display mode the player chose last time (desktop only).
             #[cfg(desktop)]
             {
@@ -2070,6 +2081,7 @@ pub fn run() {
             mod_export::pick_import_mod_file,
             mod_export::import_portable_mod_file,
             mod_export::commit_imported_mod_assets,
+            mod_export::load_portable_mod_from_path,
             mod_export::discard_imported_mod_assets,
             steam_workshop_status,
             steam_workshop_reconnect,
@@ -2091,6 +2103,7 @@ pub fn run() {
             ai_http::ai_http_request,
             ai_http::ai_http_cancel,
             media_packs::media_pack_list,
+            media_packs::media_pack_sync_auto_mounts,
             media_packs::media_pack_list_files,
             media_packs::media_pack_import_folder,
             media_packs::media_pack_import_zip,
@@ -2290,6 +2303,7 @@ mod tests {
             &guard,
             Some(&www),
             Some(&data_dir),
+            None,
             &format!("/{tok}/assets/jyx2-3d/scenes/jyx2/00_hufeiju.glb"),
         )
         .unwrap();
@@ -2300,6 +2314,7 @@ mod tests {
             &guard,
             Some(&www),
             Some(&data_dir),
+            None,
             &format!("/{tok}/assets/jyx2-3d/shared/mesh/abc.bin"),
         )
         .unwrap();
@@ -2313,6 +2328,7 @@ mod tests {
             &guard,
             Some(&www),
             Some(&data_dir),
+            None,
             "/staged~demo-mod/assets/audio/ok.wav",
         )
         .unwrap();
@@ -2324,6 +2340,7 @@ mod tests {
                 &guard,
                 Some(&www),
                 Some(&data_dir),
+                None,
                 &format!("/{tok}/assets/missing.png")
             ),
             Err(404)
@@ -2348,19 +2365,19 @@ mod tests {
         let bad_tok = encode_b64url(&unauth.to_string_lossy());
 
         assert_eq!(
-            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), &format!("/{tok}/mod.manifest.json")),
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, &format!("/{tok}/mod.manifest.json")),
             Err(400)
         );
         assert_eq!(
-            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), &format!("/{tok}/assets/../mod.manifest.json")),
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, &format!("/{tok}/assets/../mod.manifest.json")),
             Err(400)
         );
         assert_eq!(
-            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), &format!("/{bad_tok}/assets/s.png")),
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, &format!("/{bad_tok}/assets/s.png")),
             Err(403)
         );
         assert_eq!(
-            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), "/staged~../evil/assets/s.png"),
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, "/staged~../evil/assets/s.png"),
             Err(400)
         );
         let _ = fs::remove_dir_all(&root);

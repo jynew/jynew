@@ -280,8 +280,21 @@ const artBySchool: Record<string, number> = {
   neigong: 16,
   qimen: 18,
 };
-export function SkillArt({ name, category }: { name: string; category?: string }) {
+export function SkillArt({ name, category, iconUrl }: { name: string; category?: string; iconUrl?: string }) {
   useLocale();
+  const trimmed = iconUrl?.trim() || undefined;
+  const resolved = useResolvedAssetUrl(trimmed);
+  const [broken, setBroken] = React.useState(false);
+  React.useEffect(() => {
+    setBroken(false);
+  }, [trimmed]);
+  if (trimmed && resolved && !broken) {
+    return (
+      <span className="ink-art ink-art--custom" aria-hidden="true">
+        <img src={resolved} alt="" draggable={false} onError={() => setBroken(true)} />
+      </span>
+    );
+  }
   const i = Object.hasOwn(artByName, name) ? artByName[name] : (artBySchool[category ?? ''] ?? 0);
   const n = i < 4 ? 2 : 4;
   const cell = i < 4 ? i : i - 4;

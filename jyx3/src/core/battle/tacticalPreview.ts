@@ -1,5 +1,6 @@
 import {
   calMaxLevelByMp,
+  estimateItemDamage,
   estimateSkillDamage,
   findPath,
   getActionTargetableCells,
@@ -243,6 +244,10 @@ export function previewAt(
         : [valid];
   const impacted = new Set(affected.map(cellKey));
   const hits: Forecast[] = [];
+  const itemDef =
+    ui.mode === 'item' && ui.selectedItemId
+      ? mod.items.find((it) => it.id === ui.selectedItemId)
+      : undefined;
   for (const target of state.units) {
     if (!target.alive || (target.team === unit.team) !== support || !impacted.has(cellKey(target)))
       continue;
@@ -261,6 +266,10 @@ export function previewAt(
         if (skill.damageType === 1) hit.mpLoss = Math.min(target.role.mp, Math.max(0, value));
         else hit.hpLoss = Math.max(0, value);
       }
+    } else if (ui.mode === 'item' && itemDef?.type === 'hidden_weapon' && !support && valid) {
+      const est = estimateItemDamage(state, unit, target, itemDef, mod, hooks);
+      hit.hpLoss = est.hpLoss;
+      if (est.mpLoss !== undefined && est.mpLoss > 0) hit.mpLoss = est.mpLoss;
     }
     hits.push(hit);
   }

@@ -55,7 +55,7 @@ import {
   createMaterialAnimationContext,
   isTerrainMeshNode,
 } from '../pipeline/NativeMaterialSystem';
-import { NativeWaterSystem } from '../pipeline/NativeWaterSystem';
+import { findOceanSurface, NativeWaterSystem } from '../pipeline/NativeWaterSystem';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
 import { updateRockFloor } from '../pipeline/RockFooting';
 import {
@@ -716,6 +716,32 @@ export class BattleStageRenderer {
           ax /= meta.battleCells.length;
           ay /= meta.battleCells.length;
           az /= meta.battleCells.length;
+        } else {
+          const tm = terrainMesh as THREE.Mesh | null;
+          if (tm) {
+            const ocean = findOceanSurface(bRoot, tm);
+            const posAttr = tm.geometry.getAttribute('position');
+            if (ocean && posAttr && posAttr.count > 0) {
+              bRoot.updateWorldMatrix(true, true);
+              const tmp = new THREE.Vector3();
+              let sumX = 0, sumY = 0, sumZ = 0, count = 0;
+              const stride = Math.max(1, Math.floor(posAttr.count / 2000));
+              for (let i = 0; i < posAttr.count; i += stride) {
+                tmp.fromBufferAttribute(posAttr, i).applyMatrix4(tm.matrixWorld);
+                if (tmp.y > ocean.level + 0.05) {
+                  sumX += tmp.x;
+                  sumY += tmp.y;
+                  sumZ += tmp.z;
+                  count++;
+                }
+              }
+              if (count > 0) {
+                ax = sumX / count;
+                ay = sumY / count;
+                az = sumZ / count;
+              }
+            }
+          }
         }
         bRoot.position.set(gcx - ax, -ay, gcz - az);
         if (terrainMesh) updateRockFloor(terrainMesh);

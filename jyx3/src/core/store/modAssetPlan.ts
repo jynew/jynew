@@ -24,6 +24,10 @@ export const MOD_URL_FIELD_KEYS: ReadonlySet<string> = new Set([
   'logoUrl',
   'posterUrl',
   'loadingImages',
+  'sceneLoadingImages',
+  'battleLoadingImages',
+  'loadingImageUrl',
+  'iconUrl',
   'uiFontUrl',
 ]);
 

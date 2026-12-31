@@ -35,7 +35,7 @@ import {
 } from '../../../core/schema/modSchema';
 import type { SelectedEditorTarget } from '../../../engine/core/types';
 import { editorTargetKey } from '../../../store/editorStore';
-import { AudioAssetField } from '../AssetPreviewWidgets';
+import { AudioAssetField, ImageAssetField } from '../AssetPreviewWidgets';
 import { ModelSelectorField } from '../ModelAssetLibrary';
 import {
   ComponentSection,
@@ -2322,6 +2322,18 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   onMutateMod((d) => {
                     const s = d.scenes.find((x) => x.id === scene.id);
                     if (s) s.outMusicId = val || undefined;
+                  })
+                }
+              />
+              <ImageAssetField
+                label={tr('专属加载背景图 (loadingImageUrl，可选)')}
+                category="ui"
+                value={scene.loadingImageUrl ?? ''}
+                placeholder={tr('留空则使用图池或默认封面')}
+                onChange={(val) =>
+                  onMutateMod((d) => {
+                    const s = d.scenes.find((x) => x.id === scene.id);
+                    if (s) s.loadingImageUrl = val.trim() || undefined;
                   })
                 }
               />

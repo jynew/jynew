@@ -295,9 +295,18 @@ function selectBattleBoxCells(
 
   const allSpawns = meta.battleSpawns ?? [];
   const targetGroup = battleId ? `battle${battleId}` : undefined;
-  const groupedSpawns = targetGroup
+  let groupedSpawns = targetGroup
     ? allSpawns.filter((sp) => sp.group === targetGroup)
     : [];
+  if (
+    groupedSpawns.length === 0 &&
+    battleId &&
+    /^\d+$/.test(battleId) &&
+    battleId.length > 4
+  ) {
+    const suffixGroup = `battle${battleId.slice(-4)}`;
+    groupedSpawns = allSpawns.filter((sp) => sp.group === suffixGroup);
+  }
   const defaultAnchors = allSpawns.filter(
     (sp) =>
       (sp.group === 'default' || !sp.group) &&
@@ -2511,6 +2520,82 @@ function estimateSkillDamageImpl(
   return baseDamage;
 }
 export const estimateSkillDamage = overridable('battle.estimateSkillDamage', estimateSkillDamageImpl);
+
+export interface ItemDamageEstimate {
+  hpLoss: number;
+  mpLoss?: number;
+  dodged?: boolean;
+  immune?: boolean;
+}
+
+/**
+ * Estimates hidden-weapon item damage without mutating live battle state or units.
+ * Passes `isEstimate: true` to `battle.calcItemDamage` on a cloned sandbox state.
+ */
+export function estimateItemDamage(
+  state: BattleState,
+  caster: BattleUnit,
+  target: BattleUnit,
+  item: ItemDef,
+  mod: ModPackage,
+  hooks?: CoreHookInvoker | null
+): ItemDamageEstimate {
+  const itemsById = cachedItemMap(mod);
+  const casterEff = getEffectiveStats(caster.role, itemsById, hooks);
+  const targetEff = getEffectiveStats(target.role, itemsById, hooks);
+  const a = Math.min(3, Math.ceil(target.role.hurt / 33));
+  const anqiAddHp = item.hpRestore < 0 ? item.hpRestore : -Math.max(30, Math.abs(item.attack));
+  // Deterministic midpoint (rng = 0.5 -> Math.floor(0.5 * 5) = 2)
+  const v = Math.trunc(
+    (Math.trunc(anqiAddHp / (4 - a)) - 2 - casterEff.anqi * 2) / 3
+  );
+  const baseDamage = Math.max(1, -v);
+  const caps = getModRules().attrCaps;
+  const basePoison =
+    item.poisonAttack > 0 && targetEff.antiPoison < caps.antiPoison
+      ? Math.max(0, Math.min(caps.poison, Math.floor((Math.floor((item.poisonAttack + casterEff.anqi) / 2) - targetEff.antiPoison) / 2)))
+      : 0;
+  let res: Partial<DamageHookResult> = { damage: baseDamage };
+  if (hooks?.hasHook('battle.calcItemDamage')) {
+    const units = state.units.map(cloneUnit);
+    const c = units.find((u) => u.unitId === caster.unitId) ?? cloneUnit(caster);
+    const tg = target.unitId === caster.unitId ? c : (units.find((u) => u.unitId === target.unitId) ?? cloneUnit(target));
+    c.col = caster.col;
+    c.row = caster.row;
+    const sandbox: BattleState = { ...state, units, turnOrder: [...state.turnOrder], logs: [], lastPopups: [] };
+    const out = runWithBattle(hooks, sandbox, () =>
+      hooks.invokeHookSync(
+        'battle.calcItemDamage',
+        {
+          state: sandbox,
+          caster: c,
+          target: tg,
+          item,
+          baseDamage,
+          basePoison,
+          casterPos: { col: c.col, row: c.row },
+          targetPos: { col: tg.col, row: tg.row },
+          distance: manhattan({ col: c.col, row: c.row }, { col: tg.col, row: tg.row }),
+          isEstimate: true,
+        },
+        () => ({ damage: baseDamage })
+      )
+    );
+    if (typeof out === 'number' && Number.isFinite(out)) res = { damage: out };
+    else if (out && typeof out === 'object') res = out as Partial<DamageHookResult>;
+  }
+  const dodged = Boolean(res.dodged);
+  const immune = Boolean(res.immune);
+  const hpLoss = dodged || immune ? 0 : Math.max(0, finiteInt(res.damage) ?? baseDamage);
+  const rawMpDelta = finiteInt(res.targetMpDelta) ?? 0;
+  const mpLoss = rawMpDelta < 0 ? Math.min(target.role.mp, Math.max(0, -rawMpDelta)) : undefined;
+  return {
+    hpLoss,
+    ...(mpLoss !== undefined && mpLoss > 0 ? { mpLoss } : {}),
+    ...(dodged ? { dodged: true } : {}),
+    ...(immune ? { immune: true } : {}),
+  };
+}
 
 
 function executeSkillImpl(

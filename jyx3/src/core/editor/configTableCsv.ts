@@ -275,6 +275,7 @@ export const BUILTIN_TABLE_CSV_SPECS: {
       { key: 'weaponCode', label: '兵器代码', kind: 'number', integer: true, optional: true },
       { key: 'isGhostShadowOn', label: '残影开关', kind: 'boolean', optional: true },
       { key: 'ghostShadowColor', label: '残影颜色', kind: 'string', optional: true },
+      { key: 'iconUrl', label: '武学图标', kind: 'string', optional: true },
     ],
     validateRow: (row) => {
       const res = SkillDefSchema.safeParse(row);
@@ -326,6 +327,8 @@ export const BUILTIN_TABLE_CSV_SPECS: {
       { key: 'poisonRestore', label: '解毒', kind: 'number', integer: true },
       { key: 'poisonAttack', label: '攻击带毒', kind: 'number', integer: true },
       { key: 'teachesSkillId', label: '传授武功', kind: 'ref', optional: true },
+      { key: 'needMpType', label: '内力属性要求', kind: 'enum', options: MP_TYPE_CHOICES, optional: true },
+      { key: 'setsMpType', label: '修炼后内力属性', kind: 'enum', options: MP_TYPE_CHOICES, optional: true },
       { key: 'expNeeded', label: '修炼经验', kind: 'number', min: 1, integer: true },
       { key: 'description', label: '物品说明', kind: 'string', aliases: ['说明'] },
     ],

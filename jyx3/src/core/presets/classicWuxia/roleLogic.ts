@@ -458,8 +458,8 @@ export interface LevelUpResult {
  * via `rpg.getManualStepExp` so both progression and UI display stay in lockstep.
  */
 export function getManualStepExpNeeded(
-  role: Pick<RoleInstance, 'iq' | 'skills'>,
-  manual: Pick<ItemDef, 'expNeeded' | 'teachesSkillId'>,
+  role: Pick<RoleInstance, 'iq' | 'skills'> & Partial<Pick<RoleInstance, 'mpType'>>,
+  manual: Pick<ItemDef, 'expNeeded' | 'teachesSkillId'> & Partial<Pick<ItemDef, 'setsMpType'>>,
   hooks?: CoreHookInvoker | null
 ): number {
   const iqFactor = Math.max(1, 7 - Math.floor(role.iq / 15));
@@ -467,6 +467,14 @@ export function getManualStepExpNeeded(
   const existingSkill = manual.teachesSkillId
     ? role.skills.find((s) => s.skillId === manual.teachesSkillId)
     : undefined;
+  if (
+    existingSkill &&
+    existingSkill.level >= getModRules().maxSkillLevel &&
+    manual.setsMpType &&
+    role.mpType !== manual.setsMpType
+  ) {
+    return baseNeed;
+  }
   const curLv = existingSkill ? existingSkill.level : 0;
   const defaultNeed = Math.max(
     baseNeed,
@@ -663,7 +671,7 @@ function applyExpAndLevelUpImpl(
           : undefined;
         if (existingSkill && existingSkill.level >= getModRules().maxSkillLevel) {
           if (manual.setsMpType && next.mpType !== manual.setsMpType) {
-            const needHarmonize = Math.max(1, manual.expNeeded);
+            const needHarmonize = getManualStepExpNeeded(next, manual, hooks);
             if (next.expForItem < needHarmonize) break;
             next.expForItem -= needHarmonize;
             next.mpType = manual.setsMpType;
@@ -738,6 +746,8 @@ function applyExpAndLevelUpImpl(
             logs.push(learned.log ?? t('{name} 习得新武学【{sName}】！', { name: tMod(next.name), sName: tMod(sName) }));
           }
         } else {
+          // Match original JYX2 RoleInstance.UseItem: clear overflow exp after completing a skill-less manual.
+          next.expForItem = 0;
           logs.push(t('{name} 修炼《{name2}》圆满，功力大增！', { name: tMod(next.name), name2: tMod(manual.name) }));
           break;
         }

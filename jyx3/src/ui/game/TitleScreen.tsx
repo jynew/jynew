@@ -68,6 +68,8 @@ export const TitleScreen: React.FC = () => {
     loadFromSave,
     syncCreateTeamDebugSave,
     exitToStore,
+    returnToEditor,
+    returnToEditorAfterTest,
     initPersistence,
     invokeCustomLuaApi,
     pushToast,
@@ -169,7 +171,7 @@ export const TitleScreen: React.FC = () => {
       ...rolledRole,
       name: finalName,
     };
-    startNewGame(finalRole, false, undefined, { params: newGameParams });
+    startNewGame(finalRole, returnToEditorAfterTest, undefined, { params: newGameParams });
   };
 
   useCommands('stats', (cmd, source, key) => {
@@ -185,7 +187,7 @@ export const TitleScreen: React.FC = () => {
   /** Enters naming → roll with these params once the confirmation (if any) is accepted. */
   const enterNewGame = (params: Record<string, unknown>, skipSetup = false) => {
     if (skipSetup) {
-      startNewGame(createRoleInstance(protDef), false, undefined, { params });
+      startNewGame(createRoleInstance(protDef), returnToEditorAfterTest, undefined, { params });
       return;
     }
     setNewGameParams(params);
@@ -434,6 +436,17 @@ export const TitleScreen: React.FC = () => {
             <ArrowLeft />
             {t('返回启动器')}
           </button>
+          {returnToEditorAfterTest && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                returnToEditor();
+              }}
+            >
+              <ArrowLeft />
+              {t('返回 侠启Studio')}
+            </button>
+          )}
           <button data-command="info" onClick={() => setSubView('info')}>
             <ScrollText />
             {t('版本信息')}

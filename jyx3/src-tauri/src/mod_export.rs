@@ -216,6 +216,64 @@ fn parse_gltf_deps(gltf_bytes: &[u8], gltf_path: &str) -> Vec<String> {
     deps
 }
 
+fn parse_scene_meta_sidecar_deps(meta_bytes: &[u8]) -> Vec<String> {
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(meta_bytes) else {
+        return Vec::new();
+    };
+    let mut deps = Vec::new();
+    let mut push_url = |raw: Option<&str>| {
+        let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        if s.starts_with('/')
+            || s.starts_with("http://")
+            || s.starts_with("https://")
+            || s.starts_with("data:")
+            || s.starts_with("blob:")
+        {
+            return;
+        }
+        let no_hash = s.split('#').next().unwrap_or(s);
+        let no_query = no_hash.split('?').next().unwrap_or(no_hash);
+        if let Some(rel) = normalize_asset_rel(no_query) {
+            deps.push(rel);
+        }
+    };
+    if let Some(splat) = val.get("terrainSplat") {
+        if let Some(urls) = splat.get("splatUrls").and_then(|v| v.as_array()) {
+            for item in urls {
+                push_url(item.as_str());
+            }
+        }
+        if let Some(layers) = splat.get("layers").and_then(|v| v.as_array()) {
+            for layer in layers {
+                push_url(layer.get("url").and_then(|v| v.as_str()));
+            }
+        }
+    }
+    if let Some(skybox) = val.get("skybox") {
+        if let Some(obj) = skybox.as_object() {
+            for v in obj.values() {
+                push_url(v.as_str());
+            }
+        } else if let Some(arr) = skybox.as_array() {
+            for v in arr {
+                push_url(v.as_str());
+            }
+        }
+    }
+    deps
+}
+
+fn glb_sidecar_candidates(rel: &str) -> Vec<String> {
+    let lower = rel.to_ascii_lowercase();
+    if !lower.ends_with(".glb") {
+        return Vec::new();
+    }
+    let base = &rel[..rel.len() - 4];
+    vec![format!("{base}.meta.json"), format!("{base}.terrain-v1.bin")]
+}
+
 fn normalize_asset_rel(raw: &str) -> Option<String> {
     let norm = raw.replace('\\', "/");
     let trimmed = norm.trim_start_matches("./");
@@ -520,6 +578,7 @@ where
 
         let mut queue: VecDeque<String> = VecDeque::new();
         let mut seen: HashSet<String> = HashSet::new();
+        let mut optional_paths: HashSet<String> = HashSet::new();
         for raw in asset_paths {
             if let Some(rel) = normalize_asset_rel(raw) {
                 if seen.insert(rel.clone()) {
@@ -567,12 +626,15 @@ where
                     .and_then(|_| writer.write_all(b";base64,"))
                     .map_err(|e| format!("写入失败: {e}"))?;
 
-                let is_gltf = rel.to_ascii_lowercase().ends_with(".gltf");
-                let collect_gltf = is_gltf
+                let rel_lower = rel.to_ascii_lowercase();
+                let is_gltf = rel_lower.ends_with(".gltf");
+                let is_meta_json = rel_lower.ends_with(".meta.json");
+                let is_glb = rel_lower.ends_with(".glb");
+                let collect_text_deps = (is_gltf || is_meta_json)
                     && fs::metadata(&path)
                         .map(|m| m.len() <= MAX_GLTF_PARSE_BYTES)
                         .unwrap_or(false);
-                if collect_gltf {
+                if collect_text_deps {
                     gltf_buf.clear();
                 }
 
@@ -592,7 +654,7 @@ where
                         break;
                     }
                     total_bytes += filled as u64;
-                    if collect_gltf {
+                    if collect_text_deps {
                         gltf_buf.extend_from_slice(&raw_buf[..filled]);
                     }
                     encode_base64_chunk(&raw_buf[..filled], &mut b64_buf);
@@ -605,9 +667,25 @@ where
                     .map_err(|e| format!("写入失败: {e}"))?;
                 bundled_count += 1;
 
-                if collect_gltf {
-                    for dep in parse_gltf_deps(&gltf_buf, &rel) {
+                if is_glb {
+                    for dep in glb_sidecar_candidates(&rel) {
                         if seen.insert(dep.clone()) {
+                            optional_paths.insert(dep.clone());
+                            queue.push_back(dep);
+                        }
+                    }
+                }
+                if collect_text_deps {
+                    let deps = if is_gltf {
+                        parse_gltf_deps(&gltf_buf, &rel)
+                    } else {
+                        parse_scene_meta_sidecar_deps(&gltf_buf)
+                    };
+                    for dep in deps {
+                        if seen.insert(dep.clone()) {
+                            if is_meta_json {
+                                optional_paths.insert(dep.clone());
+                            }
                             queue.push_back(dep);
                         }
                     }
@@ -634,7 +712,7 @@ where
                     .map_err(|e| format!("写入失败: {e}"))?;
                 total_bytes += (data_url.len() * 3 / 4) as u64;
                 bundled_count += 1;
-            } else {
+            } else if !optional_paths.contains(&rel) {
                 missing.push(rel);
             }
 
@@ -2399,6 +2477,91 @@ pub async fn commit_imported_mod_assets(
     .map_err(|e| format!("提交导入资源任务异常: {e}"))?
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadPortableModFromPathResponse {
+    pub base_json: String,
+    pub mod_id: String,
+    pub asset_count: usize,
+    pub total_bytes: u64,
+    pub rejected: Vec<String>,
+}
+
+fn extract_mod_id_from_base_json(base_json: &str, fallback_path: &Path) -> String {
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(base_json) {
+        if let Some(id) = val
+            .get("meta")
+            .and_then(|m| m.get("id"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return id.to_string();
+        }
+    }
+    fallback_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .map(|s| s.strip_suffix(".jyx3mod").unwrap_or(&s).to_string())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "mod".to_string())
+}
+
+#[tauri::command]
+pub async fn load_portable_mod_from_path(
+    app: AppHandle,
+    file_path: String,
+) -> Result<LoadPortableModFromPathResponse, String> {
+    let guard = app.state::<PathGuard>();
+    let resolved = guard.check(&file_path, Access::Read, Purpose::ReadProject)?;
+    if !resolved.is_file() {
+        return Err("指定的 MOD 文件不存在".to_string());
+    }
+    let staging_id = format!(
+        "load_{}_{}",
+        std::process::id(),
+        NEXT_IMPORT_STAGING_ID.fetch_add(1, Ordering::Relaxed)
+    );
+    let staging_root =
+        crate::mod_assets_root(&app)?.join(format!("{IMPORT_STAGING_PREFIX}{staging_id}"));
+    let staging_for_task = staging_root.clone();
+    let app_for_commit = app.clone();
+    let resolved_for_task = resolved.clone();
+
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<LoadPortableModFromPathResponse, String> {
+        let (base_json, asset_count, total_bytes, rejected) =
+            stream_import_portable_mod_impl(&resolved_for_task, &staging_for_task, |_r, _t, _c| {})?;
+        let mod_id = extract_mod_id_from_base_json(&base_json, &resolved_for_task);
+        let staging_assets = staging_for_task.join("assets");
+        if asset_count > 0 && staging_assets.is_dir() {
+            let mod_dir = crate::mod_assets_dir_for(&app_for_commit, &mod_id)?;
+            let target_assets = mod_dir.join("assets");
+            fs::create_dir_all(&mod_dir).map_err(|e| format!("创建 MOD 资源目录失败: {e}"))?;
+            if target_assets.exists() {
+                let _ = fs::remove_dir_all(&target_assets);
+            }
+            if fs::rename(&staging_assets, &target_assets).is_err() {
+                copy_dir_recursive_merge(&staging_assets, &target_assets)?;
+            }
+        }
+        let _ = fs::remove_dir_all(&staging_for_task);
+        Ok(LoadPortableModFromPathResponse {
+            base_json,
+            mod_id,
+            asset_count,
+            total_bytes,
+            rejected,
+        })
+    })
+    .await
+    .map_err(|e| format!("流式加载任务异常: {e}"))?;
+
+    if result.is_err() && staging_root.exists() {
+        let _ = fs::remove_dir_all(&staging_root);
+    }
+    result
+}
+
 #[tauri::command]
 pub async fn discard_imported_mod_assets(
     app: AppHandle,
@@ -3041,6 +3204,45 @@ mod tests {
         assert_eq!(parsed_null["meta"]["id"], "m");
         assert_eq!(parsed_null["ok"], true);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn stream_export_auto_bundles_glb_sidecars_and_skips_missing_optional() {
+        let root = std::env::temp_dir().join(format!("jyx3-sidecar-export-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let proj = root.join("proj");
+        fs::create_dir_all(proj.join("assets/scenes")).unwrap();
+        fs::create_dir_all(proj.join("assets/terrain")).unwrap();
+        fs::write(proj.join("assets/scenes/island.glb"), b"GLB_DATA").unwrap();
+        fs::write(
+            proj.join("assets/scenes/island.meta.json"),
+            br#"{"terrainSplat":{"splatUrls":["assets/terrain/s0.png"],"layers":[{"url":"assets/terrain/l0.jpg"}]},"skybox":{"px":"assets/terrain/px.jpg"}}"#,
+        )
+        .unwrap();
+        fs::write(proj.join("assets/terrain/s0.png"), b"PNG0").unwrap();
+        fs::write(proj.join("assets/terrain/l0.jpg"), b"JPG0").unwrap();
+        // Deliberately omit island.terrain-v1.bin and px.jpg (optional!)
+
+        let out_path = root.join("out.jyx3mod.json");
+        let resp = stream_export_impl(
+            Some(&proj),
+            &out_path,
+            "{\"meta\":{\"id\":\"demo\"}}",
+            &["assets/scenes/island.glb".to_string()],
+            &HashMap::new(),
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(resp.bundled_count, 4);
+        assert!(resp.missing.is_empty(), "missing: {:?}", resp.missing);
+        let raw = fs::read_to_string(&out_path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let bundled = parsed["bundledAssets"].as_object().unwrap();
+        assert!(bundled.contains_key("assets/scenes/island.glb"));
+        assert!(bundled.contains_key("assets/scenes/island.meta.json"));
+        assert!(bundled.contains_key("assets/terrain/s0.png"));
+        assert!(bundled.contains_key("assets/terrain/l0.jpg"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

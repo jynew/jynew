@@ -499,6 +499,12 @@ Because this folder does not include the JYX3 engine CLI, **always verify these 
 7. **EventGraph Integrity**: Every \`node.next\`, \`node.outputs[*]\`, and \`node.choices[].nextNodeId\` points to a real \`node.id\` inside the same EventGraph; \`startBattle\`, \`openShop\`, \`teleport\`, \`addItem\`/\`removeItem\`/\`checkItem\`, and \`joinTeam\`/\`leaveTeam\`/\`checkTeam\` reference valid IDs.
 8. **Enum Exactness**: \`SkillDef.coverType\` is UPPERCASE (\`POINT\`, \`LINE\`, \`CROSS\`, \`RECT\`, \`RHOMBUS\`); \`SceneDef.theme\`, \`PropKind\`, \`ModelStyle\`, \`SkillCategory\`, \`ItemType\`, and \`EventNodeType\` match Section 7.3 exactly.
 
+- \`SkillDef.iconUrl?\`: Optional custom icon image (URL or MOD-relative \`assets/...\`). Empty/omitted uses the built-in sprite art.
+- \`SceneDef.loadingImageUrl?\` / \`BattleDef.loadingImageUrl?\` & \`ModMeta.sceneLoadingImages?\` / \`battleLoadingImages?\`: Dedicated or random pool loading-screen background images (priority: \`ui.getLoadingScreen\` hook > dedicated URL > kind pool > \`loadingImages\` > default poster).
+- \`SceneVfxEmitter.kind\`: Supports \`smoke\`, \`butterflies\`, \`bees\`, \`water_foam\`, \`water_splash\` (with optional \`rotY\` and \`size\` up to \`30\`).
+- \`SceneBoatSpawn.modelYawOffset?\`: Optional yaw offset (radians) for custom boat models whose forward axis differs from \`+Z\`.
+- \`ModPackage.mediaPacks?\` (also in \`mod.manifest.json\`): Optional declaration of sibling/bundled \`media_pack*.zip\` archives for zero-copy auto-discovery on desktop/mobile directory sources.
+
 ### Previewing Your Changes in JYX3
 1. Save all edited files directly to this MOD folder.
 2. Ask the user to click **「从磁盘重载」** in the JYX3 MOD Editor top toolbar.

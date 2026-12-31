@@ -1703,7 +1703,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
     }
     if (item.sourceKind === 'steam-workshop') {
       if (item.entry.projectPath && isPlayableWorkshopEntry(item.entry)) {
-        const loaded = await readModPackageFromLocalEntry(item.entry);
+        const loaded = await readModPackageFromLocalEntry(item.entry, { forPlay });
         const rw = rewriteModAssetUrls(loaded.mod, item.entry.assetBaseUrl);
         resolvedPkgCache.set(cacheKey, rw);
         return rw;
@@ -1721,7 +1721,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       (item.sourceKind === 'local' || item.sourceKind === 'local-dir') &&
       (item.entry.projectPath || item.entry.fsHandleKey)
     ) {
-      const loaded = await readModPackageFromLocalEntry(item.entry);
+      const loaded = await readModPackageFromLocalEntry(item.entry, { forPlay });
       const rw = rewriteModAssetUrls(loaded.mod, item.entry.assetBaseUrl);
       resolvedPkgCache.set(cacheKey, rw);
       return rw;

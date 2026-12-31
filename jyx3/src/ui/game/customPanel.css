@@ -1394,6 +1394,15 @@
   padding: 6px 0 4px;
 }
 
+.cp-draft-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 16px;
+  width: 100%;
+}
+
 .cp-draft-header {
   text-align: center;
   max-width: 720px;
@@ -1848,6 +1857,7 @@
   height: 114px;
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   margin: 0;
 }
 
@@ -1864,6 +1874,9 @@
   position: relative;
   width: 96px;
   height: 96px;
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  overflow: hidden;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -1894,16 +1907,24 @@
 
 .cp-draft-art-ring img,
 .cp-draft-art-ring .ink-object {
-  width: 84px;
-  height: 84px;
+  width: calc(100% - 8px);
+  height: calc(100% - 8px);
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1;
+  flex-shrink: 0;
   border-radius: 50%;
   object-fit: cover;
   filter: drop-shadow(0 4px 10px #00000088);
 }
 
 .cp-draft-art-ring .ink-avatar {
-  width: 86px;
-  height: 86px;
+  width: calc(100% - 8px);
+  height: calc(100% - 8px);
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1;
+  flex-shrink: 0;
   border-radius: 50%;
   object-fit: cover;
   object-position: top center;
@@ -2240,8 +2261,25 @@
   .cp-draft-stage {
     gap: 6px;
   }
+  .cp-draft-header-row {
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
   .cp-draft-header {
     gap: 2px;
+    text-align: left;
+    min-width: 0;
+    flex: 1;
+  }
+  .cp-draft-controls {
+    margin-top: 0;
+    flex-shrink: 0;
+  }
+  .cp-btn {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 12px;
   }
   .cp-draft-prompt {
     font-size: 13px;
@@ -2254,7 +2292,7 @@
   .cp-draft-slot,
   .cp-draft-tilt,
   .cp-draft-card-3d {
-    min-height: clamp(195px, 56cqh, 250px);
+    min-height: clamp(160px, 48cqh, 210px);
   }
   .cp-draft-face {
     padding: 8px 9px;
@@ -2262,6 +2300,10 @@
   }
   .cp-draft-art-stage {
     height: 44px;
+  }
+  .cp-draft-art-aura {
+    width: 54px;
+    height: 54px;
   }
   .cp-draft-art-ring {
     width: 40px;
@@ -2330,13 +2372,22 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .cp-btn {
+    min-height: 28px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+  }
   .cp-draft-slot,
   .cp-draft-tilt,
   .cp-draft-card-3d {
-    min-height: clamp(190px, 58cqh, 232px);
+    min-height: clamp(140px, 44cqh, 178px);
   }
   .cp-draft-art-stage {
     height: 36px;
+  }
+  .cp-draft-art-aura {
+    width: 44px;
+    height: 44px;
   }
   .cp-draft-art-ring {
     width: 34px;

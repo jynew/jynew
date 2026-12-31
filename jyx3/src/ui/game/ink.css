@@ -423,6 +423,18 @@ svg.ink-object {
   background-image: url('../../assets/ink/medallions.webp');
   background-size: 400% 400%;
 }
+.ink-art.ink-art--custom {
+  background: none;
+  overflow: hidden;
+  display: inline-flex;
+  vertical-align: middle;
+}
+.ink-art.ink-art--custom > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .ink-meter {
   display: block;
   position: relative;
