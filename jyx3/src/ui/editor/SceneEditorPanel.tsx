@@ -214,6 +214,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     foliageScaleMax,
     foliageSelectedSpecies,
     foliageCustomGltfUrls,
+    foliageSpeciesRules,
+    foliageAntiClump,
     waterBrushMode,
     waterBrushRadius,
     waterElevationMode,
@@ -249,6 +251,9 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     toggleFoliageSpecies,
     addCustomFoliageModel,
     removeCustomFoliageModel,
+    setFoliageSpeciesRule,
+    resetFoliageSpeciesRule,
+    setFoliageAntiClump,
     commitFoliageConfig,
     clearFoliage,
     setWaterBrushMode,
@@ -608,6 +613,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       scaleMax: foliageScaleMax,
       speciesIds: foliageSelectedSpecies,
       customGltfUrls: effectiveFoliageCustomGltfUrls,
+      speciesRules: foliageSpeciesRules,
+      antiClump: foliageAntiClump,
     });
     renderer.setEditorWaterBrush(waterBrushMode, waterBrushRadius, {
       elevationMode: waterElevationMode,
@@ -677,6 +684,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       scaleMax: foliageScaleMax,
       speciesIds: foliageSelectedSpecies,
       customGltfUrls: effectiveFoliageCustomGltfUrls,
+      speciesRules: foliageSpeciesRules,
+      antiClump: foliageAntiClump,
     });
   }, [
     foliageBrushMode,
@@ -686,6 +695,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     foliageScaleMax,
     foliageSelectedSpecies,
     effectiveFoliageCustomGltfUrls,
+    foliageSpeciesRules,
+    foliageAntiClump,
   ]);
 
   useEffect(() => {
@@ -1227,6 +1238,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       scene={scene}
       defaults={atmosphereDefaults}
       quality={previewQuality}
+      presets={mod.atmospherePresets ?? []}
       onQuality={(level) => {
         setPreviewQuality(level);
         rendererRef.current?.setGraphicsQuality(level);
@@ -1241,6 +1253,70 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
           if (Object.keys(patch).length > 0) target.atmosphere = patch;
           else delete target.atmosphere;
         }, true, `lighting:${scene.id}:${field}`);
+      }}
+      onSavePreset={(name) => {
+        const snapshot = atmosphereDefaults
+          ? { ...atmosphereDefaults, ...(scene.atmosphere ?? {}) }
+          : { ...(scene.atmosphere ?? {}) };
+        const id = `atmo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        mutateMod((d) => {
+          const list = [...(d.atmospherePresets ?? [])];
+          list.push({
+            id,
+            name,
+            theme: scene.theme,
+            ambientColor: scene.ambientColor,
+            fogColor: scene.fogColor,
+            atmosphere: snapshot,
+          });
+          d.atmospherePresets = list;
+        });
+        pushToast(tr('已保存光照预设：{name}', { name }), 'success');
+      }}
+      onApplyPreset={(presetId) => {
+        const preset = (mod.atmospherePresets ?? []).find((p) => p.id === presetId);
+        if (!preset) return;
+        const clonedAtmo = { ...preset.atmosphere };
+        rendererRef.current?.setAtmosphereOverrides(clonedAtmo);
+        mutateMod((d) => {
+          const target = d.scenes.find((s) => s.id === scene.id);
+          if (!target) return;
+          if (preset.theme) target.theme = preset.theme;
+          if (preset.ambientColor) target.ambientColor = preset.ambientColor;
+          if (preset.fogColor) target.fogColor = preset.fogColor;
+          if (Object.keys(clonedAtmo).length > 0) target.atmosphere = clonedAtmo;
+          else delete target.atmosphere;
+        });
+        pushToast(tr('已套用光照预设：{name}', { name: preset.name }), 'info');
+      }}
+      onRenamePreset={(presetId, name) => {
+        mutateMod((d) => {
+          const item = d.atmospherePresets?.find((p) => p.id === presetId);
+          if (item) item.name = name;
+        });
+      }}
+      onOverwritePreset={(presetId) => {
+        const snapshot = atmosphereDefaults
+          ? { ...atmosphereDefaults, ...(scene.atmosphere ?? {}) }
+          : { ...(scene.atmosphere ?? {}) };
+        mutateMod((d) => {
+          const item = d.atmospherePresets?.find((p) => p.id === presetId);
+          if (!item) return;
+          item.theme = scene.theme;
+          item.ambientColor = scene.ambientColor;
+          item.fogColor = scene.fogColor;
+          item.atmosphere = snapshot;
+        });
+        const name = (mod.atmospherePresets ?? []).find((p) => p.id === presetId)?.name ?? '';
+        pushToast(tr('已覆盖更新预设：{name}', { name }), 'success');
+      }}
+      onDeletePreset={(presetId) => {
+        mutateMod((d) => {
+          if (!d.atmospherePresets) return;
+          const next = d.atmospherePresets.filter((p) => p.id !== presetId);
+          if (next.length > 0) d.atmospherePresets = next;
+          else delete d.atmospherePresets;
+        });
       }}
     />
   );
@@ -1706,6 +1782,8 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   foliageScaleMax={foliageScaleMax}
                   foliageSelectedSpecies={foliageSelectedSpecies}
                   foliageCustomGltfUrls={effectiveFoliageCustomGltfUrls}
+                  foliageSpeciesRules={foliageSpeciesRules}
+                  foliageAntiClump={foliageAntiClump}
                   waterBrushMode={waterBrushMode}
                   waterBrushRadius={waterBrushRadius}
                   waterElevationMode={waterElevationMode}
@@ -1790,6 +1868,9 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                     }
                   }}
                   onRemoveCustomFoliageModel={removeCustomFoliageModel}
+                  onSetFoliageSpeciesRule={setFoliageSpeciesRule}
+                  onResetFoliageSpeciesRule={resetFoliageSpeciesRule}
+                  onSetFoliageAntiClump={setFoliageAntiClump}
                   onClearFoliage={() => {
                     clearFoliage();
                     editorLog(tr('已清空场景散布植被'), { level: 'info', source: 'Terrain' });

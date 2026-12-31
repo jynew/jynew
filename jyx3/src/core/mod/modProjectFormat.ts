@@ -24,6 +24,7 @@ import {
   ModSaveSlotsSchema,
   ModelStyleSchema,
   PropKindSchema,
+  SceneAtmospherePresetSchema,
   SceneDefSchema,
   SceneThemeSchema,
   ShopDefSchema,
@@ -71,6 +72,7 @@ export const ModManifestSchema = z.object({
   network: ModNetworkSchema.optional(),
   saveSlots: ModSaveSlotsSchema.optional(),
   mediaPacks: z.array(ModMediaPackDeclSchema).optional(),
+  atmospherePresets: z.array(SceneAtmospherePresetSchema).optional(),
   startSceneId: z.string().min(1),
   protagonistId: z.string().min(1),
   startingPartyIds: z.array(z.string()).default([]),
@@ -562,6 +564,9 @@ export function serializeModToProjectFiles(
     ...(mod.network ? { network: mod.network } : {}),
     ...(mod.saveSlots ? { saveSlots: mod.saveSlots } : {}),
     ...(mod.mediaPacks && mod.mediaPacks.length > 0 ? { mediaPacks: mod.mediaPacks } : {}),
+    ...(mod.atmospherePresets && mod.atmospherePresets.length > 0
+      ? { atmospherePresets: mod.atmospherePresets }
+      : {}),
     startSceneId: mod.startSceneId,
     protagonistId: mod.protagonistId,
     startingPartyIds: mod.startingPartyIds,
@@ -893,6 +898,9 @@ export function deserializeProjectFilesToMod(
       ...(manifest.network ? { network: manifest.network } : {}),
       ...(manifest.saveSlots ? { saveSlots: manifest.saveSlots } : {}),
       ...(manifest.mediaPacks && manifest.mediaPacks.length > 0 ? { mediaPacks: manifest.mediaPacks } : {}),
+      ...(manifest.atmospherePresets && manifest.atmospherePresets.length > 0
+        ? { atmospherePresets: manifest.atmospherePresets }
+        : {}),
       startSceneId: manifest.startSceneId,
       protagonistId: manifest.protagonistId,
       startingPartyIds: manifest.startingPartyIds,

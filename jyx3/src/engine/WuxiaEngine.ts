@@ -27,7 +27,9 @@ import {
   applyFoliageBrushStroke,
   cloneFoliageConfig,
   hasAnyFoliage,
+  type FoliageSpeciesRule,
 } from '../core/editor/foliageBrush';
+import { getModRules, resolveScenePlayerSpeed } from '../core/rules/modRules';
 import {
   applyWaterBrushStroke,
   cloneWaterConfig,
@@ -2103,11 +2105,11 @@ export class WuxiaEngine {
           if (typeof composed.meta.playerScale === 'number' && composed.meta.playerScale > 0.1) {
             this.player.scale = composed.meta.playerScale;
           }
-          if (typeof composed.meta.playerSpeed === 'number' && composed.meta.playerSpeed > 0.5) {
-            this.player.baseSpeed = sceneDef.isWorldMap
-              ? Math.max(composed.meta.playerSpeed, 12.0)
-              : composed.meta.playerSpeed;
-          }
+          this.player.baseSpeed = resolveScenePlayerSpeed(
+            sceneDef,
+            getModRules(),
+            composed.meta.playerSpeed
+          );
           if (composed.meta.navMesh) {
             const nav = new NavMeshPathfinder(composed.meta.navMesh, 8, composed.meta.navObstacles);
             if (sceneDef.isWorldMap) {
@@ -4191,6 +4193,8 @@ export class WuxiaEngine {
       scaleMax?: number;
       speciesIds?: string[];
       customGltfUrls?: Record<string, string>;
+      speciesRules?: Record<string, FoliageSpeciesRule>;
+      antiClump?: boolean;
     }
   ): void {
     this.editor.setFoliageBrushMode(mode, radius, this.mode === 'editor', opts);
@@ -4662,6 +4666,8 @@ export class WuxiaEngine {
       scaleMax: scaleRange.max,
       speciesIds: this.editor.getFoliageSpeciesIds(),
       customGltfUrls: this.editor.getFoliageCustomGltfUrls(),
+      speciesRules: this.editor.getFoliageSpeciesRules(),
+      antiClump: this.editor.getFoliageAntiClump(),
       sampleY: (wx, wz) => {
         if (grid) {
           const gy = grid.sample(wx, wz);

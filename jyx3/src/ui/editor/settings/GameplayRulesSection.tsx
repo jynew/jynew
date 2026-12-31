@@ -21,6 +21,10 @@ import {
   getPortraitUrl,
 } from '../../../assets/jyx2Assets';
 import { ensureJyx2MetaDefaults } from '../../../core/editor/projectSettingsSearch';
+import {
+  DEFAULT_EXPLORE_PLAYER_SPEED,
+  DEFAULT_WORLD_MAP_PLAYER_SPEED,
+} from '../../../core/rules/modRules';
 import { sortScriptKeys } from '../../../core/editor/scriptWorkspace';
 import { useEditorStore } from '../../../store/editorStore';
 import {
@@ -102,6 +106,10 @@ export const GameplayRulesSection: React.FC = () => {
 
   const battleTimeScale = jm?.battleTimeScale ?? 1;
   const hasExplicitBattleSpeed = typeof jm?.battleTimeScale === 'number';
+  const hasExploreSpeed = typeof mod.rules?.explorePlayerSpeed === 'number';
+  const explorePlayerSpeed = mod.rules?.explorePlayerSpeed ?? DEFAULT_EXPLORE_PLAYER_SPEED;
+  const hasWorldMapSpeed = typeof mod.rules?.worldMapPlayerSpeed === 'number';
+  const worldMapPlayerSpeed = mod.rules?.worldMapPlayerSpeed ?? DEFAULT_WORLD_MAP_PLAYER_SPEED;
 
   const handleAddPartyMember = () => {
     const targetId = partyCandidateId || availablePartyCandidates[0]?.id;
@@ -728,6 +736,149 @@ export const GameplayRulesSection: React.FC = () => {
                     }`}
                   >
                     {sp}×
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Player movement speed for explore scenes & world map (#1569) */}
+          <div className="rounded-xl border border-stone-800 bg-stone-950/60 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Compass className="h-4 w-4 text-emerald-400" />
+                <span className="text-xs font-semibold text-stone-100">{t('探索场景玩家移动速度')}</span>
+                <code className="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-[10px] text-stone-500">
+                  rules.explorePlayerSpeed
+                </code>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-bold text-emerald-200">
+                  {explorePlayerSpeed.toFixed(1).replace(/\.0$/, '')} m/s
+                  {!hasExploreSpeed && (
+                    <span className="ml-1 font-sans text-[10px] font-normal text-emerald-300/70">
+                      {t('(默认)')}
+                    </span>
+                  )}
+                </span>
+                {hasExploreSpeed && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      mutateMod((d) => {
+                        if (!d.rules) return;
+                        delete d.rules.explorePlayerSpeed;
+                        if (Object.keys(d.rules).length === 0) delete d.rules;
+                      })
+                    }
+                    className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-stone-400 hover:text-white"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" /> {t('重置')}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="range"
+                min={2}
+                max={30}
+                step={0.5}
+                value={explorePlayerSpeed}
+                onChange={(e) =>
+                  mutateMod((d) => {
+                    d.rules = { ...(d.rules ?? {}), explorePlayerSpeed: Number(e.target.value) };
+                  })
+                }
+                className="h-1.5 min-w-[180px] flex-1 cursor-pointer accent-emerald-500"
+              />
+              <div className="flex flex-wrap items-center gap-1">
+                {[5, 7.8, 10, 12, 16].map((sp) => (
+                  <button
+                    key={`exp-${sp}`}
+                    type="button"
+                    onClick={() =>
+                      mutateMod((d) => {
+                        d.rules = { ...(d.rules ?? {}), explorePlayerSpeed: sp };
+                      })
+                    }
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[10px] transition ${
+                      hasExploreSpeed && Math.abs(explorePlayerSpeed - sp) < 0.05
+                        ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-200 font-bold'
+                        : 'border-stone-800 bg-stone-900 text-stone-400 hover:border-stone-700 hover:text-stone-200'
+                    }`}
+                  >
+                    {sp}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="border-t border-stone-800/80 pt-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Compass className="h-4 w-4 text-sky-400" />
+                <span className="text-xs font-semibold text-stone-100">{t('江湖大地图玩家移动速度')}</span>
+                <code className="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-[10px] text-stone-500">
+                  rules.worldMapPlayerSpeed
+                </code>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 font-mono text-xs font-bold text-sky-200">
+                  {worldMapPlayerSpeed.toFixed(1).replace(/\.0$/, '')} m/s
+                  {!hasWorldMapSpeed && (
+                    <span className="ml-1 font-sans text-[10px] font-normal text-sky-300/70">
+                      {t('(默认)')}
+                    </span>
+                  )}
+                </span>
+                {hasWorldMapSpeed && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      mutateMod((d) => {
+                        if (!d.rules) return;
+                        delete d.rules.worldMapPlayerSpeed;
+                        if (Object.keys(d.rules).length === 0) delete d.rules;
+                      })
+                    }
+                    className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-stone-400 hover:text-white"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" /> {t('重置')}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="range"
+                min={2}
+                max={30}
+                step={0.5}
+                value={worldMapPlayerSpeed}
+                onChange={(e) =>
+                  mutateMod((d) => {
+                    d.rules = { ...(d.rules ?? {}), worldMapPlayerSpeed: Number(e.target.value) };
+                  })
+                }
+                className="h-1.5 min-w-[180px] flex-1 cursor-pointer accent-sky-500"
+              />
+              <div className="flex flex-wrap items-center gap-1">
+                {[8, 12, 16, 20, 24].map((sp) => (
+                  <button
+                    key={`wm-${sp}`}
+                    type="button"
+                    onClick={() =>
+                      mutateMod((d) => {
+                        d.rules = { ...(d.rules ?? {}), worldMapPlayerSpeed: sp };
+                      })
+                    }
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[10px] transition ${
+                      hasWorldMapSpeed && Math.abs(worldMapPlayerSpeed - sp) < 0.05
+                        ? 'border-sky-500/60 bg-sky-500/20 text-sky-200 font-bold'
+                        : 'border-stone-800 bg-stone-900 text-stone-400 hover:border-stone-700 hover:text-stone-200'
+                    }`}
+                  >
+                    {sp}
                   </button>
                 ))}
               </div>

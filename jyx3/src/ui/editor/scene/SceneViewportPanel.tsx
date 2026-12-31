@@ -895,9 +895,9 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                 {tr('密度')} {foliageBrushDensity}
                 <input
                   type="range"
-                  min={1}
+                  min={0.5}
                   max={10}
-                  step={1}
+                  step={0.5}
                   value={foliageBrushDensity}
                   onChange={(e) => onSetFoliageBrushDensity(Number(e.target.value))}
                   className="w-14 accent-amber-400"

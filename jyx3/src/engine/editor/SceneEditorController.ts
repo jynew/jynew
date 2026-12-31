@@ -9,6 +9,7 @@ import {
   evaluateTerrainBrushProfile,
   type TerrainBrushProfileOptions,
 } from '../../core/editor/terrainBrush';
+import type { FoliageSpeciesRule } from '../../core/editor/foliageBrush';
 import type { WaterElevationMode } from '../../core/editor/waterBrush';
 import type {
   BattleGridConfig,
@@ -227,6 +228,8 @@ export class SceneEditorController {
   private foliageScaleMax = 1.35;
   private foliageSpeciesIds: string[] = ['grass_short', 'flower_yellow'];
   private foliageCustomGltfUrls: Record<string, string> = {};
+  private foliageSpeciesRules: Record<string, FoliageSpeciesRule> = {};
+  private foliageAntiClump = true;
 
   private waterBrushGroup: THREE.Group;
   private waterBrushOuterMat: THREE.MeshBasicMaterial;
@@ -831,6 +834,14 @@ export class SceneEditorController {
     return this.foliageCustomGltfUrls;
   }
 
+  public getFoliageSpeciesRules(): Record<string, FoliageSpeciesRule> {
+    return this.foliageSpeciesRules;
+  }
+
+  public getFoliageAntiClump(): boolean {
+    return this.foliageAntiClump;
+  }
+
   public getWaterBrushMode(): EditorWaterBrushMode {
     return this.waterBrushMode;
   }
@@ -932,13 +943,15 @@ export class SceneEditorController {
       scaleMax?: number;
       speciesIds?: string[];
       customGltfUrls?: Record<string, string>;
+      speciesRules?: Record<string, FoliageSpeciesRule>;
+      antiClump?: boolean;
     }
   ): void {
     this.isEditorActive = isEditor;
     this.foliageBrushMode = mode;
     this.foliageBrushRadius = Math.max(0.8, Math.min(20, radius));
     if (typeof opts?.density === 'number' && Number.isFinite(opts.density)) {
-      this.foliageBrushDensity = Math.max(1, Math.min(10, opts.density));
+      this.foliageBrushDensity = Math.max(0.5, Math.min(10, opts.density));
     }
     if (typeof opts?.scaleMin === 'number' && Number.isFinite(opts.scaleMin)) {
       this.foliageScaleMin = Math.max(0.3, Math.min(2.5, opts.scaleMin));
@@ -951,6 +964,12 @@ export class SceneEditorController {
     }
     if (opts?.customGltfUrls) {
       this.foliageCustomGltfUrls = { ...opts.customGltfUrls };
+    }
+    if (opts?.speciesRules) {
+      this.foliageSpeciesRules = { ...opts.speciesRules };
+    }
+    if (typeof opts?.antiClump === 'boolean') {
+      this.foliageAntiClump = opts.antiClump;
     }
     this.foliageBrushGroup.scale.setScalar(this.foliageBrushRadius);
     const hex = mode === 'erase' ? 0xf43f5e : 0x22c55e;

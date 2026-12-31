@@ -26,8 +26,10 @@ import {
 import {
   FOLIAGE_SPECIES,
   countFoliageInstances,
+  getDefaultSpeciesSpacing,
   getFoliageSpeciesDisplayName,
   type FoliageBrushMode,
+  type FoliageSpeciesRule,
 } from '../../../core/editor/foliageBrush';
 import {
   countPaintedWaterCells,
@@ -102,6 +104,8 @@ interface SceneTerrainPanelProps {
   foliageScaleMax: number;
   foliageSelectedSpecies: string[];
   foliageCustomGltfUrls: Record<string, string>;
+  foliageSpeciesRules: Record<string, FoliageSpeciesRule>;
+  foliageAntiClump: boolean;
   waterBrushMode: WaterBrushMode;
   waterBrushRadius: number;
   waterElevationMode: WaterElevationMode;
@@ -152,6 +156,9 @@ interface SceneTerrainPanelProps {
   onToggleFoliageSpecies: (speciesId: string) => void;
   onAddCustomFoliageModel: (gltfUrl: string) => void;
   onRemoveCustomFoliageModel: (speciesId: string) => void;
+  onSetFoliageSpeciesRule: (speciesId: string, patch: Partial<FoliageSpeciesRule>) => void;
+  onResetFoliageSpeciesRule: (speciesId: string) => void;
+  onSetFoliageAntiClump: (enabled: boolean) => void;
   onClearFoliage: () => void;
 
   onSetWaterBrushMode: (mode: WaterBrushMode) => void;
@@ -213,6 +220,8 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   foliageScaleMax,
   foliageSelectedSpecies,
   foliageCustomGltfUrls,
+  foliageSpeciesRules,
+  foliageAntiClump,
   waterBrushMode,
   waterBrushRadius,
   waterElevationMode,
@@ -260,6 +269,9 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
   onToggleFoliageSpecies,
   onAddCustomFoliageModel,
   onRemoveCustomFoliageModel,
+  onSetFoliageSpeciesRule,
+  onResetFoliageSpeciesRule,
+  onSetFoliageAntiClump,
   onClearFoliage,
   onSetWaterBrushMode,
   onSetWaterBrushRadius,
@@ -1574,14 +1586,145 @@ export const SceneTerrainPanel: React.FC<SceneTerrainPanelProps> = ({
                   </div>
                   <input
                     type="range"
-                    min={1}
+                    min={0.5}
                     max={10}
-                    step={1}
+                    step={0.5}
                     value={foliageBrushDensity}
                     onChange={(e) => onSetFoliageBrushDensity(Number(e.target.value))}
                     className="w-full accent-amber-400"
                   />
                 </div>
+                {foliageSelectedSpecies.length > 1 && (
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-stone-800 bg-stone-950/60 px-2 py-1.5 text-[10px] text-stone-300">
+                    <input
+                      type="checkbox"
+                      checked={foliageAntiClump}
+                      onChange={(e) => onSetFoliageAntiClump(e.target.checked)}
+                      className="accent-emerald-400"
+                    />
+                    {t('混播防扎堆（同种保持更大间距）')}
+                  </label>
+                )}
+                {foliageSelectedSpecies.length > 0 && (
+                  <div className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-950/60 p-2">
+                    <div className="text-[10px] font-semibold text-stone-300">
+                      {t('各树种参数（比例 / 株距 / 缩放）')}
+                    </div>
+                    {(() => {
+                      const totalWeight =
+                        foliageSelectedSpecies.reduce(
+                          (sum, id) => sum + Math.max(0.01, foliageSpeciesRules[id]?.weight ?? 1),
+                          0
+                        ) || 1;
+                      return foliageSelectedSpecies.map((spId) => {
+                        const rule = foliageSpeciesRules[spId];
+                        const weight = rule?.weight ?? 1;
+                        const pct = Math.round((Math.max(0.01, weight) / totalWeight) * 100);
+                        const defaultSpacing = getDefaultSpeciesSpacing(spId, foliageCustomGltfUrls);
+                        const label = getFoliageSpeciesDisplayName(spId, foliageCustomGltfUrls[spId]);
+                        const hasRule = Boolean(rule && Object.keys(rule).length > 0);
+                        return (
+                          <div
+                            key={`rule-${spId}`}
+                            className="space-y-1 rounded border border-stone-800/80 bg-stone-900/70 p-1.5 text-[10px]"
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="truncate font-medium text-emerald-200">
+                                {t(label)}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-stone-400">{pct}%</span>
+                                {hasRule && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onResetFoliageSpeciesRule(spId)}
+                                    className="text-stone-500 hover:text-amber-300"
+                                  >
+                                    {t('重置')}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-4 gap-1">
+                              <label className="space-y-0.5 text-stone-500">
+                                <span>{t('权重')}</span>
+                                <input
+                                  type="number"
+                                  min={0.1}
+                                  max={100}
+                                  step={0.5}
+                                  value={rule?.weight ?? ''}
+                                  placeholder="1"
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    onSetFoliageSpeciesRule(spId, {
+                                      weight: v === '' ? undefined : Math.max(0.1, Number(v) || 1),
+                                    });
+                                  }}
+                                  className="w-full rounded border border-stone-700 bg-stone-950 px-1 py-0.5 font-mono text-stone-100"
+                                />
+                              </label>
+                              <label className="space-y-0.5 text-stone-500">
+                                <span>{t('株距m')}</span>
+                                <input
+                                  type="number"
+                                  min={0.3}
+                                  max={20}
+                                  step={0.2}
+                                  value={rule?.spacing ?? ''}
+                                  placeholder={String(defaultSpacing)}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    onSetFoliageSpeciesRule(spId, {
+                                      spacing: v === '' ? undefined : Math.max(0.3, Math.min(20, Number(v) || defaultSpacing)),
+                                    });
+                                  }}
+                                  className="w-full rounded border border-stone-700 bg-stone-950 px-1 py-0.5 font-mono text-stone-100"
+                                />
+                              </label>
+                              <label className="space-y-0.5 text-stone-500">
+                                <span>{t('最小×')}</span>
+                                <input
+                                  type="number"
+                                  min={0.3}
+                                  max={3.0}
+                                  step={0.05}
+                                  value={rule?.scaleMin ?? ''}
+                                  placeholder={String(foliageScaleMin)}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    onSetFoliageSpeciesRule(spId, {
+                                      scaleMin: v === '' ? undefined : Math.max(0.3, Math.min(3.0, Number(v) || foliageScaleMin)),
+                                    });
+                                  }}
+                                  className="w-full rounded border border-stone-700 bg-stone-950 px-1 py-0.5 font-mono text-stone-100"
+                                />
+                              </label>
+                              <label className="space-y-0.5 text-stone-500">
+                                <span>{t('最大×')}</span>
+                                <input
+                                  type="number"
+                                  min={0.3}
+                                  max={3.0}
+                                  step={0.05}
+                                  value={rule?.scaleMax ?? ''}
+                                  placeholder={String(foliageScaleMax)}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    onSetFoliageSpeciesRule(spId, {
+                                      scaleMax: v === '' ? undefined : Math.max(0.3, Math.min(3.0, Number(v) || foliageScaleMax)),
+                                    });
+                                  }}
+                                  className="w-full rounded border border-stone-700 bg-stone-950 px-1 py-0.5 font-mono text-stone-100"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <div className="mb-1 flex items-center justify-between text-stone-400">

@@ -26,6 +26,10 @@ import {
 } from 'lucide-react';
 import { getFallbackPortraitUrl, getPortraitUrl } from '../../../assets/jyx2Assets';
 import {
+  resolveModRules,
+  resolveScenePlayerSpeed,
+} from '../../../core/rules/modRules';
+import {
   isPropNonCollidableByDefault,
   resolvePropCollidable,
   type ModPackage,
@@ -2241,6 +2245,62 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   />
                 </Field>
               </div>
+              {!scene.isBattleScene && (() => {
+                const rules = resolveModRules(mod.rules);
+                const hasSceneSpeed = typeof scene.playerSpeed === 'number';
+                const hasRuleSpeed = scene.isWorldMap
+                  ? rules.worldMapPlayerSpeed !== null
+                  : rules.explorePlayerSpeed !== null;
+                const effectiveSpeed = resolveScenePlayerSpeed(scene, rules);
+                return (
+                  <Field
+                    label={tr('玩家移动速度 (m/s，留空沿用工程设置)')}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        max={40}
+                        step={0.5}
+                        value={scene.playerSpeed ?? ''}
+                        placeholder={String(effectiveSpeed)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          onMutateMod((d) => {
+                            const s = d.scenes.find((x) => x.id === scene.id);
+                            if (!s) return;
+                            if (raw === '') delete s.playerSpeed;
+                            else s.playerSpeed = Math.max(1, Math.min(40, Number(raw) || effectiveSpeed));
+                          });
+                        }}
+                        className="inp flex-1 font-mono"
+                      />
+                      <span className="shrink-0 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-300">
+                        {effectiveSpeed.toFixed(1).replace(/\.0$/, '')} m/s{' '}
+                        {hasSceneSpeed
+                          ? tr('(本场景)')
+                          : hasRuleSpeed
+                            ? tr('(工程设置)')
+                            : tr('(默认)')}
+                      </span>
+                      {hasSceneSpeed && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onMutateMod((d) => {
+                              const s = d.scenes.find((x) => x.id === scene.id);
+                              if (s) delete s.playerSpeed;
+                            })
+                          }
+                          className="shrink-0 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-400 hover:text-white"
+                        >
+                          {tr('重置')}
+                        </button>
+                      )}
+                    </div>
+                  </Field>
+                );
+              })()}
             </ComponentSection>
 
             <div data-scene-lighting tabIndex={-1} className="scroll-mt-2 outline-none">

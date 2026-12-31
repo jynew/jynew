@@ -682,6 +682,16 @@ export const SceneAtmosphereSchema = z.object({
 }).partial();
 export type SceneAtmosphere = z.infer<typeof SceneAtmosphereSchema>;
 
+export const SceneAtmospherePresetSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  theme: SceneThemeSchema.optional(),
+  ambientColor: z.string().optional(),
+  fogColor: z.string().optional(),
+  atmosphere: SceneAtmosphereSchema,
+});
+export type SceneAtmospherePreset = z.infer<typeof SceneAtmospherePresetSchema>;
+
 export const SceneVfxEmitterSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(['smoke', 'butterflies', 'bees', 'water_foam', 'water_splash']).default('smoke'),
@@ -737,6 +747,8 @@ export const SceneDefSchema = z.object({
   variants: z.record(z.string(), SceneVariantSchema).optional(),
   isWorldMap: z.boolean().default(false),
   isBattleScene: z.boolean().optional(),
+  /** Optional per-scene player movement speed override (m/s). Overrides `rules.explorePlayerSpeed` / `rules.worldMapPlayerSpeed`. */
+  playerSpeed: z.number().min(1).max(40).optional(),
   hasPointLight: z.boolean().optional(),
   noNavAgent: z.boolean().optional(),
   shadowOnlyNodePaths: z.array(z.string()).optional(),
@@ -1189,6 +1201,10 @@ export const ModRulesSchema = z.object({
    * Default `true` shows `对话 · <name>`; `false` shows generic `交互`. Players can override globally.
    */
   showInteractTargetName: z.boolean().optional(),
+  /** Default player movement speed (m/s) in exploration scenes when the scene does not set `playerSpeed`. */
+  explorePlayerSpeed: z.number().min(1).max(40).optional(),
+  /** Default player movement speed (m/s) on the world map when the scene does not set `playerSpeed`. */
+  worldMapPlayerSpeed: z.number().min(1).max(40).optional(),
 });
 export type ModRules = z.infer<typeof ModRulesSchema>;
 
@@ -1415,6 +1431,8 @@ export const ModPackageSchema = z.object({
    * everything. Importers unpack these into the MOD's asset storage and remove the field.
    */
   bundledAssets: z.record(z.string(), z.string()).optional(),
+  /** Optional custom lighting & post-processing presets shared across scenes in this MOD (#1577). */
+  atmospherePresets: z.array(SceneAtmospherePresetSchema).optional(),
   /** Save-slot layout (manual slot count, shared or separate autosave). Omitted = 3 manual + separate autosave. */
   saveSlots: ModSaveSlotsSchema.optional(),
   /** True for packages unpacked from a protected (play-only) distribution envelope. */

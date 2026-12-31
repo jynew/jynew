@@ -146,12 +146,43 @@ export function getFoliageSpeciesDisplayName(speciesId: string, gltfUrl?: string
   return speciesId;
 }
 
+export interface FoliageSpeciesRule {
+  /** Relative spawn ratio weight (default 1). */
+  weight?: number;
+  /** Base minimum center-to-center spacing in meters at scale 1× & density 5 (overrides preset). */
+  spacing?: number;
+  /** Optional per-species min scale override (0.3..3.0). */
+  scaleMin?: number;
+  /** Optional per-species max scale override (0.3..3.0). */
+  scaleMax?: number;
+}
+
+export function getDefaultSpeciesSpacing(
+  speciesId: string,
+  customGltfUrls?: Record<string, string>
+): number {
+  const preset = FOLIAGE_SPECIES_MAP.get(speciesId);
+  if (preset) return preset.baseSpacing;
+  return customGltfUrls?.[speciesId] ? 1.6 : 0.72;
+}
+
+/**
+ * Non-linear density-to-spacing multiplier (#1571):
+ * - At density >= 5: preserves classic linear range (5 → 1.16, 6 → 1.038, 10 → 0.55).
+ * - At density < 5: expands exponentially so low values scatter sparse forests (1 → ~4.87, 0.5 → ~5.82).
+ */
+export function computeFoliageDensityFactor(density: number): number {
+  const d = clamp(density, 0.2, 10);
+  if (d >= 5) return 1.16 - ((d - 5) / 5) * 0.61;
+  return 1.16 * Math.pow(4.2, (5 - d) / 4);
+}
+
 export interface FoliageBrushStrokeInput {
   mode: Exclude<FoliageBrushMode, 'off'>;
   worldX: number;
   worldZ: number;
   radius: number;
-  /** 1..10 density scale */
+  /** 0.5..10 density scale (lower values exponentially widen spacing) */
   density: number;
   /** Random uniform scale minimum (0.3..3.0) */
   scaleMin: number;
@@ -161,6 +192,10 @@ export interface FoliageBrushStrokeInput {
   speciesIds: string[];
   /** Optional custom GLB URL keyed by speciesId */
   customGltfUrls?: Record<string, string>;
+  /** Optional per-species spacing / weight / scale overrides (#1571) */
+  speciesRules?: Record<string, FoliageSpeciesRule>;
+  /** When mixing multiple species, enforce wider same-species clearance and ratio balancing (default true). */
+  antiClump?: boolean;
   /** When erasing, if true only erase species listed in `speciesIds` */
   eraseOnlySelected?: boolean;
   /** Samples terrain / floor elevation at `(x, z)` (returns `null` to skip out-of-bounds spots). */
@@ -270,31 +305,50 @@ export function applyFoliageBrushStroke(
   // Scatter mode
   const speciesList =
     input.speciesIds.length > 0 ? input.speciesIds : ['grass_short'];
-  const density = clamp(input.density, 1, 10);
+  const density = clamp(input.density, 0.2, 10);
   const sMin = clamp(Math.min(input.scaleMin, input.scaleMax), 0.3, 3.0);
   const sMax = clamp(Math.max(input.scaleMin, input.scaleMax), sMin, 3.0);
   const maxTotal = Math.max(100, input.maxTotalInstances ?? MAX_SCENE_FOLIAGE_INSTANCES);
+  const antiClump = input.antiClump !== false && speciesList.length > 1;
+  const SAME_SPECIES_REPULSION = 1.55;
   let total = countFoliageInstances(config);
   if (total >= maxTotal) {
     return { changed: false, added: 0, removed: 0, totalInstances: total };
   }
 
-  // Build spatial hash of existing instances near the brush disk for O(1) Poisson spacing checks
-  const avgBaseSpacing =
-    speciesList.reduce((sum, id) => {
-      const preset = FOLIAGE_SPECIES_MAP.get(id);
-      if (preset) return sum + preset.baseSpacing;
-      // Custom 3D foliage models (trees/shrubs/rocks) default to slightly wider spacing
-      return sum + (input.customGltfUrls?.[id] ? 1.15 : 0.72);
-    }, 0) / speciesList.length;
-  const densityFactor = 1.65 - ((density - 1) / 9) * 1.1; // 1.65 at d=1 .. 0.55 at d=10
-  const minSpacing = Math.max(0.24, avgBaseSpacing * densityFactor);
-  const minSpacingSq = minSpacing * minSpacing;
-  const cellSize = minSpacing;
-  const occGrid = new Map<string, Array<[number, number]>>();
+  const densityFactor = computeFoliageDensityFactor(density);
+  const speciesUrlLookup: Record<string, string> = { ...(input.customGltfUrls ?? {}) };
+  for (const layer of config.layers) {
+    if (layer.gltfUrl && !speciesUrlLookup[layer.speciesId]) {
+      speciesUrlLookup[layer.speciesId] = layer.gltfUrl;
+    }
+  }
+  const getBaseSpacing = (id: string): number => {
+    const custom = input.speciesRules?.[id]?.spacing;
+    if (typeof custom === 'number' && Number.isFinite(custom) && custom > 0.1) {
+      return clamp(custom, 0.2, 30);
+    }
+    return getDefaultSpeciesSpacing(id, speciesUrlLookup);
+  };
+  const getEffectiveRadius = (id: string, scale: number): number =>
+    Math.max(0.12, getBaseSpacing(id) * densityFactor * 0.5 * Math.max(0.45, scale));
+
+  // Build spatial hash of existing instances near the brush disk storing [x, z, speciesId, effectiveRadius]
+  let maxRadiusSeen = 0.24;
+  for (const id of speciesList) {
+    const rule = input.speciesRules?.[id];
+    const spMax = clamp(rule?.scaleMax ?? sMax, 0.3, 3.0);
+    maxRadiusSeen = Math.max(maxRadiusSeen, getEffectiveRadius(id, spMax));
+  }
+  const cellSize = Math.max(0.4, maxRadiusSeen * 1.5);
+  const pad = radius + maxRadiusSeen * (antiClump ? SAME_SPECIES_REPULSION * 2.2 : 2.2) + 1.0;
+
+  type OccEntry = [number, number, string, number];
+  const occGrid = new Map<string, OccEntry[]>();
   const hashKey = (x: number, z: number) =>
     `${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`;
-  const pad = radius + minSpacing * 1.5;
+  const speciesCounts = new Map<string, number>();
+  let totalCounted = 0;
 
   for (const layer of config.layers) {
     for (const inst of layer.instances) {
@@ -306,31 +360,84 @@ export function applyFoliageBrushStroke(
       ) {
         continue;
       }
+      const effR = getEffectiveRadius(layer.speciesId, inst[4] ?? 1);
+      if (effR > maxRadiusSeen) maxRadiusSeen = effR;
       const k = hashKey(ix, iz);
       let arr = occGrid.get(k);
       if (!arr) {
         arr = [];
         occGrid.set(k, arr);
       }
-      arr.push([ix, iz]);
+      arr.push([ix, iz, layer.speciesId, effR]);
+      if (speciesList.includes(layer.speciesId)) {
+        speciesCounts.set(layer.speciesId, (speciesCounts.get(layer.speciesId) ?? 0) + 1);
+        totalCounted++;
+      }
     }
   }
 
-  const isFree = (x: number, z: number): boolean => {
+  const searchCells = Math.min(
+    4,
+    Math.max(1, Math.ceil((maxRadiusSeen * 2 * (antiClump ? SAME_SPECIES_REPULSION : 1)) / cellSize))
+  );
+
+  const isFree = (x: number, z: number, speciesId: string, candR: number): boolean => {
     const cx = Math.floor(x / cellSize);
     const cz = Math.floor(z / cellSize);
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -searchCells; dz <= searchCells; dz++) {
+      for (let dx = -searchCells; dx <= searchCells; dx++) {
         const list = occGrid.get(`${cx + dx},${cz + dz}`);
         if (!list) continue;
         for (let i = 0; i < list.length; i++) {
-          const ddx = list[i][0] - x;
-          const ddz = list[i][1] - z;
-          if (ddx * ddx + ddz * ddz < minSpacingSq) return false;
+          const entry = list[i];
+          const ddx = entry[0] - x;
+          const ddz = entry[1] - z;
+          let minDist = candR + entry[3];
+          if (antiClump && entry[2] === speciesId) {
+            minDist *= SAME_SPECIES_REPULSION;
+          }
+          if (ddx * ddx + ddz * ddz < minDist * minDist) return false;
         }
       }
     }
     return true;
+  };
+
+  // Precompute normalized target share per species from weights
+  const weights = speciesList.map((id) => {
+    const w = input.speciesRules?.[id]?.weight;
+    return typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : 1;
+  });
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+  const targetShares = weights.map((w) => w / totalWeight);
+
+  const rand = makeRng(input.seed);
+  let lastPickedSpecies: string | null = null;
+  const pickSpecies = (): string => {
+    if (speciesList.length === 1) return speciesList[0];
+    if (!antiClump) {
+      let r = rand() * totalWeight;
+      for (let i = 0; i < speciesList.length; i++) {
+        r -= weights[i];
+        if (r <= 0) return speciesList[i];
+      }
+      return speciesList[speciesList.length - 1];
+    }
+    // Weighted deficit selection with small jitter & repeat penalty to prevent clumping streaks
+    let bestIdx = 0;
+    let bestScore = -Infinity;
+    const denom = Math.max(1, totalCounted);
+    for (let i = 0; i < speciesList.length; i++) {
+      const id = speciesList[i];
+      const curShare = (speciesCounts.get(id) ?? 0) / denom;
+      let score = targetShares[i] - curShare + (rand() - 0.5) * 0.22;
+      if (id === lastPickedSpecies) score -= 0.18;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    return speciesList[bestIdx];
   };
 
   const layerMap = new Map<string, FoliageLayer>();
@@ -338,12 +445,17 @@ export function applyFoliageBrushStroke(
     layerMap.set(layer.speciesId, layer);
   }
 
-  const rand = makeRng(input.seed);
-  // Attempt count proportional to brush disk area & density, capped per stamp for crisp 60fps
+  // Average minimum spacing across selected species weighted by target ratio for attempt budgeting
+  const weightedSpacing = speciesList.reduce(
+    (sum, id, idx) => sum + getBaseSpacing(id) * densityFactor * targetShares[idx],
+    0
+  );
+  const avgScale = (sMin + sMax) * 0.5;
+  const refSpacing = Math.max(0.24, weightedSpacing * Math.max(0.6, avgScale));
   const area = Math.PI * radius * radius;
   const attempts = Math.min(
     180,
-    Math.max(4, Math.round((area / (minSpacing * minSpacing)) * 0.45))
+    Math.max(1, Math.round((area / (refSpacing * refSpacing)) * 0.45))
   );
 
   let added = 0;
@@ -352,12 +464,18 @@ export function applyFoliageBrushStroke(
     const ang = rand() * Math.PI * 2;
     const x = input.worldX + Math.cos(ang) * r;
     const z = input.worldZ + Math.sin(ang) * r;
-    if (!isFree(x, z)) continue;
+
+    const speciesId = pickSpecies();
+    const rule = input.speciesRules?.[speciesId];
+    const spMin = clamp(Math.min(rule?.scaleMin ?? sMin, rule?.scaleMax ?? sMax), 0.3, 3.0);
+    const spMax = clamp(Math.max(rule?.scaleMin ?? sMin, rule?.scaleMax ?? sMax), spMin, 3.0);
+    const scale = rnd2(spMin + rand() * (spMax - spMin));
+    const candR = getEffectiveRadius(speciesId, scale);
+    if (!isFree(x, z, speciesId, candR)) continue;
 
     const y = input.sampleY(x, z);
     if (y === null || !Number.isFinite(y)) continue;
 
-    const speciesId = speciesList[Math.floor(rand() * speciesList.length)];
     let layer = layerMap.get(speciesId);
     const customUrl = input.customGltfUrls?.[speciesId];
     if (!layer) {
@@ -373,7 +491,6 @@ export function applyFoliageBrushStroke(
     }
 
     const rotY = rnd3(rand() * Math.PI * 2);
-    const scale = rnd2(sMin + rand() * (sMax - sMin));
     layer.instances.push([rnd2(x), rnd2(y), rnd2(z), rotY, scale]);
     const k = hashKey(x, z);
     let arr = occGrid.get(k);
@@ -381,7 +498,10 @@ export function applyFoliageBrushStroke(
       arr = [];
       occGrid.set(k, arr);
     }
-    arr.push([x, z]);
+    arr.push([x, z, speciesId, candR]);
+    speciesCounts.set(speciesId, (speciesCounts.get(speciesId) ?? 0) + 1);
+    totalCounted++;
+    lastPickedSpecies = speciesId;
     added++;
     total++;
   }

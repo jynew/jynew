@@ -14,6 +14,7 @@ import {
   hasAnyFoliage,
   makeCustomFoliageSpeciesId,
   type FoliageBrushMode,
+  type FoliageSpeciesRule,
 } from '../core/editor/foliageBrush';
 import {
   hasAnyPaintedWater,
@@ -159,6 +160,8 @@ interface EditorStoreState {
   foliageScaleMax: number;
   foliageSelectedSpecies: string[];
   foliageCustomGltfUrls: Record<string, string>;
+  foliageSpeciesRules: Record<string, FoliageSpeciesRule>;
+  foliageAntiClump: boolean;
   waterBrushMode: WaterBrushMode;
   waterBrushRadius: number;
   waterElevationMode: WaterElevationMode;
@@ -230,6 +233,9 @@ interface EditorStoreState {
   toggleFoliageSpecies: (speciesId: string) => void;
   addCustomFoliageModel: (gltfUrl: string) => string | null;
   removeCustomFoliageModel: (speciesId: string) => void;
+  setFoliageSpeciesRule: (speciesId: string, patch: Partial<FoliageSpeciesRule>) => void;
+  resetFoliageSpeciesRule: (speciesId: string) => void;
+  setFoliageAntiClump: (enabled: boolean) => void;
   commitFoliageConfig: (foliage: SceneFoliageConfig | undefined) => void;
   clearFoliage: () => void;
   setWaterBrushMode: (mode: WaterBrushMode) => void;
@@ -528,6 +534,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     foliageScaleMax: 1.35,
     foliageSelectedSpecies: ['grass_short', 'flower_yellow'],
     foliageCustomGltfUrls: {},
+    foliageSpeciesRules: {},
+    foliageAntiClump: true,
     waterBrushMode: 'off',
     waterBrushRadius: 4.5,
     waterElevationMode: 'auto_surface',
@@ -841,7 +849,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     setFoliageBrushRadius: (foliageBrushRadius) =>
       set({ foliageBrushRadius: Math.max(1.0, Math.min(16, foliageBrushRadius)) }),
     setFoliageBrushDensity: (foliageBrushDensity) =>
-      set({ foliageBrushDensity: Math.max(1, Math.min(10, Math.round(foliageBrushDensity))) }),
+      set({ foliageBrushDensity: Math.max(0.5, Math.min(10, Math.round(foliageBrushDensity * 2) / 2)) }),
     setFoliageScaleRange: (min, max) => {
       const clampedMin = Math.max(0.3, Math.min(2.5, Number(min.toFixed(2))));
       const clampedMax = Math.max(clampedMin, Math.min(2.5, Number(max.toFixed(2))));
@@ -861,17 +869,45 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       const clean = gltfUrl.trim();
       if (!clean) return null;
       const speciesId = makeCustomFoliageSpeciesId(clean);
-      set((s) => ({
-        foliageCustomGltfUrls: {
-          ...s.foliageCustomGltfUrls,
-          [speciesId]: clean,
-        },
-        foliageSelectedSpecies: s.foliageSelectedSpecies.includes(speciesId)
-          ? s.foliageSelectedSpecies
-          : [speciesId],
-      }));
+      set((s) => {
+        const alreadySelected = s.foliageSelectedSpecies.includes(speciesId);
+        const allCustomSelected =
+          s.foliageSelectedSpecies.length > 0 &&
+          s.foliageSelectedSpecies.every((id) => Boolean(s.foliageCustomGltfUrls[id]));
+        return {
+          foliageCustomGltfUrls: {
+            ...s.foliageCustomGltfUrls,
+            [speciesId]: clean,
+          },
+          foliageSelectedSpecies: alreadySelected
+            ? s.foliageSelectedSpecies
+            : allCustomSelected
+              ? [...s.foliageSelectedSpecies, speciesId]
+              : [speciesId],
+        };
+      });
       return speciesId;
     },
+    setFoliageSpeciesRule: (speciesId, patch) =>
+      set((s) => {
+        const prev = s.foliageSpeciesRules[speciesId] ?? {};
+        const next: FoliageSpeciesRule = { ...prev, ...patch };
+        for (const k of Object.keys(next) as Array<keyof FoliageSpeciesRule>) {
+          if (next[k] === undefined || !Number.isFinite(next[k])) delete next[k];
+        }
+        const rules = { ...s.foliageSpeciesRules };
+        if (Object.keys(next).length > 0) rules[speciesId] = next;
+        else delete rules[speciesId];
+        return { foliageSpeciesRules: rules };
+      }),
+    resetFoliageSpeciesRule: (speciesId) =>
+      set((s) => {
+        if (!s.foliageSpeciesRules[speciesId]) return s;
+        const rules = { ...s.foliageSpeciesRules };
+        delete rules[speciesId];
+        return { foliageSpeciesRules: rules };
+      }),
+    setFoliageAntiClump: (foliageAntiClump) => set({ foliageAntiClump }),
     removeCustomFoliageModel: (speciesId) =>
       set((s) => {
         const nextUrls = { ...s.foliageCustomGltfUrls };

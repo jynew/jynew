@@ -1,4 +1,7 @@
-import type { ModRules, SexDef } from '../schema/modSchema';
+import type { ModRules, SceneDef, SexDef } from '../schema/modSchema';
+
+export const DEFAULT_EXPLORE_PLAYER_SPEED = 7.8;
+export const DEFAULT_WORLD_MAP_PLAYER_SPEED = 12.0;
 
 /**
  * Engine-wide limits a MOD may raise or lower (`ModPackage.rules`). Everything defaults to the
@@ -24,6 +27,10 @@ export interface ResolvedModRules {
   levelUpFormula: 'default' | 'jyx2';
   /** Sex ids, names and engine meaning (classic JYX2 0 male / 1 female / 2 eunuch). */
   sexes: readonly SexDef[];
+  /** Custom player movement speed (m/s) in exploration scenes; `null` = engine default (7.8). */
+  explorePlayerSpeed: number | null;
+  /** Custom player movement speed (m/s) on the world map; `null` = engine default (12.0). */
+  worldMapPlayerSpeed: number | null;
 }
 
 export type RoleAttrCapKey =
@@ -61,6 +68,8 @@ export const CLASSIC_RULES: Readonly<ResolvedModRules> = Object.freeze({
     { id: 1, name: '女', kind: 'female' },
     { id: 2, name: '太监', kind: 'eunuch' },
   ] satisfies SexDef[]),
+  explorePlayerSpeed: null,
+  worldMapPlayerSpeed: null,
 });
 
 export function resolveModRules(rules: ModRules | undefined | null): ResolvedModRules {
@@ -77,7 +86,40 @@ export function resolveModRules(rules: ModRules | undefined | null): ResolvedMod
     battleExpSplit: rules.battleExpSplit ?? CLASSIC_RULES.battleExpSplit,
     levelUpFormula: rules.levelUpFormula ?? CLASSIC_RULES.levelUpFormula,
     sexes: rules.sexes?.length ? rules.sexes.map((s) => ({ ...s })) : CLASSIC_RULES.sexes,
+    explorePlayerSpeed:
+      typeof rules.explorePlayerSpeed === 'number' && Number.isFinite(rules.explorePlayerSpeed)
+        ? rules.explorePlayerSpeed
+        : null,
+    worldMapPlayerSpeed:
+      typeof rules.worldMapPlayerSpeed === 'number' && Number.isFinite(rules.worldMapPlayerSpeed)
+        ? rules.worldMapPlayerSpeed
+        : null,
   };
+}
+
+/**
+ * Resolves the effective player movement speed (m/s) for a scene (#1569):
+ * scene override > MOD rules (`explorePlayerSpeed` / `worldMapPlayerSpeed`) > scene meta > engine default.
+ * Explicit scene or MOD rule speeds bypass the legacy world map `>= 12.0` clamp.
+ */
+export function resolveScenePlayerSpeed(
+  sceneDef: Pick<SceneDef, 'isWorldMap' | 'playerSpeed'>,
+  rules: Pick<ResolvedModRules, 'explorePlayerSpeed' | 'worldMapPlayerSpeed'>,
+  metaPlayerSpeed?: number
+): number {
+  if (typeof sceneDef.playerSpeed === 'number' && Number.isFinite(sceneDef.playerSpeed) && sceneDef.playerSpeed > 0) {
+    return sceneDef.playerSpeed;
+  }
+  const ruleSpeed = sceneDef.isWorldMap ? rules.worldMapPlayerSpeed : rules.explorePlayerSpeed;
+  if (typeof ruleSpeed === 'number' && Number.isFinite(ruleSpeed) && ruleSpeed > 0) {
+    return ruleSpeed;
+  }
+  if (typeof metaPlayerSpeed === 'number' && Number.isFinite(metaPlayerSpeed) && metaPlayerSpeed > 0.5) {
+    return sceneDef.isWorldMap
+      ? Math.max(metaPlayerSpeed, DEFAULT_WORLD_MAP_PLAYER_SPEED)
+      : metaPlayerSpeed;
+  }
+  return sceneDef.isWorldMap ? DEFAULT_WORLD_MAP_PLAYER_SPEED : DEFAULT_EXPLORE_PLAYER_SPEED;
 }
 
 /** Only `pinde` may go below the classic floor (role schemas reject other negative values). */

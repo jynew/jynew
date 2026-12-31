@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Eye, RotateCcw, Sun } from 'lucide-react';
 import {
   AtmosphereParticleSchema, SceneAtmosphereSchema, SceneThemeSchema,
-  type SceneAtmosphere, type SceneDef, type SceneTheme,
+  type SceneAtmosphere, type SceneAtmospherePreset, type SceneDef, type SceneTheme,
 } from '../../../core/schema/modSchema';
 import type { GraphicsQuality } from '../../../engine/core/types';
 import { GRAPHICS_LEVELS } from '../../../engine/core/graphicsQuality';
@@ -29,10 +29,16 @@ interface Props {
   scene: SceneDef;
   defaults?: Values;
   quality: GraphicsQuality;
+  presets?: SceneAtmospherePreset[];
   onQuality: (quality: GraphicsQuality) => void;
   onTheme: (theme: SceneTheme) => void;
   onPreview: (patch: SceneAtmosphere) => void;
   onCommit: (patch: SceneAtmosphere, key: keyof SceneAtmosphere | 'all') => void;
+  onSavePreset?: (name: string) => void;
+  onApplyPreset?: (presetId: string) => void;
+  onRenamePreset?: (presetId: string, name: string) => void;
+  onOverwritePreset?: (presetId: string) => void;
+  onDeletePreset?: (presetId: string) => void;
 }
 
 /** Dragging updates the renderer only. Serialize the MOD and record undo once on release. */
@@ -97,10 +103,16 @@ function Slider({ field, label, value, step, onUpdate }: {
 }
 
 export function SceneAtmospherePanel({
-  scene, defaults, quality, onQuality, onTheme, onPreview, onCommit,
+  scene, defaults, quality, presets = [], onQuality, onTheme, onPreview, onCommit,
+  onSavePreset, onApplyPreset, onRenamePreset, onOverwritePreset, onDeletePreset,
 }: Props) {
   useLocale();
   const [tab, setTab] = useState<typeof tabs[number]>('后处理');
+  const [selectedPresetId, setSelectedPresetId] = useState('');
+  const [newPresetName, setNewPresetName] = useState('');
+  const [renamingPreset, setRenamingPreset] = useState(false);
+  const [renameText, setRenameText] = useState('');
+  const activePreset = presets.find((p) => p.id === selectedPresetId) ?? presets[0] ?? null;
   const patch = scene.atmosphere ?? {};
   const count = Object.keys(patch).length;
   const values = { ...defaults, ...patch };
@@ -173,6 +185,130 @@ export function SceneAtmospherePanel({
             </select>
           </label>
         </div>
+        {(onSavePreset || presets.length > 0) && (
+          <div className="space-y-1.5 rounded border border-stone-800 bg-stone-900/60 p-1.5">
+            <div className="flex items-center justify-between text-[10px] text-stone-400">
+              <span>{tr('自定义预设')}</span>
+              <span className="font-mono text-stone-500">{presets.length}</span>
+            </div>
+            {presets.length > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1">
+                  <select
+                    aria-label={tr('自定义预设')}
+                    className={select + ' flex-1'}
+                    value={activePreset?.id ?? ''}
+                    onChange={(e) => {
+                      setSelectedPresetId(e.target.value);
+                      setRenamingPreset(false);
+                    }}
+                  >
+                    {presets.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                  {onApplyPreset && activePreset && (
+                    <button
+                      type="button"
+                      onClick={() => onApplyPreset(activePreset.id)}
+                      className="rounded border border-amber-500/60 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                    >
+                      {tr('应用')}
+                    </button>
+                  )}
+                </div>
+                {activePreset && !renamingPreset && (
+                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                    {onOverwritePreset && (
+                      <button
+                        type="button"
+                        onClick={() => onOverwritePreset(activePreset.id)}
+                        className="rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-stone-300 hover:border-amber-500/50 hover:text-amber-200"
+                      >
+                        {tr('覆盖更新')}
+                      </button>
+                    )}
+                    {onRenamePreset && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenameText(activePreset.name);
+                          setRenamingPreset(true);
+                        }}
+                        className="rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-stone-300 hover:text-stone-100"
+                      >
+                        {tr('重命名')}
+                      </button>
+                    )}
+                    {onDeletePreset && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeletePreset(activePreset.id);
+                          setSelectedPresetId('');
+                          setRenamingPreset(false);
+                        }}
+                        className="ml-auto rounded border border-rose-900/60 bg-rose-950/40 px-1.5 py-0.5 text-rose-300 hover:bg-rose-900/50"
+                      >
+                        {tr('删除')}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {activePreset && renamingPreset && onRenamePreset && (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={renameText}
+                      onChange={(e) => setRenameText(e.target.value)}
+                      className="min-w-0 flex-1 rounded border border-amber-500/60 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-100"
+                    />
+                    <button
+                      type="button"
+                      disabled={!renameText.trim()}
+                      onClick={() => {
+                        onRenamePreset(activePreset.id, renameText.trim());
+                        setRenamingPreset(false);
+                      }}
+                      className="rounded border border-amber-500/60 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200 disabled:opacity-40"
+                    >
+                      {tr('确认')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenamingPreset(false)}
+                      className="rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-400"
+                    >
+                      {tr('取消')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {onSavePreset && (
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  value={newPresetName}
+                  onChange={(e) => setNewPresetName(e.target.value)}
+                  placeholder={tr('输入预设名称（如松林午雾）')}
+                  className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-100 placeholder:text-stone-500"
+                />
+                <button
+                  type="button"
+                  disabled={!newPresetName.trim()}
+                  onClick={() => {
+                    onSavePreset(newPresetName.trim());
+                    setNewPresetName('');
+                  }}
+                  className="shrink-0 rounded border border-emerald-600/60 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                >
+                  {tr('保存为预设')}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-0.5 rounded bg-stone-900 p-0.5">
           {tabs.map((name) => (
             <button type="button" key={name} aria-pressed={name === tab} onClick={() => setTab(name)}

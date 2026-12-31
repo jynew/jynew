@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { sampleTerrainHeightDelta } from '../../core/editor/terrainBrush';
+import { getModRules, resolveScenePlayerSpeed } from '../../core/rules/modRules';
 import type { SceneDef, TerrainEditConfig } from '../../core/schema/modSchema';
 import type { AnimatedCharacterHandle, CharacterClipKey } from '../core/types';
 import { disposeObjectSubtree } from '../core/AssetCache';
@@ -232,7 +233,7 @@ export class CharacterController {
     this.targetRotY = this.rotY;
     this.isWorldMapScene = Boolean(sceneDef.isWorldMap);
     this.scale = sceneDef.isWorldMap ? 0.7 : 1.0;
-    this.baseSpeed = sceneDef.isWorldMap ? 12.0 : 7.8;
+    this.baseSpeed = resolveScenePlayerSpeed(sceneDef, getModRules());
 
     this.fallbackRig = null;
     this.gltfHandle = null;
