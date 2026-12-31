@@ -17,6 +17,7 @@ import {
 import type { SceneGlbHierarchyNode, SceneGlbNodeKind } from '../core/editor/sceneHierarchy';
 import {
   applyTerrainBrushStroke,
+  cloneTerrainEdits,
   createDefaultTerrainEdits,
   hasAnyTerrainEdits,
   sampleTerrainHeightDelta,
@@ -4211,6 +4212,9 @@ export class WuxiaEngine {
   }
 
   public applyEditorTerrainEdits(edits?: TerrainEditConfig | null): void {
+    if (this.currentSceneDef) {
+      this.currentSceneDef.terrainEdits = edits ? cloneTerrainEdits(edits) : undefined;
+    }
     this.player.setTerrainEdits(edits);
     const mesh = this.composedScene?.terrainMesh;
     if (!mesh) return;
@@ -4604,15 +4608,7 @@ export class WuxiaEngine {
       const bounds = sceneDef.terrainEdits?.bounds ?? getTerrainWorldBounds(mesh);
       const src = sceneDef.terrainEdits;
       this.pendingTerrainEdits = src
-        ? {
-            gridSize: src.gridSize ?? 64,
-            bounds: { ...(src.bounds ?? bounds) },
-            heightDeltas: { ...(src.heightDeltas ?? {}) },
-            splatWeights: Object.fromEntries(
-              Object.entries(src.splatWeights ?? {}).map(([k, v]) => [k, { ...v }])
-            ),
-            tileRepeat: src.tileRepeat ?? 10,
-          }
+        ? cloneTerrainEdits(src, bounds, 64)
         : createDefaultTerrainEdits(bounds, 64);
     }
     const profile = this.editor.getTerrainBrushProfile();
@@ -4715,15 +4711,7 @@ export class WuxiaEngine {
       const gridSize = this.pendingWaterConfig.gridSize ?? 64;
       const bounds = src?.bounds ?? this.pendingWaterConfig.bounds ?? defaultBounds;
       this.pendingWaterTerrainEdits = src
-        ? {
-            gridSize: src.gridSize ?? gridSize,
-            bounds: { ...bounds },
-            heightDeltas: { ...(src.heightDeltas ?? {}) },
-            splatWeights: Object.fromEntries(
-              Object.entries(src.splatWeights ?? {}).map(([k, v]) => [k, { ...v }])
-            ),
-            tileRepeat: src.tileRepeat ?? 10,
-          }
+        ? cloneTerrainEdits(src, bounds, gridSize)
         : createDefaultTerrainEdits(bounds, gridSize);
     }
 
@@ -4924,7 +4912,8 @@ export class WuxiaEngine {
             this.raycaster,
             this.composedScene?.terrainMesh ?? null,
             this.composedScene?.terrainMesh ?? this.composedScene?.glbRoot ?? null,
-            this.groundPlane
+            this.groundPlane,
+            this.composedScene?.foliageSystem ?? null
           );
           if (pt) {
             this.lastFoliagePaintAt = performance.now();
@@ -5090,7 +5079,8 @@ export class WuxiaEngine {
           this.raycaster,
           this.composedScene?.terrainMesh ?? null,
           this.composedScene?.terrainMesh ?? this.composedScene?.glbRoot ?? null,
-          this.groundPlane
+          this.groundPlane,
+          this.composedScene?.foliageSystem ?? null
         );
         if (this.editorFoliagePainting && pt) {
           const now = performance.now();
@@ -5974,7 +5964,10 @@ export class WuxiaEngine {
         }
         this.story.update(dt, this.core.camera);
         this.cameraRig.updateExplore(dt, this.player.pos, this.player.rotY);
-        this.env.followFocusPoint(this.player.pos);
+        this.env.followFocusPoint(
+          this.player.pos,
+          this.core.camera.position.distanceTo(this.player.pos)
+        );
         if (res.moved) {
           this.callbacks.onPlayerMove?.({
             x: this.player.pos.x,
@@ -6018,7 +6011,10 @@ export class WuxiaEngine {
         }
         this.battleStage.update(dt, elapsed, this.env.getSunDirection(), this.env.getSkyColor(), this.env.getWindStrength());
         this.cameraRig.updateBattle(dt);
-        this.env.followFocusPoint(this.cameraRig.battleViewCenter);
+        this.env.followFocusPoint(
+          this.cameraRig.battleViewCenter,
+          this.core.camera.position.distanceTo(this.cameraRig.battleViewCenter)
+        );
       } else if (this.mode === 'editor') {
         if (this.editorRmbDown && !this.inputBlocked) {
           const forward =
@@ -6039,7 +6035,10 @@ export class WuxiaEngine {
             });
           }
         }
-        this.env.followFocusPoint(this.cameraRig.orbitControls.target);
+        this.env.followFocusPoint(
+          this.cameraRig.orbitControls.target,
+          this.core.camera.position.distanceTo(this.cameraRig.orbitControls.target)
+        );
         this.editor.updateSelectionBox();
         this.emitEditorCameraState(false);
       }

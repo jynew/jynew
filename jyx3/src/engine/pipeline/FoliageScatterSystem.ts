@@ -339,9 +339,23 @@ function createCrossedCardGeometry(preset: FoliageSpeciesPreset): THREE.BufferGe
   return geom;
 }
 
+export interface FoliagePickHit {
+  x: number;
+  y: number;
+  z: number;
+  speciesId: string;
+  instanceIndex: number;
+  distance: number;
+}
+
 export class FoliageScatterSystem {
   public readonly group = new THREE.Group();
   private layerMeshes: THREE.InstancedMesh[] = [];
+  private pickableLayers: Array<{
+    layer: FoliageLayer;
+    localBox: THREE.Box3;
+    localSphere: THREE.Sphere;
+  }> = [];
   private ownedMaterials: THREE.Material[] = [];
   private registeredWindRefs: Array<{ uTime: { value: number }; uWindStrength: { value: number } }> = [];
   private matAnims?: MaterialAnimationContext;
@@ -375,10 +389,95 @@ export class FoliageScatterSystem {
       mesh.dispose();
     }
     this.layerMeshes = [];
+    this.pickableLayers = [];
     for (const mat of this.ownedMaterials) {
       mat.dispose();
     }
     this.ownedMaterials = [];
+  }
+
+  /**
+   * Ray-picks the nearest rendered foliage instance (custom 3D tree canopy/trunk or crossed-card bush)
+   * strictly closer than `maxDistance`, so the eraser snaps to the tree actually under the cursor (#1573).
+   */
+  public pickInstance(raycaster: THREE.Raycaster, maxDistance = Infinity): FoliagePickHit | null {
+    if (this.pickableLayers.length === 0) return null;
+    const ray = raycaster.ray;
+    let best: FoliagePickHit | null = null;
+    let bestDist = maxDistance;
+    const sphereCenter = new THREE.Vector3();
+    const worldSphere = new THREE.Sphere();
+    const sphereHit = new THREE.Vector3();
+    const localRay = new THREE.Ray();
+    const localHit = new THREE.Vector3();
+    const worldHit = new THREE.Vector3();
+
+    for (const entry of this.pickableLayers) {
+      const { layer, localBox, localSphere } = entry;
+      for (let i = 0; i < layer.instances.length; i++) {
+        const [x, y, z, rotY, rawScale] = layer.instances[i];
+        const s = Math.max(0.2, Math.min(4.0, rawScale || 1));
+        const baseY = y - 0.02;
+
+        // Coarse bounding-sphere reject (handles rotated instances safely)
+        const cosR = Math.cos(rotY);
+        const sinR = Math.sin(rotY);
+        const scx = localSphere.center.x * s;
+        const scy = localSphere.center.y * s;
+        const scz = localSphere.center.z * s;
+        sphereCenter.set(
+          x + scx * cosR + scz * sinR,
+          baseY + scy,
+          z - scx * sinR + scz * cosR
+        );
+        worldSphere.set(sphereCenter, Math.max(0.2, localSphere.radius * s * 1.05));
+        if (!ray.intersectSphere(worldSphere, sphereHit)) continue;
+        const approxDist = ray.origin.distanceTo(sphereCenter) - worldSphere.radius;
+        if (approxDist >= bestDist) continue;
+
+        // Fine local-space AABB test
+        const ox = ray.origin.x - x;
+        const oy = ray.origin.y - baseY;
+        const oz = ray.origin.z - z;
+        const invS = 1 / s;
+        localRay.origin.set(
+          (ox * cosR - oz * sinR) * invS,
+          oy * invS,
+          (ox * sinR + oz * cosR) * invS
+        );
+        const dx = ray.direction.x;
+        const dy = ray.direction.y;
+        const dz = ray.direction.z;
+        localRay.direction.set(
+          dx * cosR - dz * sinR,
+          dy,
+          dx * sinR + dz * cosR
+        ).normalize();
+
+        if (!localRay.intersectBox(localBox, localHit)) continue;
+        const hx = localHit.x * s;
+        const hy = localHit.y * s;
+        const hz = localHit.z * s;
+        worldHit.set(
+          x + hx * cosR + hz * sinR,
+          baseY + hy,
+          z - hx * sinR + hz * cosR
+        );
+        const dist = ray.origin.distanceTo(worldHit);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = {
+            x,
+            y,
+            z,
+            speciesId: layer.speciesId,
+            instanceIndex: i,
+            distance: dist,
+          };
+        }
+      }
+    }
+    return best;
   }
 
   public sync(config?: SceneFoliageConfig | null): void {
@@ -404,6 +503,15 @@ export class FoliageScatterSystem {
         const key = getCustomTemplateCacheKey(layer.gltfUrl);
         const tpl = resolvedCustomTemplates.get(key);
         if (tpl && tpl.submeshes.length > 0) {
+          const unionBox = new THREE.Box3();
+          for (const sub of tpl.submeshes) {
+            if (!sub.geometry.boundingBox) sub.geometry.computeBoundingBox();
+            if (sub.geometry.boundingBox) unionBox.union(sub.geometry.boundingBox);
+          }
+          if (!unionBox.isEmpty()) {
+            const localSphere = unionBox.getBoundingSphere(new THREE.Sphere());
+            this.pickableLayers.push({ layer, localBox: unionBox, localSphere });
+          }
           const tint = layer.colorTint ? new THREE.Color(layer.colorTint) : null;
           for (let sIdx = 0; sIdx < tpl.submeshes.length; sIdx++) {
             const sub = tpl.submeshes[sIdx];
@@ -508,6 +616,12 @@ export class FoliageScatterSystem {
 
       this.group.add(inst);
       this.layerMeshes.push(inst);
+      if (!geom.boundingBox) geom.computeBoundingBox();
+      if (geom.boundingBox) {
+        const localBox = geom.boundingBox.clone();
+        const localSphere = localBox.getBoundingSphere(new THREE.Sphere());
+        this.pickableLayers.push({ layer, localBox, localSphere });
+      }
     }
 
     if (missingCustomUrls.size > 0) {

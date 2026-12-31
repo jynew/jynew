@@ -2092,6 +2092,21 @@ const messages: TranslationCatalog = {
   "加密 MOD 解包失败": "Failed to unpack protected MOD",
   "加密 MOD 校验失败 ({val}: {message})": "Protected MOD validation failed ({val}: {message})",
   "不支持的 ZIP 压缩算法: {method}": "Unsupported ZIP compression method: {method}",
+  "导入映射 / 预设": "Import Map / Presets",
+  "导入自定义骨骼映射": "Import Custom Bone Mapping",
+  "从文件读取": "Load File",
+  "已读取文件：{name}": "Loaded file: {name}",
+  "支持 JSON、slot=bone、slot: bone、CSV/TSV 或 Markdown 表格，例如：\nleftUpperArm=arm_stretch.l\nrightUpperArm=arm_stretch.r": "Supports JSON, slot=bone, slot: bone, CSV/TSV, or Markdown tables, e.g.:\nleftUpperArm=arm_stretch.l\nrightUpperArm=arm_stretch.r",
+  "未匹配槽位使用自动识别补全": "Fill unmatched slots with auto-detection",
+  "未识别到有效的骨骼映射条目": "No valid bone mapping entries found",
+  "已应用 {applied}/{total} 个槽位（忽略 {ignored} 行未识别内容）": "Applied {applied}/{total} slots (ignored {ignored} unrecognized lines)",
+  "已应用 {applied}/{total} 个槽位": "Applied {applied}/{total} slots",
+  "应用到当前模型": "Apply to Model",
+  "输入预设名称（如 Auto-Rig Pro）": "Preset name (e.g. Auto-Rig Pro)",
+  "已保存预设：{name}": "Saved preset: {name}",
+  "保存为预设": "Save Preset",
+  "已保存的骨骼映射预设": "Saved Bone Mapping Presets",
+  "已应用预设：{name} ({applied}/{total})": "Applied preset: {name} ({applied}/{total})",
 };
 
 export default messages;

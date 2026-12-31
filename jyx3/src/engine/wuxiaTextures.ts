@@ -65,16 +65,38 @@ export function getTerrainTexture(theme: SceneTheme): THREE.CanvasTexture {
       }
     }
   } else {
-    // Painterly brush strokes for grass / earth / snow
-    for (let i = 0; i < 650; i++) {
-      const x = ((i * 73) % 512);
-      const y = ((i * 137) % 512);
-      const r = 8 + (i % 24);
-      ctx.fillStyle = i % 2 === 0 ? pal.a : pal.b;
-      ctx.globalAlpha = 0.28;
-      ctx.beginPath();
-      ctx.ellipse(x, y, r * 1.4, r * 0.7, (i % 6) * 0.5, 0, Math.PI * 2);
-      ctx.fill();
+    // Non-periodic deterministic PRNG + 3x3 toroidal wrapping avoids diagonal lattice stripes (#1574).
+    let seed = 2166136261;
+    for (let i = 0; i < theme.length; i++) {
+      seed ^= theme.charCodeAt(i);
+      seed = Math.imul(seed, 16777619) >>> 0;
+    }
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const S = 512;
+    for (let i = 0; i < 900; i++) {
+      const cx = rand() * S;
+      const cy = rand() * S;
+      const r = 7 + rand() * 22;
+      const rx = r * (1.05 + rand() * 0.65);
+      const ry = r * (0.45 + rand() * 0.45);
+      const rot = rand() * Math.PI * 2;
+      const maxExtent = Math.max(rx, ry) + 2;
+      ctx.fillStyle = rand() < 0.5 ? pal.a : pal.b;
+      ctx.globalAlpha = 0.16 + rand() * 0.16;
+      const xOffsets = cx - maxExtent < 0 ? [0, S] : cx + maxExtent > S ? [0, -S] : [0];
+      const yOffsets = cy - maxExtent < 0 ? [0, S] : cy + maxExtent > S ? [0, -S] : [0];
+      for (const ox of xOffsets) {
+        for (const oy of yOffsets) {
+          ctx.beginPath();
+          ctx.ellipse(cx + ox, cy + oy, rx, ry, rot, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
     }
     ctx.globalAlpha = 1;
   }

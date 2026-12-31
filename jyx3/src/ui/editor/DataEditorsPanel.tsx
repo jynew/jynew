@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Film, Play, Plus, RotateCcw, Search, Sparkles, Trash2, UserCheck, Wind } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Film, Play, Plus, RotateCcw, Search, Sparkles, Trash2, Upload, UserCheck, Wind } from 'lucide-react';
 import {
   getFallbackItemIconUrl,
   getFallbackPortraitUrl,
@@ -27,7 +27,13 @@ import {
   HUMANOID_BONE_GROUPS,
   HUMANOID_BONE_KEYS,
   HUMANOID_BONE_LABELS,
+  applyCustomBoneMappingToSkeleton,
   autoDetectHumanoidBoneMap,
+  deleteCustomBoneMappingPreset,
+  loadCustomBoneMappingPresets,
+  parseCustomBoneMappingText,
+  saveCustomBoneMappingPreset,
+  type CustomBoneMappingPreset,
   type HumanoidBoneKey,
 } from '../../engine/character/HumanoidRetargeter';
 import { loadJyx2MotionBank, peekJyx2MotionBank } from '../../engine/character/Jyx2MotionBank';
@@ -157,6 +163,14 @@ export const CharactersEditor: React.FC = () => {
   const [showCalibratedTPose, setShowCalibratedTPose] = useState(false);
   const [selectedOffsetBone, setSelectedOffsetBone] = useState<HumanoidBoneKey>('leftUpperArm');
   const [motionBankClips, setMotionBankClips] = useState<Array<{ id: number; name: string }>>([]);
+  const [boneImportOpen, setBoneImportOpen] = useState(false);
+  const [boneImportText, setBoneImportText] = useState('');
+  const [boneImportStatus, setBoneImportStatus] = useState('');
+  const [boneFallbackAuto, setBoneFallbackAuto] = useState(true);
+  const [bonePresetName, setBonePresetName] = useState('');
+  const [bonePresets, setBonePresets] = useState<CustomBoneMappingPreset[]>(() =>
+    loadCustomBoneMappingPresets()
+  );
   const [newSpringBoneName, setNewSpringBoneName] = useState('');
   const [newColliderBoneName, setNewColliderBoneName] = useState('');
   const ch =
@@ -1205,6 +1219,17 @@ export const CharactersEditor: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        onClick={() => setBoneImportOpen((v) => !v)}
+                        className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                          boneImportOpen
+                            ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                            : 'border-sky-600/60 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20'
+                        }`}
+                      >
+                        <Upload className="h-3 w-3" /> {tr('导入映射 / 预设')}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => {
                           setShowCalibratedTPose(false);
                           setPreviewBuiltInClipId(null);
@@ -1218,6 +1243,212 @@ export const CharactersEditor: React.FC = () => {
                       </button>
                     </div>
                   </div>
+
+                  {/* Custom Bone Mapping Import & Presets (#1565) */}
+                  {boneImportOpen && (
+                    <div className="space-y-3 rounded-xl border border-sky-800/60 bg-stone-950/75 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-sky-200">
+                          {tr('导入自定义骨骼映射')}
+                        </span>
+                        <label className="flex cursor-pointer items-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-0.5 text-[10px] text-stone-200 hover:bg-stone-800">
+                          <Upload className="h-3 w-3" />
+                          <span>{tr('从文件读取')}</span>
+                          <input
+                            type="file"
+                            accept=".json,.txt,.csv,.tsv,.md"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                if (typeof reader.result === 'string') {
+                                  setBoneImportText(reader.result);
+                                  setBoneImportStatus(
+                                    tr('已读取文件：{name}', { name: file.name })
+                                  );
+                                }
+                              };
+                              reader.readAsText(file);
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <textarea
+                        rows={5}
+                        value={boneImportText}
+                        onChange={(e) => setBoneImportText(e.target.value)}
+                        placeholder={tr(
+                          '支持 JSON、slot=bone、slot: bone、CSV/TSV 或 Markdown 表格，例如：\nleftUpperArm=arm_stretch.l\nrightUpperArm=arm_stretch.r'
+                        )}
+                        className="w-full rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-2 font-mono text-[10px] text-stone-100 placeholder:text-stone-500 focus:border-sky-500 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-stone-300">
+                          <input
+                            type="checkbox"
+                            checked={boneFallbackAuto}
+                            onChange={(e) => setBoneFallbackAuto(e.target.checked)}
+                            className="accent-sky-400"
+                          />
+                          {tr('未匹配槽位使用自动识别补全')}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const parsed = parseCustomBoneMappingText(boneImportText);
+                            if (parsed.matchedCount === 0) {
+                              setBoneImportStatus(tr('未识别到有效的骨骼映射条目'));
+                              return;
+                            }
+                            const nextMap =
+                              activeBoneInfo && activeBoneInfo.allBones.length > 0
+                                ? applyCustomBoneMappingToSkeleton(
+                                    parsed.map,
+                                    activeBoneInfo.allBones,
+                                    { fallbackAutoDetect: boneFallbackAuto }
+                                  )
+                                : parsed.map;
+                            mutateModelProfile((p) => {
+                              const prev: HumanoidAvatarConfig = p.humanoidAvatar ?? {
+                                enabled: true,
+                                boneMap: {},
+                                autoAlignTPose: true,
+                              };
+                              p.humanoidAvatar = {
+                                ...prev,
+                                enabled: true,
+                                boneMap: nextMap as Record<string, string>,
+                              };
+                            });
+                            setBoneImportStatus(
+                              parsed.unknownLines.length > 0
+                                ? tr('已应用 {applied}/{total} 个槽位（忽略 {ignored} 行未识别内容）', {
+                                    applied: Object.keys(nextMap).length,
+                                    total: HUMANOID_BONE_KEYS.length,
+                                    ignored: parsed.unknownLines.length,
+                                  })
+                                : tr('已应用 {applied}/{total} 个槽位', {
+                                    applied: Object.keys(nextMap).length,
+                                    total: HUMANOID_BONE_KEYS.length,
+                                  })
+                            );
+                          }}
+                          className="rounded-lg border border-sky-500/70 bg-sky-500/20 px-2.5 py-1 text-[10px] font-semibold text-sky-100 hover:bg-sky-500/30"
+                        >
+                          {tr('应用到当前模型')}
+                        </button>
+                      </div>
+                      {boneImportStatus && (
+                        <div className="text-[10px] text-sky-300">{boneImportStatus}</div>
+                      )}
+
+                      <div className="space-y-2 border-t border-stone-800/80 pt-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={bonePresetName}
+                            onChange={(e) => setBonePresetName(e.target.value)}
+                            placeholder={tr('输入预设名称（如 Auto-Rig Pro）')}
+                            className="min-w-[160px] flex-1 rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[10px] text-stone-100 placeholder:text-stone-500"
+                          />
+                          <button
+                            type="button"
+                            disabled={
+                              !bonePresetName.trim() ||
+                              Object.keys(humanoidAvatar?.boneMap ?? {}).length === 0
+                            }
+                            onClick={() => {
+                              const next = saveCustomBoneMappingPreset(
+                                bonePresetName,
+                                (humanoidAvatar?.boneMap ?? {}) as Partial<
+                                  Record<HumanoidBoneKey, string>
+                                >
+                              );
+                              setBonePresets(next);
+                              setBoneImportStatus(
+                                tr('已保存预设：{name}', { name: bonePresetName.trim() })
+                              );
+                              setBonePresetName('');
+                            }}
+                            className="flex items-center gap-1 rounded border border-emerald-600/60 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                          >
+                            <Plus className="h-3 w-3" /> {tr('保存为预设')}
+                          </button>
+                        </div>
+
+                        {bonePresets.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[10px] text-stone-400">
+                              {tr('已保存的骨骼映射预设')}
+                            </div>
+                            {bonePresets.map((preset) => (
+                              <div
+                                key={preset.id}
+                                className="flex items-center justify-between gap-2 rounded border border-stone-800 bg-stone-900/70 px-2 py-1 text-[10px]"
+                              >
+                                <div className="min-w-0 flex-1 truncate text-stone-200">
+                                  {preset.name}{' '}
+                                  <span className="font-mono text-stone-500">
+                                    ({Object.keys(preset.boneMap).length}/{HUMANOID_BONE_KEYS.length})
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextMap =
+                                        activeBoneInfo && activeBoneInfo.allBones.length > 0
+                                          ? applyCustomBoneMappingToSkeleton(
+                                              preset.boneMap,
+                                              activeBoneInfo.allBones,
+                                              { fallbackAutoDetect: boneFallbackAuto }
+                                            )
+                                          : preset.boneMap;
+                                      mutateModelProfile((p) => {
+                                        const prev: HumanoidAvatarConfig = p.humanoidAvatar ?? {
+                                          enabled: true,
+                                          boneMap: {},
+                                          autoAlignTPose: true,
+                                        };
+                                        p.humanoidAvatar = {
+                                          ...prev,
+                                          enabled: true,
+                                          boneMap: nextMap as Record<string, string>,
+                                        };
+                                      });
+                                      setBoneImportStatus(
+                                        tr('已应用预设：{name} ({applied}/{total})', {
+                                          name: preset.name,
+                                          applied: Object.keys(nextMap).length,
+                                          total: HUMANOID_BONE_KEYS.length,
+                                        })
+                                      );
+                                    }}
+                                    className="rounded border border-violet-600/60 bg-violet-500/15 px-1.5 py-0.5 text-violet-200 hover:bg-violet-500/25"
+                                  >
+                                    {tr('应用')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBonePresets(deleteCustomBoneMappingPreset(preset.id));
+                                    }}
+                                    className="rounded border border-rose-900/60 bg-rose-950/40 px-1.5 py-0.5 text-rose-300 hover:bg-rose-900/50"
+                                    title={tr('删除预设')}
+                                  >
+                                    <Trash2 className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* T-Pose Calibration & Built-in Clip Preview */}
                   <div className="space-y-2.5 rounded-xl border border-stone-800 bg-stone-950/60 p-3">

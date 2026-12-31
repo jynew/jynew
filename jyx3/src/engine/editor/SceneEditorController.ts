@@ -24,6 +24,7 @@ import {
   isLocalModAssetPath,
 } from '../../assets/assetResolver';
 import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
+import type { FoliageScatterSystem } from '../pipeline/FoliageScatterSystem';
 import { isTerrainMeshNode } from '../pipeline/NativeMaterialSystem';
 import { terrainGrid } from '../pipeline/TerrainGrid';
 import type {
@@ -965,7 +966,8 @@ export class SceneEditorController {
     raycaster: THREE.Raycaster,
     terrainMesh: THREE.Mesh | null,
     pickableFloor: THREE.Object3D | null,
-    groundPlane: THREE.Plane
+    groundPlane: THREE.Plane,
+    foliageSystem?: FoliageScatterSystem | null
   ): { x: number; y: number; z: number } | null {
     if (this.foliageBrushMode === 'off') {
       this.foliageBrushGroup.visible = false;
@@ -1027,6 +1029,17 @@ export class SceneEditorController {
     }
     if (!pt) {
       pt = this.raycastPlacementPoint(raycaster, pickableFloor, groundPlane);
+    }
+    // In erase mode, pick the actual rendered foliage instance under the cursor (canopy/trunk)
+    // rather than the ground behind tall trees (#1573).
+    if (this.foliageBrushMode === 'erase' && foliageSystem) {
+      const groundDist = pt
+        ? raycaster.ray.origin.distanceTo(new THREE.Vector3(pt.x, pt.y, pt.z))
+        : Infinity;
+      const hit = foliageSystem.pickInstance(raycaster, groundDist);
+      if (hit) {
+        pt = { x: hit.x, y: hit.y, z: hit.z };
+      }
     }
     if (pt) {
       this.foliageBrushGroup.position.set(pt.x, pt.y + 0.14, pt.z);

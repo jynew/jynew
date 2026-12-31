@@ -2092,6 +2092,21 @@ const messages: TranslationCatalog = {
   "加密 MOD 解包失败": "암호화된 MOD 압축 해제에 실패했습니다",
   "加密 MOD 校验失败 ({val}: {message})": "암호화된 MOD 검증 실패 ({val}: {message})",
   "不支持的 ZIP 压缩算法: {method}": "지원하지 않는 ZIP 압축 방식: {method}",
+  "导入映射 / 预设": "매핑 가져오기 / 프리셋",
+  "导入自定义骨骼映射": "사용자 정의 본 매핑 가져오기",
+  "从文件读取": "파일에서 불러오기",
+  "已读取文件：{name}": "파일 불러옴: {name}",
+  "支持 JSON、slot=bone、slot: bone、CSV/TSV 或 Markdown 表格，例如：\nleftUpperArm=arm_stretch.l\nrightUpperArm=arm_stretch.r": "JSON, slot=bone, slot: bone, CSV/TSV, Markdown 표 지원. 예:\nleftUpperArm=arm_stretch.l\nrightUpperArm=arm_stretch.r",
+  "未匹配槽位使用自动识别补全": "일치하지 않는 슬롯을 자동 인식으로 보완",
+  "未识别到有效的骨骼映射条目": "유효한 본 매핑 항목을 찾지 못했습니다",
+  "已应用 {applied}/{total} 个槽位（忽略 {ignored} 行未识别内容）": "{applied}/{total}개 슬롯 적용됨 (인식 불가 {ignored}줄 무시)",
+  "已应用 {applied}/{total} 个槽位": "{applied}/{total}개 슬롯 적용됨",
+  "应用到当前模型": "현재 모델에 적용",
+  "输入预设名称（如 Auto-Rig Pro）": "프리셋 이름 (예: Auto-Rig Pro)",
+  "已保存预设：{name}": "프리셋 저장됨: {name}",
+  "保存为预设": "프리셋으로 저장",
+  "已保存的骨骼映射预设": "저장된 본 매핑 프리셋",
+  "已应用预设：{name} ({applied}/{total})": "프리셋 적용됨: {name} ({applied}/{total})",
 };
 
 export default messages;

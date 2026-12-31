@@ -162,11 +162,11 @@ export const DONOR_WORLD_TPOSE: Record<HumanoidBoneKey, readonly [number, number
   rightHand: [-0.583416, 0.583416, -0.399531, -0.399531],
   leftUpperLeg: [0.055273, 0, 0.998471, 0],
   leftLowerLeg: [0.065803, 0, 0.997833, 0],
-  leftFoot: [0.039055, 0.706027, 0.706027, 0.039055],
+  leftFoot: [-0.045888, 0.431297, 0.900774, -0.021972],
   leftToes: [0.042887, 0.705805, 0.705805, 0.042887],
   rightUpperLeg: [-0.055352, 0, 0.998467, 0],
   rightLowerLeg: [-0.065555, 0, 0.997849, 0],
-  rightFoot: [-0.040758, 0.705931, 0.705931, -0.040758],
+  rightFoot: [0.045917, 0.426333, 0.903140, 0.021675],
   rightToes: [-0.039781, 0.705987, 0.705987, -0.039781],
 };
 
@@ -186,7 +186,7 @@ for (const key of HUMANOID_BONE_KEYS) {
 }
 
 const FINGER_EXCLUDE_RE = /(?:thumb|index|middle|ring|pinky|little|finger|metacarpal|carpal)/i;
-const TWIST_EXCLUDE_RE = /(?:twist|roll|corrective|helper|adjust|scale|end$|_end$|leaf)/i;
+const TWIST_EXCLUDE_RE = /(?:twist|roll|corrective|helper|adjust|scale|end$|_end$|leaf|pole|target|heel|cursor|traj)/i;
 
 function normalizeBoneNameForMatch(name: string): string {
   // Strip common rig prefixes (mixamorig:, QuickRigCharacter1_, Bip001 , CC_Base_, DEF-, valvebiped_, etc.)
@@ -195,6 +195,9 @@ function normalizeBoneNameForMatch(name: string): string {
   if (colonIdx >= 0) s = s.slice(colonIdx + 1);
   s = s.replace(/^(?:mixamorig\d*|quickrigcharacter\d*|cc_base|bip\d*|j_bip_[clrx]|def|org|mch|valvebiped)[_\s-]*/i, '');
   s = s.replace(/^[_\s-]+/, '');
+  // Auto-Rig Pro midline suffix (.x) and stretch limb suffix (_stretch) (#1565)
+  s = s.replace(/[._-]x$/i, '');
+  s = s.replace(/[._-]stretch(?=[._-]|$)/gi, '');
   return s.toLowerCase().replace(/[\s._-]+/g, '');
 }
 
@@ -229,6 +232,7 @@ const MATCH_PATTERNS: Record<HumanoidBoneKey, RegExp[]> = {
     /^(?:hips|hip|pelvis|cog|rootbone|c_hips)$/,
     /^(?:骨盆|腰部|臀部)$/,
     /(?:hips|pelvis)$/,
+    /^(?:c_)?root(?:_master)?[._-]x$/i,
   ],
   spine: [
     /^(?:spine|spine0|spine01|spine1|waist|lowerback|torso)$/,
@@ -297,7 +301,7 @@ const MATCH_PATTERNS: Record<HumanoidBoneKey, RegExp[]> = {
     /左脚/,
   ],
   leftToes: [
-    /^(?:lefttoebase|lefttoe|lefttoes|ltoebase|ltoe|ltoes|toel|balll|leftball|lball|toebase|toe|toes|ball)$/,
+    /^(?:lefttoebase|lefttoe|lefttoes|lefttoes01|ltoebase|ltoe|ltoes|toel|toesl|toes01l|toe01l|balll|leftball|lball|toebase|toe|toes|toes01|toe01|ball)$/,
     /左脚趾/,
   ],
   rightUpperLeg: [
@@ -313,7 +317,7 @@ const MATCH_PATTERNS: Record<HumanoidBoneKey, RegExp[]> = {
     /右脚/,
   ],
   rightToes: [
-    /^(?:righttoebase|righttoe|righttoes|rtoebase|rtoe|rtoes|toer|ballr|rightball|rball|toebase|toe|toes|ball)$/,
+    /^(?:righttoebase|righttoe|righttoes|righttoes01|rtoebase|rtoe|rtoes|toer|toesr|toes01r|toe01r|ballr|rightball|rball|toebase|toe|toes|toes01|toe01|ball)$/,
     /右脚趾/,
   ],
 };
@@ -444,6 +448,208 @@ export function autoDetectHumanoidBoneMap(
   }
 
   return result;
+}
+
+export interface CustomBoneMappingPreset {
+  id: string;
+  name: string;
+  boneMap: Partial<Record<HumanoidBoneKey, string>>;
+  updatedAt: string;
+}
+
+const CUSTOM_BONE_PRESETS_KEY = 'jyx3_custom_humanoid_bone_presets_v1';
+
+const SLOT_ALIAS_MAP = new Map<string, HumanoidBoneKey>();
+for (const key of HUMANOID_BONE_KEYS) {
+  SLOT_ALIAS_MAP.set(key.toLowerCase(), key);
+  SLOT_ALIAS_MAP.set(key.toLowerCase().replace(/[^a-z0-9]/g, ''), key);
+  const label = HUMANOID_BONE_LABELS[key];
+  if (label) {
+    SLOT_ALIAS_MAP.set(label.toLowerCase().trim(), key);
+    const zhPart = label.split('(')[0]?.trim();
+    if (zhPart) SLOT_ALIAS_MAP.set(zhPart.toLowerCase(), key);
+    const paren = /\(([^)]+)\)/.exec(label)?.[1]?.trim();
+    if (paren) {
+      SLOT_ALIAS_MAP.set(paren.toLowerCase(), key);
+      SLOT_ALIAS_MAP.set(paren.toLowerCase().replace(/[^a-z0-9]/g, ''), key);
+    }
+  }
+}
+
+function resolveBoneSlotKey(rawKey: string): HumanoidBoneKey | null {
+  const trimmed = rawKey.trim().replace(/^["'`]+|["'`]+$/g, '');
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (SLOT_ALIAS_MAP.has(lower)) return SLOT_ALIAS_MAP.get(lower)!;
+  const compact = lower.replace(/[\s._-]+/g, '');
+  if (SLOT_ALIAS_MAP.has(compact)) return SLOT_ALIAS_MAP.get(compact)!;
+  return null;
+}
+
+/**
+ * Parses custom humanoid bone mapping text in JSON (`{ LeftUpperArm: "arm_stretch.l" }` or
+ * `{ boneMap: {...} }`), `slot=bone`, `slot: bone`, CSV/TSV, or Markdown table rows (#1565).
+ */
+export function parseCustomBoneMappingText(raw: string): {
+  map: Partial<Record<HumanoidBoneKey, string>>;
+  matchedCount: number;
+  unknownLines: string[];
+} {
+  const map: Partial<Record<HumanoidBoneKey, string>> = {};
+  const unknownLines: string[] = [];
+  const trimmed = raw.trim();
+  if (!trimmed) return { map, matchedCount: 0, unknownLines };
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const sourceObj =
+        parsed.boneMap && typeof parsed.boneMap === 'object' && !Array.isArray(parsed.boneMap)
+          ? (parsed.boneMap as Record<string, unknown>)
+          : parsed;
+      for (const [k, v] of Object.entries(sourceObj)) {
+        if (typeof v !== 'string' || !v.trim()) continue;
+        const slot = resolveBoneSlotKey(k);
+        if (slot) {
+          map[slot] = v.trim();
+        } else {
+          unknownLines.push(`${k}: ${v}`);
+        }
+      }
+      return { map, matchedCount: Object.keys(map).length, unknownLines };
+    } catch {
+      // Fall through to line-based parsing
+    }
+  }
+
+  for (const rawLine of trimmed.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+    if (line.startsWith('|')) {
+      const cells = line
+        .split('|')
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0);
+      if (cells.length >= 2 && cells.every((c) => /^:?-+:?$/.test(c))) continue;
+      if (cells.length >= 2) {
+        let pairMatched = false;
+        for (let i = 0; i + 1 < cells.length; i += 2) {
+          const slot = resolveBoneSlotKey(cells[i]);
+          const bone = cells[i + 1].replace(/^["'`]+|["'`]+$/g, '').trim();
+          if (slot && bone) {
+            map[slot] = bone;
+            pairMatched = true;
+          }
+        }
+        if (!pairMatched && !/槽位|slot/i.test(line)) unknownLines.push(line);
+      }
+      continue;
+    }
+    const m = /^([^=:,;\t]+)[=:,;\t]\s*(.+)$/.exec(line);
+    if (!m) {
+      unknownLines.push(line);
+      continue;
+    }
+    const slot = resolveBoneSlotKey(m[1]);
+    const bone = m[2].replace(/^["'`]+|["'`]+$/g, '').trim();
+    if (slot && bone) {
+      map[slot] = bone;
+    } else {
+      unknownLines.push(line);
+    }
+  }
+
+  return { map, matchedCount: Object.keys(map).length, unknownLines };
+}
+
+/**
+ * Applies a custom bone mapping onto a real skeleton's bone list (exact -> case-insensitive match),
+ * optionally filling any remaining unmapped slots with `autoDetectHumanoidBoneMap`.
+ */
+export function applyCustomBoneMappingToSkeleton(
+  customMap: Partial<Record<HumanoidBoneKey, string>>,
+  boneNames: string[],
+  opts?: { fallbackAutoDetect?: boolean }
+): Partial<Record<HumanoidBoneKey, string>> {
+  const byExact = new Set(boneNames);
+  const byLower = new Map<string, string>();
+  for (const b of boneNames) {
+    const k = b.toLowerCase();
+    if (!byLower.has(k)) byLower.set(k, b);
+  }
+  const result: Partial<Record<HumanoidBoneKey, string>> = {};
+  for (const key of HUMANOID_BONE_KEYS) {
+    const target = customMap[key]?.trim();
+    if (!target) continue;
+    if (byExact.has(target)) {
+      result[key] = target;
+    } else {
+      const ci = byLower.get(target.toLowerCase());
+      if (ci) result[key] = ci;
+    }
+  }
+  if (opts?.fallbackAutoDetect) {
+    const used = new Set(Object.values(result));
+    const auto = autoDetectHumanoidBoneMap(boneNames);
+    for (const key of HUMANOID_BONE_KEYS) {
+      if (!result[key] && auto[key] && !used.has(auto[key]!)) {
+        result[key] = auto[key];
+        used.add(auto[key]!);
+      }
+    }
+  }
+  return result;
+}
+
+export function loadCustomBoneMappingPresets(): CustomBoneMappingPreset[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_BONE_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CustomBoneMappingPreset[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomBoneMappingPreset(
+  name: string,
+  boneMap: Partial<Record<HumanoidBoneKey, string>>
+): CustomBoneMappingPreset[] {
+  const trimmed = name.trim();
+  if (!trimmed || typeof window === 'undefined' || !window.localStorage) {
+    return loadCustomBoneMappingPresets();
+  }
+  const existing = loadCustomBoneMappingPresets();
+  const id = `preset_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const next: CustomBoneMappingPreset[] = [
+    ...existing.filter((p) => p.name !== trimmed),
+    {
+      id,
+      name: trimmed,
+      boneMap: { ...boneMap },
+      updatedAt: new Date().toISOString(),
+    },
+  ];
+  try {
+    window.localStorage.setItem(CUSTOM_BONE_PRESETS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+}
+
+export function deleteCustomBoneMappingPreset(id: string): CustomBoneMappingPreset[] {
+  const next = loadCustomBoneMappingPresets().filter((p) => p.id !== id);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(CUSTOM_BONE_PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
 }
 
 export interface SavedRestTransform {
@@ -586,6 +792,19 @@ export function computeCalibratedTPose(
 
     // Auto-align limb bones to canonical T-Pose directions
     if (avatar.autoAlignTPose !== false) {
+      // Preserve natural flat-foot/toe world orientations so leg straightening never injects tiptoe pitch (#1567).
+      const footPreserveKeys: readonly HumanoidBoneKey[] = [
+        'leftFoot',
+        'rightFoot',
+        'leftToes',
+        'rightToes',
+      ];
+      const savedFootWorldQuats: Partial<Record<HumanoidBoneKey, THREE.Quaternion>> = {};
+      for (const fk of footPreserveKeys) {
+        const fObj = resolvedBones[fk];
+        if (fObj) savedFootWorldQuats[fk] = getWorldQuat(fObj, new THREE.Quaternion());
+      }
+
       const alignDirPairs: Array<{
         bone: HumanoidBoneKey;
         children: HumanoidBoneKey[];
@@ -646,6 +865,24 @@ export function computeCalibratedTPose(
         }
       }
       root.updateMatrixWorld(true);
+
+      // Restore feet first, then toes, keeping rest flat-foot orientation in world space (#1567).
+      for (const group of [['leftFoot', 'rightFoot'], ['leftToes', 'rightToes']] as const) {
+        let restored = false;
+        for (const fk of group) {
+          const fObj = resolvedBones[fk];
+          const targetQ = savedFootWorldQuats[fk];
+          if (!fObj || !targetQ) continue;
+          if (fObj.parent) {
+            getWorldQuat(fObj.parent, qParentWorld);
+            fObj.quaternion.copy(qParentWorld.invert().multiply(targetQ)).normalize();
+          } else {
+            fObj.quaternion.copy(targetQ).normalize();
+          }
+          restored = true;
+        }
+        if (restored) root.updateMatrixWorld(true);
+      }
     }
 
     // Apply manual per-bone Euler XYZ offsets (degrees)

@@ -284,6 +284,33 @@ export interface TerrainBrushStrokeInput extends TerrainBrushProfileOptions {
   flattenTargetDelta?: number;
 }
 
+export function cloneTerrainEdits(
+  src: TerrainEditConfig,
+  fallbackBounds?: TerrainBounds,
+  fallbackGridSize = 64
+): TerrainEditConfig {
+  const cloned: TerrainEditConfig = {
+    gridSize: src.gridSize ?? fallbackGridSize,
+    bounds: src.bounds
+      ? { ...src.bounds }
+      : fallbackBounds
+        ? { ...fallbackBounds }
+        : undefined,
+    heightDeltas: { ...(src.heightDeltas ?? {}) },
+    splatWeights: Object.fromEntries(
+      Object.entries(src.splatWeights ?? {}).map(([k, v]) => [k, { ...v }])
+    ),
+    tileRepeat: src.tileRepeat ?? 10,
+  };
+  if (src.layerTextures) {
+    cloned.layerTextures = { ...src.layerTextures };
+  }
+  if (src.customLayers?.length) {
+    cloned.customLayers = src.customLayers.map((cl) => ({ ...cl }));
+  }
+  return cloned;
+}
+
 export function createDefaultTerrainEdits(
   bounds: TerrainBounds,
   gridSize = 64

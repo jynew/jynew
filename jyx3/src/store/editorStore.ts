@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { audioEngine, resolveModMusicPrefix } from '../assets/audioEngine';
 import {
   applyTerrainBrushStroke,
+  cloneTerrainEdits,
   createDefaultTerrainEdits,
   hasAnyTerrainEdits,
   sampleTerrainHeightDelta,
@@ -1461,18 +1462,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         const scene = draft.scenes.find((s) => s.id === sceneId);
         if (!scene) return;
         const edits: TerrainEditConfig = scene.terrainEdits
-          ? {
-              gridSize: scene.terrainEdits.gridSize ?? 64,
-              bounds: scene.terrainEdits.bounds ?? effectiveBounds,
-              heightDeltas: { ...(scene.terrainEdits.heightDeltas ?? {}) },
-              splatWeights: Object.fromEntries(
-                Object.entries(scene.terrainEdits.splatWeights ?? {}).map(([k, v]) => [
-                  k,
-                  { ...v },
-                ])
-              ),
-              tileRepeat: scene.terrainEdits.tileRepeat ?? 10,
-            }
+          ? cloneTerrainEdits(scene.terrainEdits, effectiveBounds, 64)
           : createDefaultTerrainEdits(effectiveBounds, 64);
 
         const res = applyTerrainBrushStroke(edits, {

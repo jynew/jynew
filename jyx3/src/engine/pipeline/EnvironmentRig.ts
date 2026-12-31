@@ -259,6 +259,31 @@ interface LightingContext {
   groundFoliageMaterials?: THREE.Material[];
 }
 
+let softShadowFadeInstalled = false;
+
+/**
+ * Idempotently patches Three.js directional `getShadow()` so shadow frustum borders
+ * fade smoothly over the outer 14% margin instead of showing a hard rectangular cutoff (#1575).
+ */
+export function installSoftShadowEdgeFade(): void {
+  if (softShadowFadeInstalled) return;
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+  if (!chunk || chunk.includes('jyxEdgeFade')) {
+    softShadowFadeInstalled = true;
+    return;
+  }
+  const needle = 'return mix( 1.0, shadow, shadowIntensity );';
+  if (!chunk.includes(needle)) return;
+  THREE.ShaderChunk.shadowmap_pars_fragment = chunk.replace(
+    needle,
+    `vec2 jyxEdgeDist = min( shadowCoord.xy, 1.0 - shadowCoord.xy );
+\t\tfloat jyxEdgeFade = smoothstep( 0.0, 0.14, min( jyxEdgeDist.x, jyxEdgeDist.y ) );
+\t\tshadow = mix( 1.0, shadow, jyxEdgeFade );
+\t\treturn mix( 1.0, shadow, shadowIntensity );`
+  );
+  softShadowFadeInstalled = true;
+}
+
 export class EnvironmentRig {
   private core: EngineCore;
   private post: PostProcessingPipeline;
@@ -304,7 +329,10 @@ export class EnvironmentRig {
   private sunOffset = new THREE.Vector3(24, 38, 22);
   private fillOffset = new THREE.Vector3(-28, 22, -24);
   private skyColor = new THREE.Color();
-  private shadowHalfExtent = 24;
+  private shadowHalfExtent = 34;
+  private baseShadowHalfExtent = 34;
+  private currentQuality: GraphicsQuality = 'high';
+  private isWorldMapScene = false;
   private currentTheme: SceneTheme = 'village';
   private activePreset: ThemeAtmospherePreset = THEME_PRESETS.village;
   private context: LightingContext = {};
@@ -323,6 +351,7 @@ export class EnvironmentRig {
   private fallbackUp = new THREE.Vector3(0, 0, 1);
 
   constructor(core: EngineCore, post: PostProcessingPipeline) {
+    installSoftShadowEdgeFade();
     this.core = core;
     this.post = post;
     this.root.name = 'NativeEnvironmentRig';
@@ -394,11 +423,19 @@ export class EnvironmentRig {
     );
   }
 
-  private configureShadowFrustum(isWorldMap: boolean): void {
-    const d = isWorldMap ? 34 : 20;
+  private computeBaseShadowHalfExtent(isWorldMap: boolean, quality: GraphicsQuality): number {
+    if (quality === 'extreme') return isWorldMap ? 56 : 42;
+    if (quality === 'high') return isWorldMap ? 46 : 34;
+    return isWorldMap ? 36 : 26;
+  }
+
+  private configureShadowFrustum(isWorldMap: boolean, halfExtentOverride?: number): void {
+    this.isWorldMapScene = isWorldMap;
+    this.baseShadowHalfExtent = this.computeBaseShadowHalfExtent(isWorldMap, this.currentQuality);
+    const d = halfExtentOverride ?? this.baseShadowHalfExtent;
     this.shadowHalfExtent = d;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = isWorldMap ? 165 : 120;
+    this.sunLight.shadow.camera.far = Math.max(isWorldMap ? 180 : 140, d * 3.8);
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -837,7 +874,18 @@ export class EnvironmentRig {
    * Follows player while snapping the directional shadow frustum to exact texel increments
    * so moving across stone tiles & terrain never causes shimmering shadow edges.
    */
-  public followFocusPoint(pos: THREE.Vector3): void {
+  public followFocusPoint(pos: THREE.Vector3, viewDistance?: number): void {
+    if (typeof viewDistance === 'number' && Number.isFinite(viewDistance)) {
+      const clamped = THREE.MathUtils.clamp(
+        viewDistance * 0.95,
+        this.baseShadowHalfExtent,
+        this.baseShadowHalfExtent * 1.85
+      );
+      const desired = Math.ceil(clamped / 4) * 4;
+      if (Math.abs(desired - this.shadowHalfExtent) >= 4) {
+        this.configureShadowFrustum(this.isWorldMapScene, desired);
+      }
+    }
     const res = Math.max(512, this.sunLight.shadow.mapSize.x);
     const texelSize = (this.shadowHalfExtent * 2) / res;
 
@@ -876,6 +924,7 @@ export class EnvironmentRig {
   }
 
   public setQuality(quality: GraphicsQuality): void {
+    this.currentQuality = quality;
     const profile = GRAPHICS_PROFILES[quality];
     const shadowRes = Math.max(512, Math.min(profile.shadowSize, this.core.renderer.capabilities.maxTextureSize));
     this.sunLight.castShadow = profile.shadowSize > 0;
@@ -884,6 +933,7 @@ export class EnvironmentRig {
       this.sunLight.shadow.map?.dispose();
       this.sunLight.shadow.map = null;
     }
+    this.configureShadowFrustum(this.isWorldMapScene);
     this.selectLocalLights(this.sunLight.target.position, quality);
     this.particles.setQuality(profile.particles);
     this.secondaryParticles.setQuality(profile.particles);

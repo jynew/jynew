@@ -2092,6 +2092,21 @@ const messages: TranslationCatalog = {
   "加密 MOD 解包失败": "加密 MOD 解包失敗",
   "加密 MOD 校验失败 ({val}: {message})": "加密 MOD 校驗失敗 ({val}: {message})",
   "不支持的 ZIP 压缩算法: {method}": "不支援的 ZIP 壓縮演算法: {method}",
+  "导入映射 / 预设": "匯入對應 / 預設",
+  "导入自定义骨骼映射": "匯入自訂骨骼對應",
+  "从文件读取": "從檔案讀取",
+  "已读取文件：{name}": "已讀取檔案：{name}",
+  "支持 JSON、slot=bone、slot: bone、CSV/TSV 或 Markdown 表格，例如：\nleftUpperArm=arm_stretch.l\nrightUpperArm=arm_stretch.r": "支援 JSON、slot=bone、slot: bone、CSV/TSV 或 Markdown 表格，例如：\nleftUpperArm=arm_stretch.l\nrightUpperArm=arm_stretch.r",
+  "未匹配槽位使用自动识别补全": "未匹配槽位使用自動識別補全",
+  "未识别到有效的骨骼映射条目": "未識別到有效的骨骼對應條目",
+  "已应用 {applied}/{total} 个槽位（忽略 {ignored} 行未识别内容）": "已套用 {applied}/{total} 個槽位（忽略 {ignored} 行未識別內容）",
+  "已应用 {applied}/{total} 个槽位": "已套用 {applied}/{total} 個槽位",
+  "应用到当前模型": "套用到目前模型",
+  "输入预设名称（如 Auto-Rig Pro）": "輸入預設名稱（如 Auto-Rig Pro）",
+  "已保存预设：{name}": "已儲存預設：{name}",
+  "保存为预设": "儲存為預設",
+  "已保存的骨骼映射预设": "已儲存的骨骼對應預設",
+  "已应用预设：{name} ({applied}/{total})": "已套用預設：{name} ({applied}/{total})",
 };
 
 export default messages;
