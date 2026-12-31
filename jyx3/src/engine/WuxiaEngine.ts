@@ -143,6 +143,53 @@ import {
  * EngineCore, PostProcessingPipeline, EnvironmentRig, NativeSceneComposer,
  * CharacterController + NavMeshPathfinder, CameraRig, BattleStageRenderer, SceneEditorController.
  */
+/**
+ * Resolves explicit or ancestor-propagated visibility/active state for scene node paths.
+ * When `propagateAncestorTrue` is enabled (used for NavMeshObstacle groups such as `GasWalls1/Wall`
+ * whose nodes are omitted from GLB), an ancestor `true` activates child obstacles unless a child
+ * explicitly overrides its state or another ancestor is `false`.
+ */
+export function resolveSceneObjectStateMap(
+  sceneObjectStates: Record<string, boolean>,
+  sceneId: string,
+  paths: string[],
+  normalize: (p: string) => string = (p) => p.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+|\/+$/g, ''),
+  opts?: { propagateAncestorTrue?: boolean }
+): boolean | undefined {
+  if (!paths || paths.length === 0) return undefined;
+  const prefix = `${sceneId}:`;
+  const canonicalStates = new Map<string, boolean>();
+  for (const [fullKey, val] of Object.entries(sceneObjectStates)) {
+    if (!fullKey.startsWith(prefix)) continue;
+    const canon = normalize(fullKey.slice(prefix.length)).replace(/^Level\//, '');
+    if (canon) canonicalStates.set(canon, val);
+  }
+  let anySelfState: boolean | undefined;
+  let blockedByAncestor = false;
+  let enabledByAncestor = false;
+  for (const rawPath of paths) {
+    const cleanPath = normalize(rawPath).replace(/^Level\//, '');
+    let selfState: boolean | undefined = canonicalStates.get(cleanPath);
+    let ancFalse = false;
+    let ancTrue = false;
+    for (const [objPath, val] of canonicalStates.entries()) {
+      if (cleanPath === objPath || cleanPath.endsWith(`/${objPath}`)) {
+        if (selfState === undefined) selfState = val;
+      } else if (cleanPath.startsWith(`${objPath}/`) || cleanPath.includes(`/${objPath}/`)) {
+        if (val === false) ancFalse = true;
+        else if (opts?.propagateAncestorTrue && val === true) ancTrue = true;
+      }
+    }
+    if (ancFalse) blockedByAncestor = true;
+    else if (selfState !== undefined) anySelfState = selfState;
+    else if (ancTrue) enabledByAncestor = true;
+  }
+  if (anySelfState !== undefined) return anySelfState;
+  if (blockedByAncestor) return false;
+  if (enabledByAncestor) return true;
+  return undefined;
+}
+
 export class WuxiaEngine {
   private readonly core: EngineCore;
   private readonly post: PostProcessingPipeline;
@@ -1156,40 +1203,19 @@ export class WuxiaEngine {
     return Boolean(v && v !== '-1' && v !== 'lua:-1' && v !== '-2' && v !== 'lua:-2');
   }
 
-  private resolveSceneObjectState(paths?: string[]): boolean | undefined {
+  private resolveSceneObjectState(
+    paths?: string[],
+    opts?: { propagateAncestorTrue?: boolean }
+  ): boolean | undefined {
     if (!paths || paths.length === 0 || !this.currentSceneDef) return undefined;
     const scId = this.currentSceneDef.id;
-    const prefix = `${scId}:`;
-    // Deduplicate legacy keys with trailing/duplicate slashes (e.g. "NPC/others" vs "NPC/others/"),
-    // keeping the latest entry in insertion order so older saves self-heal immediately.
-    const canonicalStates = new Map<string, boolean>();
-    for (const [fullKey, val] of Object.entries(this.sceneObjectStates)) {
-      if (!fullKey.startsWith(prefix)) continue;
-      const canon = this.normalizeSceneObjPath(fullKey.slice(prefix.length)).replace(/^Level\//, '');
-      if (canon) canonicalStates.set(canon, val);
-    }
-    let anySelfState: boolean | undefined;
-    let blockedByAncestor = false;
-    for (const rawPath of paths) {
-      const cleanPath = this.normalizeSceneObjPath(rawPath).replace(/^Level\//, '');
-      let selfState: boolean | undefined = canonicalStates.get(cleanPath);
-      let ancFalse = false;
-      for (const [objPath, val] of canonicalStates.entries()) {
-        if (cleanPath === objPath || cleanPath.endsWith(`/${objPath}`)) {
-          if (selfState === undefined) selfState = val;
-        } else if (
-          (cleanPath.startsWith(`${objPath}/`) || cleanPath.includes(`/${objPath}/`)) &&
-          val === false
-        ) {
-          ancFalse = true;
-        }
-      }
-      if (ancFalse) blockedByAncestor = true;
-      else if (selfState !== undefined) anySelfState = selfState;
-    }
-    if (anySelfState !== undefined) return anySelfState;
-    if (blockedByAncestor) return false;
-    return undefined;
+    return resolveSceneObjectStateMap(
+      this.sceneObjectStates,
+      scId,
+      paths,
+      (p) => this.normalizeSceneObjPath(p),
+      opts
+    );
   }
 
   private isChestEventSlotActive(chest: SceneDef['chests'][number]): {
@@ -1361,7 +1387,7 @@ export class WuxiaEngine {
           return false;
         }
       }
-      const st = this.resolveSceneObjectState([nodePath]);
+      const st = this.resolveSceneObjectState([nodePath], { propagateAncestorTrue: true });
       if (st !== undefined) return st;
       if (this.composedScene) {
         const matched = this.findSceneNodesByPath(nodePath);
@@ -1935,9 +1961,18 @@ export class WuxiaEngine {
       for (const id of this.sceneVfx.getEmitterIds()) {
         const def = this.sceneVfx.getEmitterDef(id);
         let vis = this.mode !== 'battle';
-        if (vis && def?.targetNodePath && !isEditor) {
-          const matched = this.findSceneNodesByPath(def.targetNodePath);
-          vis = matched.length > 0 && matched.some((n) => this.isHierarchyVisible(n));
+        if (vis && !isEditor) {
+          if (def?.targetNodePath) {
+            const matched = this.findSceneNodesByPath(def.targetNodePath);
+            if (matched.length > 0) {
+              vis = matched.some((n) => this.isHierarchyVisible(n));
+            } else {
+              const st = this.resolveSceneObjectState([def.targetNodePath]);
+              vis = st !== undefined ? st : !def.hiddenByDefault;
+            }
+          } else if (def?.hiddenByDefault) {
+            vis = false;
+          }
         }
         this.sceneVfx.setEmitterVisible(id, vis);
       }

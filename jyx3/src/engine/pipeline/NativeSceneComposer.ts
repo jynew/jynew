@@ -440,7 +440,7 @@ export function collectProtectedNodes(
       protectSubtree(obj);
     }
     const name = obj.name;
-    if (name === 'NPC' || name === 'Dynamic' || name === 'GasWalls') {
+    if (name === 'NPC' || name === 'Dynamic' || /^GasWalls\d*$/i.test(name)) {
       const parentName = obj.parent?.name ?? '';
       if (!obj.parent || obj.parent === glbRoot || parentName === 'Level') {
         protectSubtree(obj);
@@ -920,7 +920,7 @@ export function optimizeStaticSkinnedGroups(
   const isStructuralParent = (p: THREE.Object3D | null): boolean => {
     if (!p || p === glbRoot) return true;
     const n = p.name || '';
-    return n === 'NPC' || n === 'Dynamic' || n === 'Level' || n === 'GasWalls';
+    return n === 'NPC' || n === 'Dynamic' || n === 'Level' || /^GasWalls\d*$/i.test(n);
   };
 
   const resolveToggleContainer = (mesh: THREE.Object3D): THREE.Object3D => {

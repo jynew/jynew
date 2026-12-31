@@ -12,6 +12,7 @@ export type Command =
   | 'next'
   | 'center'
   | 'cycle'
+  | 'toggleFocus'
   | 'pageUp'
   | 'pageDown';
 export type Device = 'mouse' | 'keyboard' | 'touch' | 'gamepad';

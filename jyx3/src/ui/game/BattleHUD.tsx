@@ -498,6 +498,8 @@ export function BattleHUD({
     battle,
     battleBanner,
     battleUi,
+    battleLastSkillByUnit,
+    battleLastSkillByRole,
     autoBattle,
     battleSpeed,
     battleResultSummary,
@@ -600,7 +602,13 @@ export function BattleHUD({
   const autoOnly = !!battle.recorded || !!activeMod.jyx2Meta?.autoBattleOnly;
   const tip = skills.find((s) => s.def.id === hovered);
   const stats = tip ? getSkillParamsForLevel(tip.def, tip.level) : null;
-  const index = skills.findIndex((s) => s.ok);
+  const lastSkillId = u
+    ? (battleLastSkillByUnit[u.unitId] ?? battleLastSkillByRole[u.role.characterId])
+    : undefined;
+  const lastUsableIndex = lastSkillId
+    ? skills.findIndex((s) => s.def.id === lastSkillId && s.ok)
+    : -1;
+  const index = lastUsableIndex >= 0 ? lastUsableIndex : skills.findIndex((s) => s.ok);
   const message = battleBanner || (!autoBattle && u?.team === 'enemy' && turn ? tr('敌方回合') : '');
   const role = u?.role;
   const activeEff = role ? getEffectiveStats(role, items, hooks) : null;
@@ -819,7 +827,13 @@ export function BattleHUD({
           const hasMoveDefault = canMove && shown('move');
           const hasItemDefault = !hasMoveDefault && index === -1 && shown('item');
           return (
-          <nav className="battle-actions" aria-label={tr('战斗指令')}>
+          <nav
+            className="battle-actions"
+            aria-label={tr('战斗指令')}
+            onFocusCapture={(e) => {
+              if (e.target instanceof HTMLButtonElement) t.rememberRightAction(e.target);
+            }}
+          >
             {canMove && shown('move') && (
               <button data-key="m" data-default disabled={off('move')} onClick={() => setBattleMode({ mode: 'move' })}>
                 <Move />
@@ -959,6 +973,7 @@ export function BattleHUD({
               {skills.map(({ def, level, ok }, i) => (
                 <button
                   key={def.id}
+                  data-skill-id={def.id}
                   data-default={(!(canMove && shown('move')) && index === i) || undefined}
                   disabled={!ok || disabledActs.has('attack')}
                   data-key={i < 9 ? String(i + 1) : undefined}

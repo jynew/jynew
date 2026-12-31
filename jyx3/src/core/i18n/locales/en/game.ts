@@ -649,6 +649,7 @@ const messages: TranslationCatalog = {
   "移动": "Move",
   "移动 ": "Move ",
   "移动 / 物品 / 施展武功": "Move / Items / Cast Martial Arts",
+  "切换武功栏 / 指令栏": "Switch Skills / Action Menu",
   "移动焦点": "Move Focus",
   "移动路径": "Movement Path",
   "移动摇杆": "Move Joystick",

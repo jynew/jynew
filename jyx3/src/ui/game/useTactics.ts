@@ -14,7 +14,7 @@ import { directions, type Direction } from '../../core/navigation/controller';
 import type { BattleGridOverlayState } from '../../engine/core/types';
 import type { SceneRenderer } from '../../engine/SceneRenderer';
 import { useGameStore } from '../../store/gameStore';
-import { useCommands } from './controls/navigation';
+import { useCommands, focusElement } from './controls/navigation';
 import { useControls } from './controls/controlStore';
 
 export type Tactics = ReturnType<typeof useTactics>;
@@ -32,6 +32,8 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
   const {
     battle,
     battleUi,
+    battleLastSkillByUnit,
+    battleLastSkillByRole,
     activeMod,
     autoBattle,
     modExtensionRuntime: hooks,
@@ -57,6 +59,50 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
   } | null>(null);
   const [inspect, setInspect] = useState<string | null>(null);
   const [log, setLog] = useState(false);
+  const lastRightActionRef = useRef<HTMLElement | null>(null);
+  const rememberRightAction = (el: HTMLElement | null) => {
+    if (el) lastRightActionRef.current = el;
+  };
+  useEffect(() => {
+    lastRightActionRef.current = null;
+  }, [unit?.unitId, unit?.hasMoved, battleUi.mode]);
+  const toggleFocus = () => {
+    if (!manual || selecting || typeof document === 'undefined') return;
+    const root = document.querySelector<HTMLElement>('[data-game-scope="tactical"]');
+    if (!root) return;
+    const skillsBox = root.querySelector<HTMLElement>('.battle-skills');
+    const actionsBox = root.querySelector<HTMLElement>('.battle-actions');
+    const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (skillsBox && activeEl && skillsBox.contains(activeEl)) {
+      const remembered = lastRightActionRef.current;
+      const target =
+        remembered &&
+        actionsBox?.contains(remembered) &&
+        remembered.matches('button:not(:disabled)')
+          ? remembered
+          : actionsBox?.querySelector<HTMLElement>('button[data-default]:not(:disabled)') ??
+            actionsBox?.querySelector<HTMLElement>('button:not(:disabled)') ??
+            null;
+      if (target) focusElement(root, target);
+      return;
+    }
+    if (!skillsBox) return;
+    const lastSkillId = unit
+      ? (battleLastSkillByUnit[unit.unitId] ?? battleLastSkillByRole[unit.role.characterId])
+      : undefined;
+    let target: HTMLElement | null = null;
+    if (lastSkillId) {
+      const buttons = skillsBox.querySelectorAll<HTMLElement>('button[data-skill-id]:not(:disabled)');
+      for (const btn of buttons) {
+        if (btn.dataset.skillId === lastSkillId) {
+          target = btn;
+          break;
+        }
+      }
+    }
+    target ??= skillsBox.querySelector<HTMLElement>('button:not(:disabled)');
+    if (target) focusElement(root, target);
+  };
   const options = useMemo(
     () => (battle && unit && selecting ? targetOptions(battle, unit, battleUi, activeMod, hooks) : null),
     [battle, unit, selecting, battleUi, activeMod, hooks]
@@ -299,6 +345,10 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
       cycle(1);
       return true;
     }
+    if (cmd === 'toggleFocus') {
+      toggleFocus();
+      return true;
+    }
     return false;
   });
 
@@ -323,5 +373,7 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
     center,
     step,
     cycle,
+    rememberRightAction,
+    toggleFocus,
   };
 }

@@ -1151,7 +1151,8 @@
                   "type": "string",
                   "enum": [
                     "smoke",
-                    "butterflies"
+                    "butterflies",
+                    "bees"
                   ],
                   "default": "smoke"
                 },
@@ -1176,6 +1177,9 @@
                 },
                 "targetNodePath": {
                   "type": "string"
+                },
+                "hiddenByDefault": {
+                  "type": "boolean"
                 },
                 "color": {
                   "type": "string",

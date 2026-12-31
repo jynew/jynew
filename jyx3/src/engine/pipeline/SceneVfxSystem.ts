@@ -167,6 +167,43 @@ void main() {
 }
 `;
 
+const BEE_FRAGMENT_SHADER = /* glsl */ `
+uniform sampler2D uMap;
+uniform float uHasMap;
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+varying vec3 vColor;
+
+void main() {
+  if (uHasMap > 0.5) {
+    vec4 t = texture2D(uMap, vUv);
+    float a = t.a * uOpacity;
+    if (a <= 0.05) discard;
+    gl_FragColor = vec4(t.rgb * vColor * uColor, a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
+  // Procedural jade bee: buzzing translucent oval wings + compact dark-banded golden body
+  vec2 p = vUv;
+  vec2 wingPos = vec2((p.x - 0.48) / 0.46, (p.y - 0.56) / 0.24);
+  float wingMask = smoothstep(1.02, 0.72, length(wingPos));
+  float wingAlpha = wingMask * 0.58;
+  float bodyDist = length(vec2(p.x / 0.16, (p.y - 0.5) / 0.44));
+  float bodyMask = smoothstep(1.05, 0.75, bodyDist);
+  float stripe = step(0.45, fract(p.y * 5.0));
+  vec3 bodyCol = mix(vec3(0.18, 0.13, 0.08), vColor * uColor * 1.15, stripe);
+  vec3 wingCol = mix(vec3(0.96, 0.99, 0.92), vColor, 0.3);
+  float alpha = max(wingAlpha, bodyMask) * uOpacity;
+  if (alpha <= 0.04) discard;
+  vec3 tint = mix(wingCol, bodyCol, bodyMask);
+  gl_FragColor = vec4(tint, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
 const BUTTERFLY_PALETTE = [
   '#ffd859', // golden yellow
   '#ff9e5e', // peach orange
@@ -174,6 +211,13 @@ const BUTTERFLY_PALETTE = [
   '#fff7dc', // ivory white
   '#e5b8ff', // soft lilac
   '#ffb7d5', // blossom pink
+];
+
+const BEE_PALETTE = [
+  '#ffe58f', // warm amber gold
+  '#fff6d6', // pale jade ivory
+  '#ffd066', // honey gold
+  '#f0ffb8', // subtle jade glow
 ];
 
 function createButterflyGeometry(count: number): {
@@ -243,7 +287,7 @@ interface SmokeParticle {
 
 interface EmitterHandle {
   def: SceneVfxEmitter;
-  kind: 'smoke' | 'butterflies';
+  kind: 'smoke' | 'butterflies' | 'bees';
   group: THREE.Group;
   inst: THREE.InstancedMesh;
   mat: THREE.ShaderMaterial;
@@ -320,7 +364,7 @@ export class SceneVfxSystem {
 
   private addEmitter(def: SceneVfxEmitter): void {
     if (this.emitters.has(def.id)) return;
-    if (def.kind === 'butterflies') {
+    if (def.kind === 'butterflies' || def.kind === 'bees') {
       this.addButterflyEmitter(def);
       return;
     }
@@ -384,6 +428,7 @@ export class SceneVfxSystem {
     }
 
     group.add(inst);
+    group.visible = !def.hiddenByDefault;
     this.root.add(group);
 
     const handle: EmitterHandle = {
@@ -400,7 +445,7 @@ export class SceneVfxSystem {
       particles,
       butterflies: [],
       elapsed: 0,
-      visibleByNode: true,
+      visibleByNode: !def.hiddenByDefault,
       disposed: false,
     };
     this.emitters.set(def.id, handle);
@@ -409,11 +454,12 @@ export class SceneVfxSystem {
   }
 
   private addButterflyEmitter(def: SceneVfxEmitter): void {
+    const isBees = def.kind === 'bees';
     const group = new THREE.Group();
     group.name = `SceneVfx_${def.id}`;
     group.position.set(def.position.x, def.position.y, def.position.z);
 
-    const maxParticles = Math.max(1, Math.min(120, Math.floor(def.maxParticles ?? 16)));
+    const maxParticles = Math.max(1, Math.min(120, Math.floor(def.maxParticles ?? (isBees ? 36 : 16))));
     const { geo, phaseAttr, flapSpeedAttr, colorAttr } = createButterflyGeometry(maxParticles);
     const placeholderTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     placeholderTex.needsUpdate = true;
@@ -421,7 +467,7 @@ export class SceneVfxSystem {
     const baseOpacity = Math.max(0, Math.min(1, def.opacity ?? 0.95));
     const mat = new THREE.ShaderMaterial({
       vertexShader: BUTTERFLY_VERTEX_SHADER,
-      fragmentShader: BUTTERFLY_FRAGMENT_SHADER,
+      fragmentShader: isBees ? BEE_FRAGMENT_SHADER : BUTTERFLY_FRAGMENT_SHADER,
       uniforms: {
         uTime: { value: 0 },
         uMap: { value: placeholderTex },
@@ -441,26 +487,27 @@ export class SceneVfxSystem {
     inst.raycast = () => {};
 
     const rand = makeSeededRand(hashString(def.id));
-    const spread = Math.max(0.8, def.spread ?? 5);
-    const baseSpeed = Math.max(0.15, def.speed ?? 1.0);
+    const spread = Math.max(0.5, def.spread ?? (isBees ? 1.8 : 5));
+    const baseSpeed = Math.max(0.15, def.speed ?? (isBees ? 1.8 : 1.0));
+    const palette = isBees ? BEE_PALETTE : BUTTERFLY_PALETTE;
     const butterflies: ButterflyParticle[] = [];
     const tmpColor = new THREE.Color();
 
     for (let i = 0; i < maxParticles; i++) {
       phaseAttr.setX(i, rand() * Math.PI * 2);
-      flapSpeedAttr.setX(i, 12 + rand() * 8);
-      tmpColor.set(BUTTERFLY_PALETTE[Math.floor(rand() * BUTTERFLY_PALETTE.length)]);
+      flapSpeedAttr.setX(i, isBees ? 28 + rand() * 14 : 12 + rand() * 8);
+      tmpColor.set(palette[Math.floor(rand() * palette.length)]);
       colorAttr.setXYZ(i, tmpColor.r, tmpColor.g, tmpColor.b);
 
       butterflies.push({
         angle: rand() * Math.PI * 2,
-        freqX: 0.35 + rand() * 0.55,
-        freqZ: 0.3 + rand() * 0.5,
-        freqY: 1.1 + rand() * 1.1,
+        freqX: isBees ? 1.15 + rand() * 1.1 : 0.35 + rand() * 0.55,
+        freqZ: isBees ? 1.05 + rand() * 1.1 : 0.3 + rand() * 0.5,
+        freqY: isBees ? 2.2 + rand() * 1.8 : 1.1 + rand() * 1.1,
         ampX: spread * (0.28 + rand() * 0.72),
         ampZ: spread * (0.28 + rand() * 0.72),
-        baseY: 0.55 + rand() * 1.4,
-        ampY: 0.22 + rand() * 0.45,
+        baseY: isBees ? (rand() - 0.35) * 1.1 : 0.55 + rand() * 1.4,
+        ampY: isBees ? 0.18 + rand() * 0.35 : 0.22 + rand() * 0.45,
         phaseX: rand() * Math.PI * 2,
         phaseZ: rand() * Math.PI * 2,
         phaseY: rand() * Math.PI * 2,
@@ -473,11 +520,12 @@ export class SceneVfxSystem {
     colorAttr.needsUpdate = true;
 
     group.add(inst);
+    group.visible = !def.hiddenByDefault;
     this.root.add(group);
 
     const handle: EmitterHandle = {
       def,
-      kind: 'butterflies',
+      kind: isBees ? 'bees' : 'butterflies',
       group,
       inst,
       mat,
@@ -488,7 +536,7 @@ export class SceneVfxSystem {
       particles: [],
       butterflies,
       elapsed: 0,
-      visibleByNode: true,
+      visibleByNode: !def.hiddenByDefault,
       disposed: false,
     };
     this.emitters.set(def.id, handle);
@@ -604,7 +652,7 @@ export class SceneVfxSystem {
     const clamped = Math.min(dt, 0.1);
     for (const handle of this.emitters.values()) {
       if (!handle.group.visible) continue;
-      if (handle.kind === 'butterflies') {
+      if (handle.kind === 'butterflies' || handle.kind === 'bees') {
         this.updateButterflyEmitter(handle, clamped);
       } else {
         this.updateEmitter(handle, clamped, camera);

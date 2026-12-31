@@ -2128,7 +2128,7 @@ public static class Jyx3GltfSceneExporter
             var levelGo = GameObject.Find("Level");
             if (levelGo != null)
             {
-                foreach (var folderName in new[] { "NPC", "Dynamic", "GasWalls", "Bake/Static/stone" })
+                foreach (var folderName in new[] { "NPC", "Dynamic", "GasWalls", "GasWalls1", "Bake/Static/stone", "Bake/Static/stone_1" })
                 {
                     var sub = levelGo.transform.Find(folderName);
                     if (sub != null) addSubtreeToKeep(sub);
@@ -2138,7 +2138,7 @@ public static class Jyx3GltfSceneExporter
                 if (Directory.Exists(luaDir))
                 {
                     var replaceRe = new System.Text.RegularExpressions.Regex(@"jyx2_ReplaceSceneObject\s*\([^,]*,\s*""([^""]+)""");
-                    foreach (var luaFile in Directory.GetFiles(luaDir, "ka*.lua"))
+                    foreach (var luaFile in Directory.GetFiles(luaDir, "*.lua"))
                     {
                         var text = File.ReadAllText(luaFile);
                         foreach (System.Text.RegularExpressions.Match m in replaceRe.Matches(text))

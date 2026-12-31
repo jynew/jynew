@@ -483,6 +483,8 @@ interface GameStoreState {
   activeBattleDef: BattleDef | null;
   battleBanner: string | null;
   battleUi: BattleUiMode;
+  battleLastSkillByUnit: Record<string, string>;
+  battleLastSkillByRole: Record<string, string>;
   autoBattle: boolean;
   /** Battle speed scale (0.5–8). */
   battleSpeed: number;
@@ -2389,6 +2391,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeBattleDef: null,
   battleBanner: null,
   battleUi: { mode: 'menu' },
+  battleLastSkillByUnit: {},
+  battleLastSkillByRole: {},
   autoBattle: false,
   battleSpeed: loadSavedBattleSpeed(),
   battleCameraFollow: loadSavedBattleCameraFollow(),
@@ -2559,6 +2563,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
+      battleLastSkillByUnit: {},
+      battleLastSkillByRole: {},
       dialogue: null,
       activeShopId: null,
       activeCustomPanel: null,
@@ -2676,6 +2682,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
+      battleLastSkillByUnit: {},
+      battleLastSkillByRole: {},
       dialogue: null,
       activeShopId: null,
       activeCustomPanel: null,
@@ -2718,6 +2726,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
+      battleLastSkillByUnit: {},
+      battleLastSkillByRole: {},
       dialogue: null,
       activeShopId: null,
       activeCustomPanel: null,
@@ -3021,6 +3031,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
+      battleLastSkillByUnit: {},
+      battleLastSkillByRole: {},
       dialogue: null,
       activeShopId: null,
       activeCustomPanel: null,
@@ -3108,6 +3120,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
+      battleLastSkillByUnit: {},
+      battleLastSkillByRole: {},
       dialogue: null,
       activeShopId: null,
       activeCustomPanel: null,
@@ -3146,6 +3160,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
+      battleLastSkillByUnit: {},
+      battleLastSkillByRole: {},
       dialogue: null,
       activeShopId: null,
       activeCustomPanel: null,
@@ -6174,6 +6190,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       battle: null,
       activeBattleDef: null,
       battleResultSummary: null,
+      battleLastSkillByUnit: {},
+      battleLastSkillByRole: {},
       dialogue: null,
       activeShopId: null,
       activeCustomPanel: null,
@@ -6451,9 +6469,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const sessionId = res.state.sessionId ?? activeBattleSessionId;
 
     battleTurnPhase = 'acting';
-    set({
+    set((s) => ({
       battle: res.state,
       battleUi: { mode: 'animating' },
+      battleLastSkillByUnit: { ...s.battleLastSkillByUnit, [active.unitId]: skillId },
+      battleLastSkillByRole: { ...s.battleLastSkillByRole, [active.role.characterId]: skillId },
       battlePopupDelayMs: behitDelayMs,
       pendingVfx: res.castVfx
         ? {
@@ -6479,7 +6499,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             key: Date.now(),
           }
         : null,
-    });
+    }));
 
     const extraCast = res.extraCast;
     if (res.state.status === 'ongoing' && extraCast) {
@@ -7220,6 +7240,7 @@ async function initBattleSession(
     battleSpeed: playback?.speed ? clampBattleSpeed(playback.speed)
       : (activeMod.jyx2Meta?.battleTimeScale ?? 1) >= 1.5 ? Math.max(2, previousSpeed) : previousSpeed,
     battleBanner: null,
+    battleLastSkillByUnit: {},
     lastMovePath: null,
     pendingVfx: null,
     battlePopupDelayMs: 0,
@@ -7313,7 +7334,7 @@ function playRecordedBattle(
       activeBattleSessionId++;
       const resolve = battlePromiseResolver;
       battlePromiseResolver = null;
-      set({ battle: null, activeBattleDef: null, battleBanner: null, lastMovePath: null,
+      set({ battle: null, activeBattleDef: null, battleBanner: null, battleLastSkillByUnit: {}, lastMovePath: null,
         pendingVfx: null, battlePopupDelayMs: 0, autoBattle: false, battleSpeed: previousSpeed });
       resolve?.(playback.outcome);
       return;
@@ -8093,6 +8114,7 @@ function checkBattleResolution(
             battle: null,
             activeBattleDef: null,
             battleBanner: null,
+            battleLastSkillByUnit: {},
             autoBattle: false,
             battleUi: { mode: 'menu' },
           });

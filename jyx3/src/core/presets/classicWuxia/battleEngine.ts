@@ -2566,7 +2566,7 @@ function executeSkillImpl(
   }
   const learned =
     active.role.skills.find((s) => s.skillId === skillId) ??
-    (swappedByHook ? { skillId, level: getModRules().maxSkillLevel, exp: 0 } : undefined);
+    (swappedByHook || isExtraCast ? { skillId, level: getModRules().maxSkillLevel, exp: 0 } : undefined);
   if (!learned) {
     return { state, ok: false, reason: t('尚未习得该武功') };
   }
@@ -2579,7 +2579,7 @@ function executeSkillImpl(
     return { state, ok: false, reason: t('体力不足') };
   }
 
-  if (!swappedByHook) {
+  if (!isExtraCast && !swappedByHook) {
     const castable = getCastableTargets(active, skill, state.grid, learned.level);
     if (!castable.some((c) => c.col === targetPos.col && c.row === targetPos.row)) {
       return { state, ok: false, reason: t('目标不在施展范围内') };

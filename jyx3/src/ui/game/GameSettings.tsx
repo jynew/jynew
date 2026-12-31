@@ -345,6 +345,7 @@ function ControlsGuide({ swap }: { swap: boolean }) {
         [t('镜头回正 / 旋转'), t('空格或 Home / Shift + Q、E'), t('R3 / 右摇杆')],
         [t('战报 / 游戏设置'), 'L / O', t('视图键 / 菜单键')],
         [t('移动 / 物品 / 施展武功'), t('M / B / 1 至 9'), t('选择指令后按 {key}', { key: accept })],
+        [t('切换武功栏 / 指令栏'), 'Z', '—'],
       ],
     ],
   ] as const;

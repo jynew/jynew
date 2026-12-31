@@ -679,9 +679,10 @@ export type SceneAtmosphere = z.infer<typeof SceneAtmosphereSchema>;
 
 export const SceneVfxEmitterSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['smoke', 'butterflies']).default('smoke'),
+  kind: z.enum(['smoke', 'butterflies', 'bees']).default('smoke'),
   position: Vec3Schema,
   targetNodePath: z.string().optional(),
+  hiddenByDefault: z.boolean().optional(),
   color: z.string().default('#ffffff'),
   opacity: z.number().min(0).max(1).default(0.5),
   size: z.number().min(0.05).max(10).default(1.0),

@@ -129,6 +129,9 @@ function focus(root: HTMLElement, el: HTMLElement) {
   if (document.activeElement !== el) el.focus({ preventScroll: true });
   reveal(el);
 }
+export function focusElement(root: HTMLElement, el: HTMLElement) {
+  focus(root, el);
+}
 function initial(root: HTMLElement, items: HTMLElement[]) {
   const saved = memory.get(root);
   return saved && items.includes(saved)

@@ -125,7 +125,12 @@ export function startControls() {
     if (target instanceof HTMLSelectElement && !['tab', 'escape'].includes(k)) return;
     const direct = shortcut(root, k);
     const searchScope = root.dataset.gameScope === 'store' || root.dataset.gameScope === 'workshop';
-    const cmd = k === '/' && searchScope ? 'view' : keyActions[k];
+    const cmd =
+      k === '/' && searchScope
+        ? 'view'
+        : !direct && root.dataset.gameScope === 'tactical' && k === 'z' && !e.shiftKey
+          ? 'toggleFocus'
+          : keyActions[k];
     if (!direct && !cmd) return;
     if (
       root.dataset.gameScope === 'tactical' &&

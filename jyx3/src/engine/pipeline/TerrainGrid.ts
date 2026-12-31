@@ -136,7 +136,7 @@ function hasExcludedAncestor(obj: THREE.Object3D): boolean {
   while (cur) {
     if (
       cur.name === 'NPC' ||
-      cur.name === 'GasWalls' ||
+      /^GasWalls\d*$/i.test(cur.name) ||
       cur.name === 'NativeOceanHorizonExtension' ||
       cur.userData?.entityKind === 'npc' ||
       cur.userData?.entityKind === 'chest' ||
