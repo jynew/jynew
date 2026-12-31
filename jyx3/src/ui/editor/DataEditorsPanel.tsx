@@ -9,8 +9,10 @@ import {
 import { withBasePath } from '../../platform/basePath';
 import { getAffectedCells } from '../../core/battle/battleEngine';
 import { createSplitNode, createTabsNode } from '../../core/editor/dockLayout';
+import { makeCustomClipRef, parseCustomClipRef } from '../../assets/customClips';
 import type {
   BattleGridConfig,
+  CustomAnimationClipDef,
   CustomSkillMotionClips,
   HumanoidAvatarConfig,
   ItemType,
@@ -48,7 +50,9 @@ import {
   SkillVfxPreviewCanvas,
 } from './AssetPreviewWidgets';
 import { DockWorkspace } from './DockWorkspace';
+import { CustomClipLibraryModal } from './CustomClipLibraryModal';
 import { ModelSelectorField } from './ModelAssetLibrary';
+import { SkillMotionBindingSection } from './SkillMotionBindingSection';
 import { t as tr } from '../../core/i18n';
 import { resolveModRules } from '../../core/rules/modRules';
 import { useLocale } from '../common/useI18n';
@@ -158,6 +162,8 @@ export const CharactersEditor: React.FC = () => {
     clips: [],
   });
   const [selectedClipOverride, setSelectedClipOverride] = useState('');
+  const [previewCustomClip, setPreviewCustomClip] = useState<CustomAnimationClipDef | null>(null);
+  const [clipLibraryOpen, setClipLibraryOpen] = useState(false);
   const [newSkillBindId, setNewSkillBindId] = useState('');
   const [previewBuiltInClipId, setPreviewBuiltInClipId] = useState<number | null>(null);
   const [showCalibratedTPose, setShowCalibratedTPose] = useState(false);
@@ -409,6 +415,7 @@ export const CharactersEditor: React.FC = () => {
                 selectedClipOverride={selectedClipOverride}
                 avatarConfig={humanoidAvatar}
                 previewBuiltInClipId={previewBuiltInClipId}
+                previewCustomClip={previewCustomClip}
                 showCalibratedTPose={showCalibratedTPose}
               />
             </div>
@@ -935,12 +942,20 @@ export const CharactersEditor: React.FC = () => {
 
               {clipMapPanelOpen && (
                 <div className="space-y-4 border-t border-stone-800 p-4">
-                  <div className="text-[11px] text-stone-400">
-                    {tr('为自定义 GLB 模型的动作槽位指定具体动画片段名，未指定时自动按名称推断。')}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-400">
+                    <span>{tr('为自定义 GLB 模型的动作槽位指定具体动画片段名，未指定时自动按名称推断。')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setClipLibraryOpen(true)}
+                      className="flex shrink-0 items-center gap-1 rounded border border-sky-600/60 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/20"
+                    >
+                      <Film className="h-3 w-3" /> {tr('管理自定义动画库')} ({(mod.customClips ?? []).length})
+                    </button>
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {CHARACTER_CLIP_SLOTS.map((slot) => {
                       const val = clipMap?.[slot.key] ?? '';
+                      const customClips = mod.customClips ?? [];
                       return (
                         <div
                           key={slot.key}
@@ -949,7 +964,7 @@ export const CharactersEditor: React.FC = () => {
                           <span className="w-32 shrink-0 text-[10px] text-stone-300">
                             {tr(slot.label)}
                           </span>
-                          {activeClipList.length > 0 ? (
+                          {activeClipList.length > 0 || customClips.length > 0 ? (
                             <select
                               value={val}
                               onChange={(e) => {
@@ -965,14 +980,29 @@ export const CharactersEditor: React.FC = () => {
                               className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-100"
                             >
                               <option value="">{tr('自动推断')}</option>
-                              {activeClipList.map((cn) => (
-                                <option key={cn} value={cn}>
-                                  {cn}
-                                </option>
-                              ))}
-                              {val && !activeClipList.includes(val) && (
-                                <option value={val}>{val}</option>
+                              {customClips.length > 0 && (
+                                <optgroup label={tr('MOD 自定义动画库')}>
+                                  {customClips.map((c) => (
+                                    <option key={c.id} value={makeCustomClipRef(c.id)}>
+                                      [库] {c.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
                               )}
+                              {activeClipList.length > 0 && (
+                                <optgroup label={tr('角色模型 GLB 片段')}>
+                                  {activeClipList.map((cn) => (
+                                    <option key={cn} value={cn}>
+                                      {cn}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              {val &&
+                                !activeClipList.includes(val) &&
+                                !customClips.some((c) => makeCustomClipRef(c.id) === val) && (
+                                  <option value={val}>{val}</option>
+                                )}
                             </select>
                           ) : (
                             <input
@@ -997,8 +1027,15 @@ export const CharactersEditor: React.FC = () => {
                             onClick={() => {
                               setShowCalibratedTPose(false);
                               setPreviewBuiltInClipId(null);
-                              setSelectedClipOverride('');
-                              requestAnimationFrame(() => setSelectedClipOverride(val));
+                              const clipId = parseCustomClipRef(val);
+                              if (clipId) {
+                                setSelectedClipOverride('');
+                                setPreviewCustomClip((mod.customClips ?? []).find((c) => c.id === clipId) ?? null);
+                              } else {
+                                setPreviewCustomClip(null);
+                                setSelectedClipOverride('');
+                                requestAnimationFrame(() => setSelectedClipOverride(val));
+                              }
                             }}
                             className="flex shrink-0 items-center gap-0.5 rounded border border-sky-700/60 bg-sky-950/40 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/50 disabled:opacity-40"
                           >
@@ -1082,7 +1119,7 @@ export const CharactersEditor: React.FC = () => {
                                   return (
                                     <label key={slot.key} className="space-y-0.5 text-[10px] text-stone-400">
                                       <span>{tr(slot.label)}</span>
-                                      {activeClipList.length > 0 ? (
+                                      {activeClipList.length > 0 || (mod.customClips ?? []).length > 0 ? (
                                         <select
                                           value={v}
                                           onChange={(e) => {
@@ -1099,12 +1136,27 @@ export const CharactersEditor: React.FC = () => {
                                           className="w-full rounded border border-stone-700 bg-stone-900 px-1 py-0.5 text-[10px] text-stone-100"
                                         >
                                           <option value="">{tr('默认')}</option>
-                                          {activeClipList.map((cn) => (
-                                            <option key={cn} value={cn}>{cn}</option>
-                                          ))}
-                                          {v && !activeClipList.includes(v) && (
-                                            <option value={v}>{v}</option>
+                                          {(mod.customClips ?? []).length > 0 && (
+                                            <optgroup label={tr('MOD 自定义动画库')}>
+                                              {(mod.customClips ?? []).map((c) => (
+                                                <option key={c.id} value={makeCustomClipRef(c.id)}>
+                                                  [库] {c.name}
+                                                </option>
+                                              ))}
+                                            </optgroup>
                                           )}
+                                          {activeClipList.length > 0 && (
+                                            <optgroup label={tr('角色模型 GLB 片段')}>
+                                              {activeClipList.map((cn) => (
+                                                <option key={cn} value={cn}>{cn}</option>
+                                              ))}
+                                            </optgroup>
+                                          )}
+                                          {v &&
+                                            !activeClipList.includes(v) &&
+                                            !(mod.customClips ?? []).some(
+                                              (c) => makeCustomClipRef(c.id) === v
+                                            ) && <option value={v}>{v}</option>}
                                         </select>
                                       ) : (
                                         <input
@@ -1136,6 +1188,11 @@ export const CharactersEditor: React.FC = () => {
                   </div>
                 </div>
               )}
+              <CustomClipLibraryModal
+                open={clipLibraryOpen}
+                onClose={() => setClipLibraryOpen(false)}
+                defaultPreviewUrl={modelUrlKey || undefined}
+              />
             </div>
           )}
 
@@ -2694,51 +2751,7 @@ export const SkillsEditor: React.FC = () => {
                     }
                   />
                 </div>
-                <div className="space-y-2 border-t border-stone-800/80 pt-3">
-                  <div className="text-[11px] font-semibold text-sky-200">
-                    {tr('招式动作绑定')}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                    {SKILL_CLIP_SLOTS.map((slot) => (
-                      <label key={slot.key} className="space-y-0.5 text-[10px] text-stone-400">
-                        <span>{tr(slot.label)}</span>
-                        <input
-                          value={skill.customMotionClips?.[slot.key] ?? ''}
-                          placeholder={tr('GLB 片段名')}
-                          onChange={(e) => {
-                            const val = e.target.value.trim();
-                            mutateMod((d) => {
-                              const s = d.skills.find((x) => x.id === skill.id);
-                              if (!s) return;
-                              const next = { ...(s.customMotionClips ?? {}) };
-                              if (val) next[slot.key] = val;
-                              else delete next[slot.key];
-                              s.customMotionClips = Object.keys(next).length > 0 ? next : undefined;
-                            });
-                          }}
-                          className="w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-1 text-[10px] text-stone-100"
-                        />
-                        <input
-                          type="number"
-                          value={skill.motion?.[slot.key] ?? ''}
-                          placeholder={tr('动作库ID')}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            mutateMod((d) => {
-                              const s = d.skills.find((x) => x.id === skill.id);
-                              if (!s) return;
-                              const next = { ...(s.motion ?? {}) };
-                              if (raw === '') delete next[slot.key];
-                              else next[slot.key] = Number(raw);
-                              s.motion = Object.keys(next).length > 0 ? next : undefined;
-                            });
-                          }}
-                          className="w-full rounded border border-stone-800 bg-stone-950/70 px-1.5 py-0.5 font-mono text-[10px] text-stone-300"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </div>
+                <SkillMotionBindingSection skill={skill} />
               </div>
             </div>
 

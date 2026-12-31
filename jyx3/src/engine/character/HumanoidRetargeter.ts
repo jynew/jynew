@@ -201,8 +201,14 @@ function normalizeBoneNameForMatch(name: string): string {
   return s.toLowerCase().replace(/[\s._-]+/g, '');
 }
 
+function stripRigPrefixForSide(raw: string): string {
+  const colonIdx = raw.lastIndexOf(':');
+  const s = colonIdx >= 0 ? raw.slice(colonIdx + 1) : raw;
+  return s.replace(/^(?:mixamorig\d*|quickrigcharacter\d*|cc_base|bip\d*|def|org|mch|valvebiped)[_\s-]*/i, '');
+}
+
 function isSideLeft(raw: string): boolean {
-  const lower = raw.toLowerCase();
+  const lower = stripRigPrefixForSide(raw).toLowerCase();
   return (
     /(?:^|[\s._:\-])(?:left|l)(?:$|[\s._:\-]|arm|hand|leg|foot|toe|shoulder|clavicle|elbow|forearm|knee|thigh|shin|calf|hip|ankle|wrist)/i.test(
       lower
@@ -215,7 +221,7 @@ function isSideLeft(raw: string): boolean {
 }
 
 function isSideRight(raw: string): boolean {
-  const lower = raw.toLowerCase();
+  const lower = stripRigPrefixForSide(raw).toLowerCase();
   return (
     /(?:^|[\s._:\-])(?:right|r)(?:$|[\s._:\-]|arm|hand|leg|foot|toe|shoulder|clavicle|elbow|forearm|knee|thigh|shin|calf|hip|ankle|wrist)/i.test(
       lower
@@ -1332,4 +1338,281 @@ export function connectAvatarMotions(
   }
 
   return { locomotion, equip, controller, die, calibrated };
+}
+
+/**
+ * Checks whether at least 3 quaternion tracks in `clip` target nodes that exist on `targetRoot`
+ * (exact, case-insensitive, or sanitized name match), indicating direct playback compatibility (#1566).
+ */
+export function canBindClipDirectlyToSkeleton(
+  clip: THREE.AnimationClip,
+  targetRoot: THREE.Object3D
+): boolean {
+  let matched = 0;
+  for (const track of clip.tracks) {
+    if (!track.name.endsWith('.quaternion')) continue;
+    const nodeName = track.name.slice(0, track.name.lastIndexOf('.'));
+    if (!nodeName) continue;
+    if (resolveBoneObject(targetRoot, nodeName)) {
+      matched++;
+      if (matched >= 3) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Retargets an AnimationClip exported from an arbitrary donor GLB rig onto a target humanoid
+ * skeleton described by `targetAvatar` (#1566). Handles differing bone names, A/T-pose rest
+ * orientations, facing yaw, unmapped intermediate bones, and height differences.
+ */
+export function retargetClipFromGlbToAvatar(
+  donorClip: THREE.AnimationClip,
+  donorRoot: THREE.Object3D,
+  targetRoot: THREE.Object3D,
+  targetAvatar: HumanoidAvatarConfig,
+  opts?: { donorAvatar?: HumanoidAvatarConfig; cachedTargetTPose?: CalibratedTPose }
+): THREE.AnimationClip {
+  const donorMap =
+    opts?.donorAvatar && Object.keys(opts.donorAvatar.boneMap ?? {}).length >= 3
+      ? opts.donorAvatar.boneMap
+      : (autoDetectHumanoidBoneMap(donorRoot) as Record<string, string>);
+  const donorAvatar: HumanoidAvatarConfig = {
+    enabled: true,
+    autoAlignTPose: opts?.donorAvatar?.autoAlignTPose ?? true,
+    facingYawDeg: opts?.donorAvatar?.facingYawDeg,
+    tPoseOffsets: opts?.donorAvatar?.tPoseOffsets,
+    boneMap: donorMap,
+  };
+
+  const donorCal = computeCalibratedTPose(donorRoot, donorAvatar);
+  const targetCal = opts?.cachedTargetTPose ?? computeCalibratedTPose(targetRoot, targetAvatar);
+
+  // Index donor tracks by exact, lowercase, and sanitized node names
+  const donorQuatTracks = new Map<string, THREE.QuaternionKeyframeTrack>();
+  const donorPosTracks = new Map<string, THREE.VectorKeyframeTrack>();
+  let sampleTimes: Float32Array = new Float32Array([0]);
+
+  const indexTrack = <T extends THREE.KeyframeTrack>(map: Map<string, T>, nodeName: string, track: T) => {
+    map.set(nodeName, track);
+    map.set(nodeName.toLowerCase(), track);
+    map.set(THREE.PropertyBinding.sanitizeNodeName(nodeName).toLowerCase(), track);
+  };
+
+  for (const track of donorClip.tracks) {
+    if (track.times.length > sampleTimes.length) {
+      sampleTimes = new Float32Array(track.times);
+    }
+    const dotIdx = track.name.lastIndexOf('.');
+    if (dotIdx < 0) continue;
+    const nodeName = track.name.slice(0, dotIdx);
+    const prop = track.name.slice(dotIdx + 1);
+    if (prop === 'quaternion' && track instanceof THREE.QuaternionKeyframeTrack) {
+      indexTrack(donorQuatTracks, nodeName, track);
+    } else if (prop === 'position' && track instanceof THREE.VectorKeyframeTrack) {
+      indexTrack(donorPosTracks, nodeName, track);
+    }
+  }
+
+  const lookupQuatTrack = (obj: THREE.Object3D): THREE.QuaternionKeyframeTrack | undefined =>
+    donorQuatTracks.get(obj.name) ??
+    donorQuatTracks.get(obj.name.toLowerCase()) ??
+    donorQuatTracks.get(THREE.PropertyBinding.sanitizeNodeName(obj.name).toLowerCase());
+
+  const donorHipsObj = donorCal.resolvedBones.hips;
+  const donorHipsPosTrack = donorHipsObj
+    ? (donorPosTracks.get(donorHipsObj.name) ??
+      donorPosTracks.get(donorHipsObj.name.toLowerCase()) ??
+      donorPosTracks.get(THREE.PropertyBinding.sanitizeNodeName(donorHipsObj.name).toLowerCase()))
+    : undefined;
+
+  const frameCount = Math.max(1, sampleTimes.length);
+  const donorMappedKeys = HUMANOID_BONE_KEYS.filter(
+    (k) => Boolean(donorCal.resolvedBones[k] && donorCal.targetWorldTPose[k])
+  );
+  const targetMappedKeys = HUMANOID_BONE_KEYS.filter(
+    (k) =>
+      Boolean(
+        targetCal.resolvedBones[k] &&
+          targetCal.targetWorldTPose[k] &&
+          donorCal.resolvedBones[k] &&
+          donorCal.targetWorldTPose[k]
+      )
+  );
+
+  const donorObjToKey = new Map<THREE.Object3D, HumanoidBoneKey>();
+  for (const k of donorMappedKeys) donorObjToKey.set(donorCal.resolvedBones[k]!, k);
+  const targetObjToKey = new Map<THREE.Object3D, HumanoidBoneKey>();
+  for (const k of targetMappedKeys) targetObjToKey.set(targetCal.resolvedBones[k]!, k);
+
+  const donorTPoseInv: Partial<Record<HumanoidBoneKey, THREE.Quaternion>> = {};
+  for (const k of donorMappedKeys) {
+    donorTPoseInv[k] = donorCal.targetWorldTPose[k]!.clone().invert();
+  }
+
+  const quatBuffers: Partial<Record<HumanoidBoneKey, Float32Array>> = {};
+  const prevLocalQuat: Partial<Record<HumanoidBoneKey, THREE.Quaternion>> = {};
+  for (const k of targetMappedKeys) quatBuffers[k] = new Float32Array(frameCount * 4);
+
+  const hipsPosBuffer =
+    targetCal.resolvedBones.hips && donorHipsObj && donorHipsPosTrack
+      ? new Float32Array(frameCount * 3)
+      : null;
+
+  const donorWorldQuat: Partial<Record<HumanoidBoneKey, THREE.Quaternion>> = {};
+  const targetDesiredWorldQuat: Partial<Record<HumanoidBoneKey, THREE.Quaternion>> = {};
+  for (const k of HUMANOID_BONE_KEYS) {
+    donorWorldQuat[k] = new THREE.Quaternion();
+    targetDesiredWorldQuat[k] = new THREE.Quaternion();
+  }
+
+  const qLocalSample = new THREE.Quaternion();
+  const qDonorDelta = new THREE.Quaternion();
+  const qFacingNormalizedDelta = new THREE.Quaternion();
+  const qTargetDelta = new THREE.Quaternion();
+  const qParentWorld = new THREE.Quaternion();
+  const qOutLocal = new THREE.Quaternion();
+  const vHips = new THREE.Vector3();
+  const vDonorRestHips = new THREE.Vector3();
+  if (donorHipsObj) vDonorRestHips.copy(donorCal.hipsRestLocalPos);
+  const heightRatio =
+    targetCal.targetHipsHeight / Math.max(0.05, donorCal.targetHipsHeight);
+  const chainStack: THREE.Quaternion[] = [];
+
+  for (let f = 0; f < frameCount; f++) {
+    const t = sampleTimes[f];
+
+    // 1. Donor FK along actual donor bone hierarchy (including unmapped intermediate bones)
+    for (const key of donorMappedKeys) {
+      const obj = donorCal.resolvedBones[key]!;
+      const track = lookupQuatTrack(obj);
+      if (track) {
+        sampleQuatTrack(track, t, qLocalSample);
+      } else {
+        qLocalSample.copy(donorCal.restLocalQuats.get(obj) ?? obj.quaternion);
+      }
+      qParentWorld.copy(donorCal.rootWorldQuat);
+      if (obj.parent) {
+        chainStack.length = 0;
+        let cur: THREE.Object3D | null = obj.parent;
+        let baseWorld: THREE.Quaternion | null = null;
+        while (cur && cur !== donorRoot) {
+          const ancKey = donorObjToKey.get(cur);
+          if (ancKey && donorWorldQuat[ancKey]) {
+            baseWorld = donorWorldQuat[ancKey]!;
+            break;
+          }
+          chainStack.push(donorCal.restLocalQuats.get(cur) ?? cur.quaternion);
+          cur = cur.parent;
+        }
+        if (baseWorld) qParentWorld.copy(baseWorld);
+        for (let i = chainStack.length - 1; i >= 0; i--) {
+          qParentWorld.multiply(chainStack[i]).normalize();
+        }
+      }
+      donorWorldQuat[key]!.copy(qParentWorld).multiply(qLocalSample).normalize();
+    }
+
+    // 2. Retarget each shared mapped bone in topological order
+    for (const key of targetMappedKeys) {
+      const boneObj = targetCal.resolvedBones[key]!;
+      const targetTPose = targetCal.targetWorldTPose[key]!;
+      const dWorld = donorWorldQuat[key]!;
+
+      // Normalize donor world delta into donor-facing frame, then rotate into target-facing frame
+      qDonorDelta.copy(dWorld).multiply(donorTPoseInv[key]!).normalize();
+      qFacingNormalizedDelta
+        .copy(donorCal.facingQuatInv)
+        .multiply(qDonorDelta)
+        .multiply(donorCal.facingQuat)
+        .normalize();
+      qTargetDelta
+        .copy(targetCal.facingQuat)
+        .multiply(qFacingNormalizedDelta)
+        .multiply(targetCal.facingQuatInv)
+        .normalize();
+
+      const desiredWorld = targetDesiredWorldQuat[key]!;
+      desiredWorld.copy(qTargetDelta).multiply(targetTPose).normalize();
+
+      qParentWorld.copy(targetCal.rootWorldQuat);
+      if (boneObj.parent) {
+        chainStack.length = 0;
+        let cur: THREE.Object3D | null = boneObj.parent;
+        let baseWorld: THREE.Quaternion | null = null;
+        while (cur && cur !== targetRoot) {
+          const ancKey = targetObjToKey.get(cur);
+          if (ancKey && targetDesiredWorldQuat[ancKey]) {
+            baseWorld = targetDesiredWorldQuat[ancKey]!;
+            break;
+          }
+          chainStack.push(targetCal.restLocalQuats.get(cur) ?? cur.quaternion);
+          cur = cur.parent;
+        }
+        if (baseWorld) qParentWorld.copy(baseWorld);
+        for (let i = chainStack.length - 1; i >= 0; i--) {
+          qParentWorld.multiply(chainStack[i]).normalize();
+        }
+      }
+
+      qOutLocal.copy(qParentWorld).invert().multiply(desiredWorld).normalize();
+      const prev = prevLocalQuat[key];
+      if (prev && prev.dot(qOutLocal) < 0) {
+        qOutLocal.x = -qOutLocal.x;
+        qOutLocal.y = -qOutLocal.y;
+        qOutLocal.z = -qOutLocal.z;
+        qOutLocal.w = -qOutLocal.w;
+      }
+      if (!prev) prevLocalQuat[key] = qOutLocal.clone();
+      else prev.copy(qOutLocal);
+
+      const buf = quatBuffers[key]!;
+      const off = f * 4;
+      buf[off] = qOutLocal.x;
+      buf[off + 1] = qOutLocal.y;
+      buf[off + 2] = qOutLocal.z;
+      buf[off + 3] = qOutLocal.w;
+    }
+
+    // 3. Scaled hips position delta
+    if (hipsPosBuffer && donorHipsPosTrack) {
+      sampleVecTrack(donorHipsPosTrack, t, vHips);
+      vHips.sub(vDonorRestHips);
+      vHips.applyQuaternion(donorCal.facingQuatInv);
+      vHips.applyQuaternion(targetCal.facingQuat);
+      vHips.multiplyScalar(heightRatio);
+      vHips.applyQuaternion(targetCal.hipsParentWorldQuatInv);
+      const sx =
+        Math.abs(targetCal.hipsParentWorldScale.x) > 1e-5 ? targetCal.hipsParentWorldScale.x : 1;
+      const sy =
+        Math.abs(targetCal.hipsParentWorldScale.y) > 1e-5 ? targetCal.hipsParentWorldScale.y : 1;
+      const sz =
+        Math.abs(targetCal.hipsParentWorldScale.z) > 1e-5 ? targetCal.hipsParentWorldScale.z : 1;
+      const off = f * 3;
+      hipsPosBuffer[off] = targetCal.hipsRestLocalPos.x + vHips.x / sx;
+      hipsPosBuffer[off + 1] = targetCal.hipsRestLocalPos.y + vHips.y / sy;
+      hipsPosBuffer[off + 2] = targetCal.hipsRestLocalPos.z + vHips.z / sz;
+    }
+  }
+
+  const outTracks: THREE.KeyframeTrack[] = [];
+  for (const key of targetMappedKeys) {
+    const boneObj = targetCal.resolvedBones[key]!;
+    const nodeName = THREE.PropertyBinding.sanitizeNodeName(boneObj.name);
+    outTracks.push(
+      new THREE.QuaternionKeyframeTrack(`${nodeName}.quaternion`, sampleTimes, quatBuffers[key]!)
+    );
+  }
+  if (hipsPosBuffer && targetCal.resolvedBones.hips) {
+    const nodeName = THREE.PropertyBinding.sanitizeNodeName(targetCal.resolvedBones.hips.name);
+    outTracks.push(
+      new THREE.VectorKeyframeTrack(`${nodeName}.position`, sampleTimes, hipsPosBuffer)
+    );
+  }
+
+  return new THREE.AnimationClip(
+    `retarget_lib:${donorClip.name}`,
+    Math.max(0.001, donorClip.duration),
+    outTracks
+  );
 }

@@ -3,6 +3,7 @@ import {
   BattleDefSchema,
   CharacterDefSchema,
   CharacterItemEntrySchema,
+  CustomAnimationClipDefSchema,
   CustomTableDefSchema,
   DEFAULT_LOCAL_COLLECTION,
   EventGraphSchema,
@@ -73,6 +74,7 @@ export const ModManifestSchema = z.object({
   saveSlots: ModSaveSlotsSchema.optional(),
   mediaPacks: z.array(ModMediaPackDeclSchema).optional(),
   atmospherePresets: z.array(SceneAtmospherePresetSchema).optional(),
+  customClips: z.array(CustomAnimationClipDefSchema).optional(),
   startSceneId: z.string().min(1),
   protagonistId: z.string().min(1),
   startingPartyIds: z.array(z.string()).default([]),
@@ -275,6 +277,7 @@ export function inferAssetCategoryFromPath(relPath: string): ModAssetCategory {
   if (norm.startsWith('assets/ui/')) return 'ui';
   if (norm.startsWith('assets/video/')) return 'video';
   if (norm.startsWith('assets/terrain/')) return 'terrain';
+  if (norm.startsWith('assets/animations/')) return 'animation';
   const fmt = inferAssetFormatFromPath(norm);
   if (fmt && isVideoAssetFormat(fmt)) return 'video';
   if (fmt && isAudioAssetFormat(fmt)) return 'audio';
@@ -567,6 +570,7 @@ export function serializeModToProjectFiles(
     ...(mod.atmospherePresets && mod.atmospherePresets.length > 0
       ? { atmospherePresets: mod.atmospherePresets }
       : {}),
+    ...(mod.customClips && mod.customClips.length > 0 ? { customClips: mod.customClips } : {}),
     startSceneId: mod.startSceneId,
     protagonistId: mod.protagonistId,
     startingPartyIds: mod.startingPartyIds,
@@ -900,6 +904,9 @@ export function deserializeProjectFilesToMod(
       ...(manifest.mediaPacks && manifest.mediaPacks.length > 0 ? { mediaPacks: manifest.mediaPacks } : {}),
       ...(manifest.atmospherePresets && manifest.atmospherePresets.length > 0
         ? { atmospherePresets: manifest.atmospherePresets }
+        : {}),
+      ...(manifest.customClips && manifest.customClips.length > 0
+        ? { customClips: manifest.customClips }
         : {}),
       startSceneId: manifest.startSceneId,
       protagonistId: manifest.protagonistId,

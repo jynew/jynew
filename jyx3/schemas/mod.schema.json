@@ -3903,7 +3903,8 @@
               "vfx",
               "ui",
               "video",
-              "terrain"
+              "terrain",
+              "animation"
             ],
             "default": "prop"
           },
@@ -4114,6 +4115,89 @@
           "id",
           "name",
           "atmosphere"
+        ]
+      }
+    },
+    "customClips": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "glbPath": {
+            "type": "string"
+          },
+          "clipName": {
+            "type": "string"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "sourceAvatar": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              },
+              "boneMap": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "default": {}
+              },
+              "autoAlignTPose": {
+                "type": "boolean",
+                "default": true
+              },
+              "tPoseOffsets": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "facingYawDeg": {
+                "type": "number"
+              }
+            }
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "quanzhang",
+              "yujian",
+              "shuadao",
+              "qimen",
+              "anqi",
+              "neigong",
+              "heal",
+              "poison"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "glbPath"
         ]
       }
     },

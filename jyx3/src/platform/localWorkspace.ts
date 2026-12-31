@@ -3242,6 +3242,7 @@ export async function importModAssetFiles(
     ui: 'ui',
     video: 'video',
     terrain: 'terrain',
+    animation: 'animations',
   };
   const subFolder = folderMap[category] ?? 'ui';
 
@@ -3250,6 +3251,7 @@ export async function importModAssetFiles(
     if (!fmt) return false;
     if (category === 'audio') return isAudioAssetFormat(fmt);
     if (category === 'video') return isVideoAssetFormat(fmt);
+    if (category === 'animation') return isModelAssetFormat(fmt);
     if (category === 'vfx') return isImageAssetFormat(fmt) || isModelAssetFormat(fmt);
     return isImageAssetFormat(fmt);
   });
@@ -3260,9 +3262,11 @@ export async function importModAssetFiles(
         ? '.mp3 / .wav / .ogg'
         : category === 'video'
           ? '.mp4 / .webm'
-          : category === 'vfx'
-          ? '.png / .jpg / .webp / .svg / .glb / .gltf / .fbx / .obj'
-          : '.png / .jpg / .webp / .svg';
+          : category === 'animation'
+            ? '.glb / .gltf / .fbx'
+            : category === 'vfx'
+              ? '.png / .jpg / .webp / .svg / .glb / .gltf / .fbx / .obj'
+              : '.png / .jpg / .webp / .svg';
     return { ok: false, entries: [], error: t('请选择支持的资源文件（{hint}）', { hint }) };
   }
 

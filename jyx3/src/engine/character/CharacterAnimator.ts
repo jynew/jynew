@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { isLocalModAssetPath, resolveModAssetUrlAsync } from '../../assets/assetResolver';
+import { getCustomClips, parseCustomClipRef } from '../../assets/customClips';
 import { getModelProfile, stripModelVariant } from '../../assets/modelProfiles';
 import type { CustomSkillMotionClips, ModelProfile } from '../../core/schema/modSchema';
 import { loadCachedTexture, loadNativeModelAsset } from '../core/AssetCache';
@@ -9,6 +10,10 @@ import {
   createCharacterMotion,
   findClipByName,
 } from './CharacterMotion';
+import {
+  loadAndAdaptCustomClip,
+  resolveCustomClipDef,
+} from './CustomClipLibrary';
 import { connectAvatarMotions } from './HumanoidRetargeter';
 import {
   connectJyx2Motions,
@@ -176,9 +181,66 @@ export async function loadNativeCharacter(
   ringMesh.visible = false;
   wrapper.add(ringMesh);
 
-  const motion = createCharacterMotion(cloned, loaded.animations, profile?.clipMap, needsBank);
+  const needsExternalClipMixer = Boolean(
+    profile?.clipMap || profile?.skillClipMap || getCustomClips().length > 0
+  );
+  const motion = createCharacterMotion(
+    cloned,
+    loaded.animations,
+    profile?.clipMap,
+    needsBank || needsExternalClipMixer
+  );
   const { mixer, actions } = motion;
   const baseBuiltInActions: Partial<Record<CharacterClipKey, THREE.AnimationAction>> = { ...actions };
+  const adaptedCustomClips = new Map<string, THREE.AnimationClip>();
+  let equipSeq = 0;
+  let idleSeq = 0;
+  let clipMapSeq = 0;
+
+  const bindCustomClipRef = (
+    slot: CharacterClipKey,
+    rawRef: string | undefined,
+    isCurrent: () => boolean,
+    opts?: { replayIfActive?: boolean }
+  ): boolean => {
+    if (!mixer || !rawRef) return false;
+    const clipDef = resolveCustomClipDef(rawRef);
+    if (!clipDef) return false;
+    const cacheKey = `${clipDef.id}::${clipDef.glbPath}::${clipDef.clipName ?? ''}`;
+    const cached = adaptedCustomClips.get(cacheKey);
+    if (cached) {
+      actions[slot] = mixer.clipAction(cached);
+      if (opts?.replayIfActive && motion.currentAnim === slot) {
+        motion.play(slot, false, undefined, { fadeDuration: 0.1 });
+      }
+      return true;
+    }
+    void loadAndAdaptCustomClip(clipDef, cloned, {
+      targetAvatar: hasAvatar ? avatarCfg : undefined,
+    }).then((adapted) => {
+      if (!adapted || !mixer || !isCurrent()) return;
+      adaptedCustomClips.set(cacheKey, adapted);
+      actions[slot] = mixer.clipAction(adapted);
+      if (opts?.replayIfActive && motion.currentAnim === slot) {
+        motion.play(slot, false, undefined, { fadeDuration: 0.1 });
+      }
+    });
+    return true;
+  };
+
+  const applyClipMapWithLibrary = () => {
+    applyCharacterClipMap(mixer, loaded.animations, actions, profile?.clipMap);
+    if (!profile?.clipMap || !mixer) return;
+    const seq = ++clipMapSeq;
+    for (const [slot, val] of Object.entries(profile.clipMap)) {
+      if (parseCustomClipRef(val)) {
+        bindCustomClipRef(slot as CharacterClipKey, val, () => clipMapSeq === seq, {
+          replayIfActive: true,
+        });
+      }
+    }
+  };
+
   let source =
     bank && mixer
       ? model
@@ -187,7 +249,8 @@ export async function loadNativeCharacter(
           ? connectAvatarMotions(cloned, avatarCfg, bank, mixer, actions)
           : null
       : null;
-  if (source) applyCharacterClipMap(mixer, loaded.animations, actions, profile?.clipMap);
+  if (source) applyClipMapWithLibrary();
+  else applyClipMapWithLibrary();
   if (source?.locomotion) motion.play('idle', false, undefined, { fadeDuration: 0 });
   let turn = 0;
   let preferredIdleClip: string | undefined;
@@ -201,6 +264,7 @@ export async function loadNativeCharacter(
     skillMotion?: Partial<Record<'idle' | 'move' | 'attack' | 'hurt' | 'stun', number>>,
     customMotionClips?: CustomSkillMotionClips
   ): boolean => {
+    const seq = ++equipSeq;
     lastEquipArgs = [modId, id, name, skillMotion, customMotionClips];
     let sampledAttack = false;
     if (source) {
@@ -212,11 +276,16 @@ export async function loadNativeCharacter(
         else delete actions[k];
       }
     }
-    applyCharacterClipMap(mixer, loaded.animations, actions, profile?.clipMap);
+    applyClipMapWithLibrary();
     const perModel = id ? profile?.skillClipMap?.[id] : undefined;
     const pickClip = (k: keyof CustomSkillMotionClips) => perModel?.[k] ?? customMotionClips?.[k];
     const bindCustom = (slot: CharacterClipKey, clipName?: string): boolean => {
       if (!mixer || !clipName) return false;
+      if (parseCustomClipRef(clipName)) {
+        return bindCustomClipRef(slot, clipName, () => equipSeq === seq, {
+          replayIfActive: slot === 'battle_idle' || slot === 'run',
+        });
+      }
       const clip = findClipByName(loaded.animations, clipName);
       if (!clip) return false;
       actions[slot] = mixer.clipAction(clip);
@@ -231,6 +300,7 @@ export async function loadNativeCharacter(
   };
 
   const applyIdleAnimation = (clipName?: string) => {
+    const seq = ++idleSeq;
     preferredIdleClip = clipName?.trim() || undefined;
     if (!mixer) return;
     if (customLoopAction) {
@@ -248,6 +318,33 @@ export async function loadNativeCharacter(
     if (!preferredIdleClip) {
       motion.play('idle', false, undefined, { fadeDuration: 0.12 });
       return;
+    }
+    if (parseCustomClipRef(preferredIdleClip)) {
+      const clipDef = resolveCustomClipDef(preferredIdleClip);
+      if (clipDef) {
+        const cacheKey = `${clipDef.id}::${clipDef.glbPath}::${clipDef.clipName ?? ''}`;
+        const playLoop = (clip: THREE.AnimationClip) => {
+          if (!mixer || idleSeq !== seq) return;
+          mixer.stopAllAction();
+          const act = mixer.clipAction(clip);
+          act.setLoop(THREE.LoopRepeat, Infinity);
+          act.reset().play();
+          customLoopAction = act;
+        };
+        const cached = adaptedCustomClips.get(cacheKey);
+        if (cached) {
+          playLoop(cached);
+        } else {
+          void loadAndAdaptCustomClip(clipDef, cloned, {
+            targetAvatar: hasAvatar ? avatarCfg : undefined,
+          }).then((adapted) => {
+            if (!adapted) return;
+            adaptedCustomClips.set(cacheKey, adapted);
+            playLoop(adapted);
+          });
+        }
+        return;
+      }
     }
     const asKey = preferredIdleClip as CharacterClipKey;
     if (actions[asKey]) {
@@ -399,7 +496,7 @@ export async function loadNativeCharacter(
           ? connectAvatarMotions(cloned, avatarCfg, loadedBank, mixer, actions)
           : null;
       if (!source) return;
-      applyCharacterClipMap(mixer, loaded.animations, actions, profile?.clipMap);
+      applyClipMapWithLibrary();
       handle.equipBattleSkill = equipBattleSkill;
       handle.bindStoryController = source.controller;
       if (lastEquipArgs) equipBattleSkill(...lastEquipArgs);

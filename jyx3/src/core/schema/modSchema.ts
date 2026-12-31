@@ -991,6 +991,7 @@ export const ModAssetCategorySchema = z.enum([
   'ui',
   'video',
   'terrain',
+  'animation',
 ]);
 export type ModAssetCategory = z.infer<typeof ModAssetCategorySchema>;
 
@@ -1274,6 +1275,17 @@ export const HumanoidAvatarConfigSchema = z.object({
 });
 export type HumanoidAvatarConfig = z.infer<typeof HumanoidAvatarConfigSchema>;
 
+export const CustomAnimationClipDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  glbPath: z.string().min(1),
+  clipName: z.string().optional(),
+  duration: z.number().min(0).optional(),
+  sourceAvatar: HumanoidAvatarConfigSchema.optional(),
+  category: SkillCategorySchema.optional(),
+});
+export type CustomAnimationClipDef = z.infer<typeof CustomAnimationClipDefSchema>;
+
 export const ModelProfileSchema = z.object({
   /**
    * Built-in motion bank rig whose animations drive this model (e.g. `"Heyunduo"`). The model's
@@ -1433,6 +1445,8 @@ export const ModPackageSchema = z.object({
   bundledAssets: z.record(z.string(), z.string()).optional(),
   /** Optional custom lighting & post-processing presets shared across scenes in this MOD (#1577). */
   atmospherePresets: z.array(SceneAtmospherePresetSchema).optional(),
+  /** Optional shared custom animation clip library (`assets/animations/*.glb`) reusable across characters & skills (#1566). */
+  customClips: z.array(CustomAnimationClipDefSchema).optional(),
   /** Save-slot layout (manual slot count, shared or separate autosave). Omitted = 3 manual + separate autosave. */
   saveSlots: ModSaveSlotsSchema.optional(),
   /** True for packages unpacked from a protected (play-only) distribution envelope. */

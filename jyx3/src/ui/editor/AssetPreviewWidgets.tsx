@@ -38,6 +38,7 @@ import { withBasePath } from '../../platform/basePath';
 import { getAffectedCells } from '../../core/battle/battleEngine';
 import type {
   BattleGridConfig,
+  CustomAnimationClipDef,
   HumanoidAvatarConfig,
   ModelStyle,
   SkillDef,
@@ -45,6 +46,7 @@ import type {
   SpringBoneConfig,
   SpringColliderConfig,
 } from '../../core/schema/modSchema';
+import { loadAndAdaptCustomClip } from '../../engine/character/CustomClipLibrary';
 import {
   DONOR_RIG_NAME,
   applyCalibratedTPoseToObject,
@@ -314,6 +316,7 @@ export const Model3DInteractivePreview: React.FC<{
   selectedClipOverride?: string;
   avatarConfig?: HumanoidAvatarConfig;
   previewBuiltInClipId?: number | null;
+  previewCustomClip?: CustomAnimationClipDef | null;
   showCalibratedTPose?: boolean;
 }> = ({
   url,
@@ -328,6 +331,7 @@ export const Model3DInteractivePreview: React.FC<{
   selectedClipOverride,
   avatarConfig,
   previewBuiltInClipId,
+  previewCustomClip,
   showCalibratedTPose,
 }) => {
   useLocale();
@@ -689,6 +693,26 @@ export const Model3DInteractivePreview: React.FC<{
       return;
     }
 
+    if (previewCustomClip) {
+      stopAllAndRestore();
+      void loadAndAdaptCustomClip(previewCustomClip, root, {
+        targetAvatar: canRetarget ? avatarConfig : undefined,
+      }).then((adapted) => {
+        if (cancelled || !adapted) return;
+        if (!mixerRef.current) {
+          mixerRef.current = new THREE.AnimationMixer(root);
+        }
+        const act = mixerRef.current.clipAction(adapted);
+        act.setLoop(THREE.LoopRepeat, Infinity);
+        act.reset().play();
+        retargetActionRef.current = act;
+        poseDirtyRef.current = true;
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     if (
       previewBuiltInClipId !== null &&
       previewBuiltInClipId !== undefined &&
@@ -731,7 +755,7 @@ export const Model3DInteractivePreview: React.FC<{
         actionsRef.current[0];
       resume?.action.reset().play();
     }
-  }, [avatarConfig, previewBuiltInClipId, showCalibratedTPose, modelReadyTick]);
+  }, [avatarConfig, previewBuiltInClipId, previewCustomClip, showCalibratedTPose, modelReadyTick]);
 
   return (
     <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-950">
