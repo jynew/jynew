@@ -409,4 +409,86 @@ describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
     expect(hasIllustratedDialoguePortrait('', 'head')).toBe(false);
     expect(hasIllustratedDialoguePortrait(undefined, 'head')).toBe(false);
   });
+
+  it('resumes iOS Safari interrupted AudioContext and unlocks deferred BGM on touchend and visibilitychange', async () => {
+    const resumeMock = vi.fn().mockResolvedValue(undefined);
+    const playMock = vi.fn()
+      .mockRejectedValueOnce(new Error('Autoplay blocked'))
+      .mockResolvedValue(undefined);
+
+    const win = Object.assign(new EventTarget(), {
+      location: { search: '' },
+      AudioContext: class {
+        public state = 'interrupted';
+        public resume = resumeMock;
+        public createBuffer = () => ({ getChannelData: () => new Float32Array(1) });
+      },
+      setInterval: globalThis.setInterval.bind(globalThis),
+      clearInterval: globalThis.clearInterval.bind(globalThis),
+    });
+
+    const originalDocument = globalThis.document;
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal(
+      'Audio',
+      class {
+        public src = '';
+        public loop = false;
+        public volume = 1;
+        public paused = true;
+        public onerror: unknown = null;
+        public preload = '';
+        public addEventListener = vi.fn();
+        public removeEventListener = vi.fn();
+        public play = () => {
+          this.paused = false;
+          return playMock().catch((err: unknown) => {
+            this.paused = true;
+            throw err;
+          });
+        };
+        public pause = () => {
+          this.paused = true;
+        };
+      }
+    );
+
+    try {
+      audioEngine.setMuted(false, { persist: false });
+      audioEngine.playBgm('0');
+      // Wait for rejected autoplay promise microtasks so armGestureResume() attaches listeners
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(playMock).toHaveBeenCalledTimes(1);
+      win.dispatchEvent(new Event('touchend'));
+      await Promise.resolve();
+      expect(playMock).toHaveBeenCalledTimes(2);
+
+      // Simulate iOS Safari returning from background with an 'interrupted' AudioContext
+      const engineInternal = audioEngine as unknown as {
+        ctx: { state: string; resume: typeof resumeMock };
+      };
+      engineInternal.ctx = { state: 'interrupted', resume: resumeMock };
+      doc.visibilityState = 'visible';
+      doc.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+      expect(resumeMock).toHaveBeenCalledTimes(1);
+
+      // Direct resumeIfNeeded() also resumes 'interrupted' AudioContext
+      audioEngine.resumeIfNeeded();
+      await Promise.resolve();
+      expect(resumeMock).toHaveBeenCalledTimes(2);
+    } finally {
+      audioEngine.stopBgm();
+      if (originalDocument === undefined) {
+        delete (globalThis as Record<string, unknown>).document;
+      } else {
+        vi.stubGlobal('document', originalDocument);
+      }
+      vi.unstubAllGlobals();
+    }
+  });
 });

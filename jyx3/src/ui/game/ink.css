@@ -9,15 +9,21 @@
   --song: 'STSong', 'Songti SC', 'SimSun', 'Noto Serif CJK SC', 'Microsoft YaHei', serif;
   --brush: url('../../assets/ink/brushes.webp');
   --ferry: url('../../assets/ink/ferry.webp');
-  --safe-l: env(safe-area-inset-left, 0px);
-  --safe-r: env(safe-area-inset-right, 0px);
-  --safe-t: env(safe-area-inset-top, 0px);
-  --safe-b: env(safe-area-inset-bottom, 0px);
+  --phys-safe-t: env(safe-area-inset-top, 0px);
+  --phys-safe-r: env(safe-area-inset-right, 0px);
+  --phys-safe-b: env(safe-area-inset-bottom, 0px);
+  --phys-safe-l: env(safe-area-inset-left, 0px);
+  --safe-l: var(--phys-safe-l);
+  --safe-r: var(--phys-safe-r);
+  --safe-t: var(--phys-safe-t);
+  --safe-b: var(--phys-safe-b);
   --edge: clamp(15px, 4.5cqw, 110px);
 }
 [data-game-scope],
 .ink-shade {
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
   overscroll-behavior: contain;
 }
@@ -53,6 +59,7 @@ html[data-nav='keys'] [data-game-scope] :is(button, input, select, textarea, a, 
   scroll-margin: 6px;
 }
 [data-game-scope] :is(input, textarea) {
+  -webkit-user-select: text;
   user-select: text;
 }
 [data-game-scope='console'] [data-testid='debug-console-log-list'],
@@ -198,6 +205,7 @@ html[data-nav='keys'] [data-game-scope] :is(button, input, select, textarea, a, 
   min-width: 0;
   min-height: 0;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-gutter: stable;
   scroll-padding: 6px;
 }
@@ -619,7 +627,8 @@ svg.ink-object {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: max(20px, var(--safe-t)) max(20px, var(--safe-r)) max(20px, var(--safe-b))
+    max(20px, var(--safe-l));
   color: var(--charcoal);
   background:
     linear-gradient(154deg, rgba(250, 248, 240, 0.82), rgba(246, 243, 235, 0.72) 72%, rgba(247, 242, 235, 0.76)),
@@ -766,6 +775,21 @@ svg.ink-object {
 [data-game-scope='delete-project'] [data-scroll] {
   overflow: auto;
   min-height: 0;
+  -webkit-overflow-scrolling: touch;
+}
+.ink-safe-modal,
+.ink-trust,
+.library-admin,
+[data-game-scope='delete-project'] {
+  padding: max(12px, var(--safe-t)) max(12px, var(--safe-r)) max(12px, var(--safe-b))
+    max(12px, var(--safe-l));
+}
+@media (pointer: coarse) {
+  [data-game-scope] :is(input:not([type='range'], [type='file'], [type='checkbox'], [type='radio']), textarea, select),
+  .ink-paper .source-manager-modal :is(input:not([type='range'], [type='file'], [type='checkbox'], [type='radio']), textarea, select),
+  .ink-safe-modal :is(input:not([type='range'], [type='file'], [type='checkbox'], [type='radio']), textarea, select) {
+    font-size: max(16px, 1em);
+  }
 }
 .ink-trust button,
 .ink-custom-panel button,
@@ -981,6 +1005,22 @@ html[data-motion='reduced'] [data-game-scope] {
 }
 
 /* One logical landscape viewport for all phone controls, artwork and the 3D canvas. */
+html[data-game-layout] {
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+html[data-game-layout] body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: var(--app-vh, 100%);
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+}
 html[data-game-layout] #root {
   container: game / size;
 }
@@ -988,14 +1028,18 @@ html[data-game-layout='sideways'] #root {
   position: fixed;
   left: 100%;
   top: 0;
+  width: 100vh;
+  width: var(--app-vh, 100vh);
   width: 100dvh;
+  height: 100vw;
+  height: var(--app-vw, 100vw);
   height: 100dvw;
   transform-origin: top left;
   transform: rotate(90deg);
-  --safe-l: env(safe-area-inset-top, 0px);
-  --safe-r: env(safe-area-inset-bottom, 0px);
-  --safe-t: env(safe-area-inset-right, 0px);
-  --safe-b: env(safe-area-inset-left, 0px);
+  --safe-l: var(--phys-safe-t);
+  --safe-r: var(--phys-safe-b);
+  --safe-t: var(--phys-safe-r);
+  --safe-b: var(--phys-safe-l);
 }
 
 /* Locale-specific literary serif stacks & typographic spacing */

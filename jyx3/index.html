@@ -6,14 +6,18 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="群侠传启动" />
+    <meta name="format-detection" content="telephone=no, email=no, address=no" />
     <meta name="theme-color" content="#f4efe4" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/src/assets/ink/seal.svg" />
     <title>《群侠传，启动！》</title>
     <style data-jyx3-static="1">
-      html,body{margin:0;padding:0;width:100%;height:100%;background:#f4efe4;}
+      html,body{margin:0;padding:0;width:100%;height:100%;height:100dvh;background:#f4efe4;overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%;}
       #jyx3-boot-splash{
         position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;
+        box-sizing:border-box;
+        padding:max(16px,env(safe-area-inset-top,0px)) max(18px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(18px,env(safe-area-inset-left,0px));
         overflow:hidden;background:linear-gradient(154deg,#f9f5eb,#ede5d4 70%,#e6dcc8);
         color:#201f1c;font-family:'STSong','Songti SC','SimSun','Noto Serif CJK SC','Microsoft YaHei',serif;
         transition:opacity .32s ease,visibility .32s ease;
@@ -31,7 +35,7 @@
           linear-gradient(154deg,rgba(250,248,240,.65),rgba(246,243,235,.48) 72%,rgba(247,242,235,.58));
       }
       .jyx3-boot-card{
-        position:relative;z-index:2;width:min(460px,calc(100vw - 36px));
+        position:relative;z-index:2;width:min(460px,100%);max-height:100%;overflow:auto;
         padding:30px 28px 26px;box-sizing:border-box;
         background:rgba(252,249,241,.93);
         border:1px solid rgba(94,68,38,.28);

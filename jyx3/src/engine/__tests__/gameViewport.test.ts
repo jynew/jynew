@@ -115,4 +115,88 @@ describe('phone landscape viewport', () => {
     release = undefined;
     expect(doc.exitFullscreen).not.toHaveBeenCalled();
   });
+
+  it('syncs --app-vw/--app-vh from viewport and visualViewport, skips while editing an input, and cleans up', () => {
+    const win = Object.assign(new EventTarget(), {
+      innerWidth: 393,
+      innerHeight: 852,
+      visualViewport: new EventTarget(),
+    });
+    const vars = new Map<string, string>();
+    const style = {
+      setProperty: (k: string, v: string) => vars.set(k, v),
+      removeProperty: (k: string) => vars.delete(k),
+    };
+    const doc = Object.assign(new EventTarget(), {
+      fullscreenElement: null as unknown,
+      activeElement: null as unknown,
+      exitFullscreen: vi.fn(() => Promise.resolve()),
+      documentElement: { dataset: {} as Record<string, string>, style },
+    });
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+    vi.stubGlobal('navigator', { maxTouchPoints: 5, userAgent: 'iPhone' });
+    vi.stubGlobal('screen', { orientation: undefined });
+
+    release = bindGameViewport();
+    expect(vars.get('--app-vw')).toBe('393px');
+    expect(vars.get('--app-vh')).toBe('852px');
+
+    // Simulate opening the iOS virtual keyboard while an INPUT has focus: must NOT overwrite --app-vh
+    win.innerHeight = 480;
+    doc.activeElement = { tagName: 'INPUT', isContentEditable: false };
+    win.visualViewport.dispatchEvent(new Event('resize'));
+    expect(vars.get('--app-vh')).toBe('852px');
+
+    // Once input blurs, visualViewport resize updates normally
+    doc.activeElement = null;
+    win.innerHeight = 760;
+    win.visualViewport.dispatchEvent(new Event('resize'));
+    expect(vars.get('--app-vh')).toBe('760px');
+
+    // Cleanup removes custom properties
+    release();
+    release = undefined;
+    expect(vars.has('--app-vw')).toBe(false);
+    expect(vars.has('--app-vh')).toBe(false);
+  });
+
+  it('prevents iOS Safari pinch gestures on phones only and cleans up listeners', () => {
+    const phone = viewport(true);
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+      const ev = new Event(type, { cancelable: true });
+      phone.doc.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(true);
+    }
+    release?.();
+    release = undefined;
+    const afterRelease = new Event('gesturestart', { cancelable: true });
+    phone.doc.dispatchEvent(afterRelease);
+    expect(afterRelease.defaultPrevented).toBe(false);
+
+    const desktop = viewport(false);
+    const deskEv = new Event('gesturestart', { cancelable: true });
+    desktop.doc.dispatchEvent(deskEv);
+    expect(deskEv.defaultPrevented).toBe(false);
+  });
+
+  it('handles iPhone Safari without requestFullscreen API cleanly', () => {
+    const win = Object.assign(new EventTarget(), { innerWidth: 393, innerHeight: 852 });
+    const doc = Object.assign(new EventTarget(), {
+      fullscreenElement: null as unknown,
+      exitFullscreen: vi.fn(() => Promise.resolve()),
+      documentElement: { dataset: {} as Record<string, string> },
+    });
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
+    vi.stubGlobal('navigator', { maxTouchPoints: 5, userAgent: 'iPhone' });
+    vi.stubGlobal('screen', { orientation: undefined });
+
+    release = bindGameViewport();
+    expect(doc.documentElement.dataset.gameLayout).toBe('sideways');
+    expect(() => doc.dispatchEvent(new Event('touchend'))).not.toThrow();
+    expect(() => doc.dispatchEvent(new Event('click'))).not.toThrow();
+  });
 });

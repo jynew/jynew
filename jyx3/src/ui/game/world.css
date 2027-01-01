@@ -192,6 +192,10 @@
   justify-self: end;
   align-items: stretch;
   gap: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   margin-top: 0.28em;
   pointer-events: auto;
   background: linear-gradient(180deg, rgba(26, 22, 17, 0.9), rgba(14, 12, 9, 0.94));
@@ -690,7 +694,7 @@
 .ink-toasts {
   z-index: 130;
   position: fixed;
-  top: max(12cqh, var(--safe-t));
+  top: max(12cqh, calc(var(--safe-t) + 6px));
   right: max(3cqw, var(--safe-r));
   color: var(--rice);
   pointer-events: none;
@@ -893,7 +897,7 @@ html[data-motion='reduced'] .game-stage .unit-flag * {
     padding: 0.45em;
   }
   .ink-toasts {
-    top: 9cqh;
+    top: max(9cqh, calc(var(--safe-t) + 6px));
   }
   .unit-flag b {
     font-size: 11px;
@@ -904,7 +908,7 @@ html[data-motion='reduced'] .game-stage .unit-flag * {
 .world-party {
   position: absolute;
   left: 50%;
-  bottom: max(10px, 1.6cqh);
+  bottom: max(10px, 1.6cqh, var(--safe-b));
   transform: translateX(-50%);
   display: flex;
   gap: 6px;

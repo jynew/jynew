@@ -216,8 +216,8 @@
 .game-loading-trim-top,
 .game-loading-trim-bottom {
   position: absolute;
-  left: clamp(20px, 4cqw, 56px);
-  right: clamp(20px, 4cqw, 56px);
+  left: max(clamp(20px, 4cqw, 56px), var(--safe-l));
+  right: max(clamp(20px, 4cqw, 56px), var(--safe-r));
   height: 1px;
   z-index: 2;
   pointer-events: none;
@@ -424,7 +424,7 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 20px;
-  padding: clamp(20px, 4.5cqh, 52px) max(clamp(22px, 4.2cqw, 64px), var(--safe-r))
+  padding: max(clamp(20px, 4.5cqh, 52px), var(--safe-t)) max(clamp(22px, 4.2cqw, 64px), var(--safe-r))
     max(clamp(24px, 4.2cqh, 48px), var(--safe-b))
     max(clamp(22px, 4.2cqw, 64px), var(--safe-l));
   will-change: transform, opacity;

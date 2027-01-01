@@ -313,7 +313,7 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
   return (
     <div
       data-testid="steam-workshop-manage-modal"
-      className="fixed inset-0 z-[125] flex items-center justify-center bg-black/75 p-4"
+      className="ink-safe-modal fixed inset-0 z-[125] flex items-center justify-center bg-black/75"
       onMouseDown={(e) => {
         backdropMouseDownRef.current = e.target === e.currentTarget;
       }}

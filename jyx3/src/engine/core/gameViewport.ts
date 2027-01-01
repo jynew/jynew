@@ -20,6 +20,13 @@ export function canvasFraction(r: DOMRect, x: number, y: number): Point {
   return sideways ? { x: v, y: 1 - u } : { x: u, y: v };
 }
 
+function isEditableElement(el: Element | null | undefined): boolean {
+  if (!el) return false;
+  const tag = (el as HTMLElement).tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return Boolean((el as HTMLElement).isContentEditable);
+}
+
 /** A single landscape viewport for phones, including browsers that refuse orientation locks. */
 export function bindGameViewport() {
   const html = document.documentElement;
@@ -29,7 +36,17 @@ export function bindGameViewport() {
     (mobileAgent ||
       (matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) <= 650));
   const narrow = matchMedia('(orientation: portrait)');
+  const syncViewportVars = () => {
+    const style = (html as { style?: CSSStyleDeclaration }).style;
+    if (!style?.setProperty) return;
+    if (isEditableElement(document.activeElement)) return;
+    const w = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : undefined;
+    const h = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) && window.innerHeight > 0 ? window.innerHeight : undefined;
+    if (w !== undefined) style.setProperty('--app-vw', `${w}px`);
+    if (h !== undefined) style.setProperty('--app-vh', `${h}px`);
+  };
   function update() {
+    syncViewportVars();
     const next = phone && narrow.matches;
     const layout = next ? 'sideways' : 'normal';
     if (html.dataset.gameLayout !== layout) html.dataset.gameLayout = layout;
@@ -62,7 +79,8 @@ export function bindGameViewport() {
   // press re-requests fullscreen, the system bars flap in and out, and the viewport
   // resizes under the dialogue, so the whole scene jumps up and down. The native shell
   // hides the bars itself (src-tauri/src/android_immersive.rs).
-  const browserFullscreen = phone && !('__TAURI_INTERNALS__' in window);
+  const hasFullscreenApi = Boolean(page.requestFullscreen || page.webkitRequestFullscreen);
+  const browserFullscreen = phone && hasFullscreenApi && !('__TAURI_INTERNALS__' in window);
   const enter = () => {
     if (!browserFullscreen || doc.fullscreenElement || doc.webkitFullscreenElement) return;
     try {
@@ -79,20 +97,34 @@ export function bindGameViewport() {
       /* iPhone Safari has no element fullscreen: the rotated CSS viewport remains. */
     }
   };
+  const preventGesture = (e: Event) => {
+    e.preventDefault();
+  };
   const gestures = ['touchend', 'click'] as const;
+  const iosGestures = ['gesturestart', 'gesturechange', 'gestureend'] as const;
+  const visualViewport = typeof window !== 'undefined' ? window.visualViewport : undefined;
   update();
   // Set the logical size before Three.js handles resize. A quarter turn can leave
   // the final container dimensions unchanged, so ResizeObserver alone can miss it.
   window.addEventListener('resize', update, true);
+  visualViewport?.addEventListener('resize', syncViewportVars);
   narrow.addEventListener('change', update);
   document.addEventListener('fullscreenchange', lock);
   if (browserFullscreen) for (const g of gestures) document.addEventListener(g, enter, true);
+  if (phone) for (const g of iosGestures) document.addEventListener(g, preventGesture, { passive: false });
   lock();
   return () => {
     window.removeEventListener('resize', update, true);
+    visualViewport?.removeEventListener('resize', syncViewportVars);
     narrow.removeEventListener('change', update);
     document.removeEventListener('fullscreenchange', lock);
     for (const g of gestures) document.removeEventListener(g, enter, true);
+    for (const g of iosGestures) document.removeEventListener(g, preventGesture);
+    const style = (html as { style?: CSSStyleDeclaration }).style;
+    if (style?.removeProperty) {
+      style.removeProperty('--app-vw');
+      style.removeProperty('--app-vh');
+    }
     if (locked) orientation?.unlock?.();
     if (entered && doc.fullscreenElement) doc.exitFullscreen?.().catch(() => {});
     sideways = false;

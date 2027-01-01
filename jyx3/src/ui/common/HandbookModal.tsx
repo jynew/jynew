@@ -67,7 +67,7 @@ export const HandbookModal: React.FC<{ onClose: () => void; anchor?: string }> =
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-3 sm:p-6"
+      className="ink-safe-modal fixed inset-0 z-[120] flex items-center justify-center bg-black/70"
       role="dialog"
       aria-modal="true"
       aria-label={t('MOD 开发者手册')}

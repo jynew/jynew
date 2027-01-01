@@ -80,12 +80,12 @@
 .talk-choices {
   position: relative;
   z-index: 1;
-  max-height: 49cqh;
+  max-height: calc(49cqh - var(--safe-t));
   min-height: 42px;
   overflow: auto;
   padding: 4px;
   align-self: flex-end;
-  margin: 0 max(5cqw, var(--safe-r)) 1.5cqh;
+  margin: 0 max(5cqw, var(--safe-r)) 1.5cqh max(5cqw, var(--safe-l));
   color: #fff9eb;
   width: min(54cqw, 570px);
   display: grid;
@@ -231,7 +231,8 @@
     linear-gradient(#fffcf1ac, #f2ede18f),
     var(--ferry) center/cover;
   color: var(--charcoal);
-  padding: 6cqh 8cqw;
+  padding: max(6cqh, var(--safe-t)) max(8cqw, var(--safe-r)) max(6cqh, var(--safe-b))
+    max(8cqw, var(--safe-l));
 }
 .ink-defeat {
   background:

@@ -174,6 +174,11 @@ export function isForcedAudioMute(): boolean {
   return detectForcedMute() === true;
 }
 
+function isContextSuspendedOrInterrupted(ctx: AudioContext): boolean {
+  const state = ctx.state as string;
+  return state === 'suspended' || state === 'interrupted';
+}
+
 class WuxiaAudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -210,6 +215,7 @@ class WuxiaAudioEngine {
   /** Clips currently playing (HTMLAudioElement voices). */
   private liveClips = 0;
   private gestureResumeArmed = false;
+  private visibilityListenerArmed = false;
 
   constructor() {
     this.reloadSavedSettings();
@@ -420,18 +426,28 @@ class WuxiaAudioEngine {
     el.addEventListener?.('stalled', () => setTimeout(recover, 1500));
   }
 
-  /** Autoplay was refused: start the BGM on the next click or key press. */
+  private ensureVisibilityListener(): void {
+    if (this.visibilityListenerArmed || typeof document === 'undefined' || !document.addEventListener) return;
+    this.visibilityListenerArmed = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        this.resumeIfNeeded();
+      }
+    });
+  }
+
+  /** Autoplay was refused: start the BGM on the next touch, click, or key press. */
   private armGestureResume(): void {
     if (this.gestureResumeArmed || typeof window === 'undefined') return;
     this.gestureResumeArmed = true;
+    this.ensureVisibilityListener();
+    const events = ['pointerdown', 'touchend', 'click', 'keydown'] as const;
     const resume = () => {
       this.gestureResumeArmed = false;
-      window.removeEventListener('pointerdown', resume, true);
-      window.removeEventListener('keydown', resume, true);
+      for (const ev of events) window.removeEventListener(ev, resume, true);
       this.resumeIfNeeded();
     };
-    window.addEventListener('pointerdown', resume, true);
-    window.addEventListener('keydown', resume, true);
+    for (const ev of events) window.addEventListener(ev, resume, true);
   }
 
   /**
@@ -499,6 +515,7 @@ class WuxiaAudioEngine {
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
+    this.ensureVisibilityListener();
     if (!this.ctx) {
       const Ctor =
         window.AudioContext ||
@@ -506,8 +523,8 @@ class WuxiaAudioEngine {
       if (!Ctor) return null;
       this.ctx = new Ctor();
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
+    if (isContextSuspendedOrInterrupted(this.ctx)) {
+      void this.ctx.resume().catch(() => this.armGestureResume());
     }
     return this.ctx;
   }
@@ -721,6 +738,10 @@ class WuxiaAudioEngine {
 
   public resumeIfNeeded(): void {
     if (this.muted || this.mediaPauseCount > 0) return;
+    this.ensureVisibilityListener();
+    if (this.ctx && isContextSuspendedOrInterrupted(this.ctx)) {
+      void this.ctx.resume().catch(() => this.armGestureResume());
+    }
     if (this.bgmAudio && this.bgmAudio.paused && this.bgmAudio.src) {
       this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
       void this.bgmAudio.play().catch(() => {});

@@ -222,7 +222,8 @@ const EventTraceHudBadge: React.FC = () => {
   return (
     <div
       data-testid="event-trace-hud"
-      className="pointer-events-none fixed left-3 top-3 z-[75] max-w-[min(92cqw,540px)] rounded-md border border-amber-400/50 bg-stone-950/85 px-2.5 py-1 font-mono text-[11px] leading-snug text-amber-100 shadow-lg backdrop-blur-sm"
+      style={{ left: 'max(12px, var(--safe-l, 0px))', top: 'max(12px, var(--safe-t, 0px))' }}
+      className="pointer-events-none fixed z-[75] max-w-[min(92cqw,540px)] rounded-md border border-amber-400/50 bg-stone-950/85 px-2.5 py-1 font-mono text-[11px] leading-snug text-amber-100 shadow-lg backdrop-blur-sm"
     >
       {active ? (
         <span>
@@ -1293,7 +1294,8 @@ export const GamePlayView: React.FC = () => {
           type="button"
           onClick={returnToEditor}
           data-testid="return-to-editor-fab"
-          className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[120] inline-flex items-center gap-1.5 rounded-full border border-amber-500/60 bg-stone-950/85 px-3 py-1 text-xs font-medium text-amber-200 shadow-lg backdrop-blur transition hover:border-amber-400 hover:bg-stone-900/95 hover:text-amber-100"
+          style={{ top: 'max(10px, var(--safe-t, 0px))' }}
+          className="fixed left-1/2 -translate-x-1/2 z-[120] inline-flex items-center gap-1.5 rounded-full border border-amber-500/60 bg-stone-950/85 px-3 py-1 text-xs font-medium text-amber-200 shadow-lg backdrop-blur transition hover:border-amber-400 hover:bg-stone-900/95 hover:text-amber-100"
         >
           <Hammer size={13} />
           {tr('返回 侠启Studio')}

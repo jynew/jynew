@@ -77,7 +77,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
-  padding: max(1.25rem, env(safe-area-inset-top)) 1.5rem 0;
+  padding: max(1.25rem, var(--safe-t)) max(1.5rem, var(--safe-r)) 0 max(1.5rem, var(--safe-l));
 }
 
 .mod-preload-brand {
@@ -151,7 +151,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 1rem;
+  padding: 0 max(1rem, var(--safe-r)) 0 max(1rem, var(--safe-l));
   pointer-events: none;
 }
 
@@ -180,7 +180,7 @@
 .mod-preload-footer {
   position: relative;
   z-index: 2;
-  padding: 0 1.25rem max(1.35rem, env(safe-area-inset-bottom));
+  padding: 0 max(1.25rem, var(--safe-r)) max(1.35rem, var(--safe-b)) max(1.25rem, var(--safe-l));
 }
 
 .mod-preload-panel {
@@ -319,16 +319,16 @@
 
 @container game (max-width: 640px) {
   .mod-preload-header {
-    padding: max(0.95rem, env(safe-area-inset-top)) 1rem 0;
+    padding: max(0.95rem, var(--safe-t)) max(1rem, var(--safe-r)) 0 max(1rem, var(--safe-l));
   }
   .mod-preload-footer {
-    padding: 0 0.85rem max(1rem, env(safe-area-inset-bottom));
+    padding: 0 max(0.85rem, var(--safe-r)) max(1rem, var(--safe-b)) max(0.85rem, var(--safe-l));
   }
   .mod-preload-panel {
     padding: 0.85rem 0.95rem 0.9rem;
   }
   .mod-preload-nav-row {
-    padding: 0 0.6rem;
+    padding: 0 max(0.6rem, var(--safe-r)) 0 max(0.6rem, var(--safe-l));
   }
   .mod-preload-arrow {
     width: 2rem;
@@ -338,10 +338,10 @@
 
 @container game (max-height: 440px) {
   .mod-preload-header {
-    padding: max(0.6rem, env(safe-area-inset-top)) 1rem 0;
+    padding: max(0.6rem, var(--safe-t)) max(1rem, var(--safe-r)) 0 max(1rem, var(--safe-l));
   }
   .mod-preload-footer {
-    padding: 0 0.9rem max(0.6rem, env(safe-area-inset-bottom));
+    padding: 0 max(0.9rem, var(--safe-r)) max(0.6rem, var(--safe-b)) max(0.9rem, var(--safe-l));
   }
   .mod-preload-panel {
     padding: 0.6rem 0.9rem 0.65rem;

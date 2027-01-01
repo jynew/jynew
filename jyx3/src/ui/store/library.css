@@ -151,6 +151,11 @@
   background: transparent;
   font-size: max(14px, 0.9em);
 }
+@media (pointer: coarse) {
+  .library-search input:not([type='range'], [type='file']) {
+    font-size: max(16px, 0.9em);
+  }
+}
 .library-search button {
   display: grid;
   place-items: center;
@@ -969,7 +974,7 @@
     display: none;
   }
 }
-@container game (max-width: 920px) {
+@container game (max-width: 960px) or (max-height: 460px) {
   .library > .ink-head .library-tool-label {
     display: none;
   }

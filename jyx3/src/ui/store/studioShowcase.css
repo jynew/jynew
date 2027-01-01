@@ -2,7 +2,8 @@
 
 .studio-showcase-shade {
   background: radial-gradient(circle at 50% 35%, rgba(24, 19, 14, 0.84), rgba(8, 7, 6, 0.94));
-  padding: clamp(6px, 2cqh, 24px) clamp(8px, 2cqw, 24px);
+  padding: max(clamp(6px, 2cqh, 24px), var(--safe-t)) max(clamp(8px, 2cqw, 24px), var(--safe-r))
+    max(clamp(6px, 2cqh, 24px), var(--safe-b)) max(clamp(8px, 2cqw, 24px), var(--safe-l));
 }
 
 .studio-showcase-modal {

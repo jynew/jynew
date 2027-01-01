@@ -290,6 +290,9 @@ html[lang='en'] .battle-actions button {
   background: #100d0acf;
   padding: 0.48em 1.2em;
   gap: 1.45em;
+  max-width: calc(100cqw - var(--pad-left) - var(--pad-right));
+  overflow-x: auto;
+  scrollbar-width: none;
   white-space: nowrap;
 }
 .battle-guide span {
