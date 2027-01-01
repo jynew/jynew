@@ -23,15 +23,21 @@ export interface DynamicBattleArena {
 export function resolveDynamicBattleArena(
   mod: ModPackage,
   mapScene: string | undefined,
-  currentSceneId: string
+  currentSceneId: string,
+  battleId?: string
 ): DynamicBattleArena {
-  const raw = (mapScene || '').trim();
+  const idMatchedBattle =
+    battleId != null && String(battleId).trim() !== ''
+      ? mod.battles.find((b) => b.id === String(battleId))
+      : undefined;
+  const raw = (mapScene || idMatchedBattle?.battleSceneGltfUrl || '').trim();
   const directGlb = /\.glb$/i.test(raw) ? raw : undefined;
   const stem = directGlb ? (directGlb.split('/').pop() ?? '').replace(/\.glb$/i, '') : raw;
   const endsWithStem = (url: string | undefined) => Boolean(stem && url?.endsWith(`/${stem}.glb`));
 
   const matchedScene = stem ? mod.scenes.find((s) => s.isBattleScene && endsWithStem(s.sceneGltfUrl)) : undefined;
   const arenaDef =
+    idMatchedBattle ??
     mod.battles.find((b) => {
       if (!stem) return false;
       if (endsWithStem(b.battleSceneGltfUrl)) return true;

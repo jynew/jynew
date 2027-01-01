@@ -283,6 +283,22 @@ export function computeFacingRotY(
   return Math.atan2(dx, dz);
 }
 
+type BattleSpawnEntry = NonNullable<BattleMetaGridSource['battleSpawns']>[number];
+
+function resolveBattleSpawnGroup(
+  allSpawns: BattleSpawnEntry[],
+  battleId?: string
+): BattleSpawnEntry[] {
+  if (!battleId) return [];
+  const targetGroup = `battle${battleId}`;
+  let grouped = allSpawns.filter((sp) => sp.group === targetGroup);
+  if (grouped.length === 0 && /^\d+$/.test(battleId) && battleId.length > 4) {
+    const suffixGroup = `battle${battleId.slice(-4)}`;
+    grouped = allSpawns.filter((sp) => sp.group === suffixGroup);
+  }
+  return grouped;
+}
+
 function selectBattleBoxCells(
   meta: BattleMetaGridSource,
   battleId?: string
@@ -294,19 +310,7 @@ function selectBattleBoxCells(
   if (nonEmptyBoxes.length === 1) return nonEmptyBoxes[0].cells;
 
   const allSpawns = meta.battleSpawns ?? [];
-  const targetGroup = battleId ? `battle${battleId}` : undefined;
-  let groupedSpawns = targetGroup
-    ? allSpawns.filter((sp) => sp.group === targetGroup)
-    : [];
-  if (
-    groupedSpawns.length === 0 &&
-    battleId &&
-    /^\d+$/.test(battleId) &&
-    battleId.length > 4
-  ) {
-    const suffixGroup = `battle${battleId.slice(-4)}`;
-    groupedSpawns = allSpawns.filter((sp) => sp.group === suffixGroup);
-  }
+  const groupedSpawns = resolveBattleSpawnGroup(allSpawns, battleId);
   const defaultAnchors = allSpawns.filter(
     (sp) =>
       (sp.group === 'default' || !sp.group) &&
@@ -461,12 +465,55 @@ export function buildGridFromBattleMeta(
 
   const allSpawns = meta.battleSpawns ?? [];
   const targetGroup = battleId ? `battle${battleId}` : undefined;
-  const groupedPool = targetGroup
-    ? allSpawns.filter((sp) => sp.group === targetGroup)
-    : [];
+  let groupedPool = resolveBattleSpawnGroup(allSpawns, battleId);
   const defaultPool = allSpawns.filter((sp) => sp.group === 'default' || !sp.group);
   const findDefaultAnchor = (prefix: '0' | '1') =>
     defaultPool.find((sp) => sp.name.trim() === prefix);
+
+  const maxAnchorDist = Math.max(3.0, cellSize * 2.5);
+  const minXZDistToBox = (wx: number, wz: number): number => {
+    let bestD2 = Infinity;
+    for (const v of validList) {
+      const d2 = (v.x - wx) ** 2 + (v.z - wz) ** 2;
+      if (d2 < bestD2) bestD2 = d2;
+    }
+    return Math.sqrt(bestD2);
+  };
+  const isNearBox = (sp: { x: number; z: number } | undefined): boolean =>
+    Boolean(sp && minXZDistToBox(sp.x, sp.z) <= maxAnchorDist);
+
+  const rawPlayerDefaultAnchor = findDefaultAnchor('0');
+  const rawEnemyDefaultAnchor = findDefaultAnchor('1');
+  const validPlayerDefaultAnchor = isNearBox(rawPlayerDefaultAnchor)
+    ? rawPlayerDefaultAnchor
+    : undefined;
+  const validEnemyDefaultAnchor = isNearBox(rawEnemyDefaultAnchor)
+    ? rawEnemyDefaultAnchor
+    : undefined;
+
+  // When no explicit battle{id} (or 4-digit suffix) group exists and default has no indexed slots,
+  // allow falling back to the generic `battle9999` formation if default anchors are out-of-box or
+  // `battle9999` is the sole non-default group on the scene and sits inside this battlebox.
+  if (groupedPool.length === 0) {
+    const defaultHasIndexed = defaultPool.some((sp) => /^[01]_\d+$/.test(sp.name.trim()));
+    const nonDefaultGroups = new Set(
+      allSpawns
+        .filter((sp) => sp.group && sp.group !== 'default')
+        .map((sp) => sp.group!)
+    );
+    const shouldTryGeneric9999 =
+      !defaultHasIndexed &&
+      ((!validPlayerDefaultAnchor && !validEnemyDefaultAnchor) ||
+        (nonDefaultGroups.size === 1 && nonDefaultGroups.has('battle9999')));
+    if (shouldTryGeneric9999) {
+      const b9999 = allSpawns.filter((sp) => sp.group === 'battle9999');
+      const hasInBoxP = b9999.some((sp) => /^0_\d+$/.test(sp.name.trim()) && isNearBox(sp));
+      const hasInBoxE = b9999.some((sp) => /^1_\d+$/.test(sp.name.trim()) && isNearBox(sp));
+      if (hasInBoxP && hasInBoxE) {
+        groupedPool = b9999;
+      }
+    }
+  }
 
   // Match V1 BattleLoader.cs FindSpawnPosition():
   // 1) Look for explicit `battle{battleId}/{team}_{index}` slots first.
@@ -520,14 +567,35 @@ export function buildGridFromBattleMeta(
   let playerSpawnOrder = collectExplicitTeamSlots('0', 'player_spawn');
   let enemySpawnOrder = collectExplicitTeamSlots('1', 'enemy_spawn');
 
-  const playerDefaultAnchor = findDefaultAnchor('0');
-  const enemyDefaultAnchor = findDefaultAnchor('1');
+  const explicitPlayerCount = playerSpawnOrder.length;
+  const explicitEnemyCount = enemySpawnOrder.length;
 
-  if (playerSpawnOrder.length === 0 && playerDefaultAnchor) {
+  const centroidOf = (
+    coords: GridCoord[]
+  ): { x: number; y: number; z: number } | undefined => {
+    if (coords.length === 0) return undefined;
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    let n = 0;
+    for (const c of coords) {
+      const w = worldCells[gridKey(c.col, c.row)];
+      if (!w) continue;
+      sx += w.x;
+      sy += w.y;
+      sz += w.z;
+      n++;
+    }
+    return n > 0 ? { x: sx / n, y: sy / n, z: sz / n } : undefined;
+  };
+  const playerExplicitCenter = centroidOf(playerSpawnOrder);
+  const enemyExplicitCenter = centroidOf(enemySpawnOrder);
+
+  if (playerSpawnOrder.length === 0 && validPlayerDefaultAnchor) {
     const c = nearestFreeCell(
-      playerDefaultAnchor.x,
-      playerDefaultAnchor.y,
-      playerDefaultAnchor.z
+      validPlayerDefaultAnchor.x,
+      validPlayerDefaultAnchor.y,
+      validPlayerDefaultAnchor.z
     );
     if (c) {
       const k = gridKey(c.col, c.row);
@@ -536,11 +604,11 @@ export function buildGridFromBattleMeta(
       playerSpawnOrder.push(c);
     }
   }
-  if (enemySpawnOrder.length === 0 && enemyDefaultAnchor) {
+  if (enemySpawnOrder.length === 0 && validEnemyDefaultAnchor) {
     const c = nearestFreeCell(
-      enemyDefaultAnchor.x,
-      enemyDefaultAnchor.y,
-      enemyDefaultAnchor.z
+      validEnemyDefaultAnchor.x,
+      validEnemyDefaultAnchor.y,
+      validEnemyDefaultAnchor.z
     );
     if (c) {
       const k = gridKey(c.col, c.row);
@@ -550,10 +618,55 @@ export function buildGridFromBattleMeta(
     }
   }
 
-  // Pass 2: Interleaved overflow expansion around default team anchors (`Level/BattlePos/0` & `1`),
-  // matching V1 BattleLoader.cs fallback for both ungrouped battles and partial battle{id} groups.
+  // Pass 2: Interleaved overflow expansion around valid team anchors.
+  // Skip overflow for teams that already have a full explicit formation (>=6 / >=12) so stale or
+  // swapped `default` anchors never pollute explicit battle{id} formations (createBattleState
+  // already falls back to the nearest free cell if an extreme encounter exceeds explicit slots).
   const MAX_PLAYER_SPAWN_SLOTS = 16;
   const MAX_ENEMY_SPAWN_SLOTS = 48;
+  const PLAYER_EXPLICIT_FULL_THRESHOLD = 6;
+  const ENEMY_EXPLICIT_FULL_THRESHOLD = 12;
+
+  const pickOverflowAnchor = (
+    explicitCount: number,
+    fullThreshold: number,
+    rawDefault: { x: number; y: number; z: number } | undefined,
+    validDefault: { x: number; y: number; z: number } | undefined,
+    ownCenter: { x: number; y: number; z: number } | undefined,
+    oppCenter: { x: number; y: number; z: number } | undefined
+  ): { x: number; y: number; z: number } | undefined => {
+    if (explicitCount >= fullThreshold) return undefined;
+    if (explicitCount === 0) return validDefault;
+    // Partial explicit group: preserve exact single-slot behavior when meta has no default anchor
+    if (!rawDefault) return undefined;
+    if (validDefault) {
+      const conflictsWithOpp =
+        ownCenter &&
+        oppCenter &&
+        Math.hypot(validDefault.x - oppCenter.x, validDefault.z - oppCenter.z) <
+          Math.hypot(validDefault.x - ownCenter.x, validDefault.z - ownCenter.z);
+      if (!conflictsWithOpp) return validDefault;
+    }
+    return ownCenter;
+  };
+
+  const playerOverflowAnchor = pickOverflowAnchor(
+    explicitPlayerCount,
+    PLAYER_EXPLICIT_FULL_THRESHOLD,
+    rawPlayerDefaultAnchor,
+    validPlayerDefaultAnchor,
+    playerExplicitCenter,
+    enemyExplicitCenter
+  );
+  const enemyOverflowAnchor = pickOverflowAnchor(
+    explicitEnemyCount,
+    ENEMY_EXPLICIT_FULL_THRESHOLD,
+    rawEnemyDefaultAnchor,
+    validEnemyDefaultAnchor,
+    enemyExplicitCenter,
+    playerExplicitCenter
+  );
+
   const sortCandidatesNear = (
     anchor: { x: number; y: number; z: number } | undefined
   ) =>
@@ -566,8 +679,8 @@ export function buildGridFromBattleMeta(
         )
       : [];
 
-  const playerCandidates = sortCandidatesNear(playerDefaultAnchor);
-  const enemyCandidates = sortCandidatesNear(enemyDefaultAnchor);
+  const playerCandidates = sortCandidatesNear(playerOverflowAnchor);
+  const enemyCandidates = sortCandidatesNear(enemyOverflowAnchor);
   let pi = 0;
   let ei = 0;
   const takeNext = (

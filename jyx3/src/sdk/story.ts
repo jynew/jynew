@@ -57,6 +57,11 @@ export interface DynamicBattleConfig {
    * (`assets/scenes/MyArena.glb`) whose `.meta.json` sits beside it.
    */
   mapScene?: string;
+  /**
+   * Optional battle definition ID selecting the matching Battlebox and spawn group from `.meta.json`
+   * (supports 4-digit suffix fallback for long numeric IDs; defaults to `'9999'`).
+   */
+  battleId?: string;
   exp?: number;
   music?: number;
   enemies: DynamicBattleEnemySpec[];

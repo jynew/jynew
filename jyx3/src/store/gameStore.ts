@@ -385,15 +385,17 @@ import { isBattleVfxEnabledForMod, setBattleVfxEnabledForMod } from '../engine/b
 /** Waiters of `await sdk.ui.openPanel(...)` / `ctx.openPanel(...)`, settled when the panel leaves. */
 const customPanelResults = createPanelResultBroker();
 
-function loadSavedQuality(): GraphicsQuality {
+function loadSavedQuality(): GraphicsQuality | undefined {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_graphics_quality') : null;
     if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'extreme') return raw;
   } catch {
     // Ignore storage restriction
   }
-  return deviceQuality();
+  return undefined;
 }
+
+const savedGraphicsQuality = loadSavedQuality();
 
 function loadSavedViewportMode(): ViewportMode {
   try {
@@ -510,6 +512,7 @@ interface GameStoreState {
   /** `sdk.game.setSceneWeather` of the MOD `modId` (the view ignores it under any other MOD). */
   sceneWeather: { modId: string; weather: Record<string, unknown> } | null;
   graphicsQuality: GraphicsQuality;
+  automaticGraphics: boolean;
   viewportMode: ViewportMode;
   battleResultSummary: BattleResultSummary | null;
   pendingVfx: PendingVfxPayload | null;
@@ -610,7 +613,7 @@ interface GameStoreState {
   removeCustomMod: (modId: string) => Promise<void>;
   setAppMode: (mode: AppMode) => void;
   toggleAudio: () => void;
-  setGraphicsQuality: (quality: GraphicsQuality) => void;
+  setGraphicsQuality: (quality: GraphicsQuality | 'auto') => void;
   setViewportMode: (mode: ViewportMode) => void;
   setBattleCameraFollow: (enabled: boolean) => void;
   setInteractTargetNameMode: (mode: InteractTargetNameMode) => void;
@@ -2442,7 +2445,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   interactTargetNameMode: loadSavedInteractTargetNameMode(),
   battleSpeedSteps: null,
   sceneWeather: null,
-  graphicsQuality: loadSavedQuality(),
+  graphicsQuality: savedGraphicsQuality ?? deviceQuality(),
+  automaticGraphics: !savedGraphicsQuality,
   viewportMode: loadSavedViewportMode(),
   battleResultSummary: null,
   pendingVfx: null,
@@ -2843,11 +2847,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setGraphicsQuality: (quality) => {
     try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem('jyx3_graphics_quality', quality);
+      if (typeof localStorage !== 'undefined') {
+        if (quality === 'auto') localStorage.removeItem('jyx3_graphics_quality');
+        else localStorage.setItem('jyx3_graphics_quality', quality);
+      }
     } catch {
       // Ignore storage restriction
     }
-    set({ graphicsQuality: quality });
+    set({
+      graphicsQuality: quality === 'auto' ? deviceQuality() : quality,
+      automaticGraphics: quality === 'auto',
+    });
   },
 
   setViewportMode: (viewportMode) => {
@@ -3937,7 +3947,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ensureInputBlocked();
           const { activeMod, runtime } = get();
           if (!runtime) return 'defeat';
-          const arena = resolveDynamicBattleArena(activeMod, cfg.mapScene, runtime.sceneId);
+          const arena = resolveDynamicBattleArena(activeMod, cfg.mapScene, runtime.sceneId, cfg.battleId);
           const charSet = new Set(activeMod.characters.map((c) => c.id));
           const fallbackCid = activeMod.characters[1]?.id ?? activeMod.characters[0]?.id ?? '1';
           const enemies = (cfg.enemies ?? [])
@@ -3951,7 +3961,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             }))
             .filter((e) => e.characterId);
           const dynBattle: BattleDef = {
-            id: '9999',
+            id: cfg.battleId != null && String(cfg.battleId).trim() !== '' ? String(cfg.battleId) : '9999',
             name: cfg.name || arena.name || tr('随机江湖试炼'),
             sceneId: arena.sceneId,
             battleSceneGltfUrl: arena.battleSceneGltfUrl,
