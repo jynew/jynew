@@ -851,6 +851,11 @@ const messages: TranslationCatalog = {
   "适应窗口": "창에 맞추기",
   "操作失败：{msg}": "작업 실패: {msg}",
   "所选目录或压缩包内未找到可用的图片/音频文件（支持 .jpg/.png/.webp/.mp3/.wav/.ogg）": "선택한 폴더나 압축 파일에서 지원하는 이미지/오디오 파일을 찾지 못했습니다 (.jpg/.png/.webp/.mp3/.wav/.ogg)",
+  "受伤": "부상",
+  "收起": "접기",
+  "展开": "펼치기",
+  "收起快捷栏": "단축바 접기",
+  "展开快捷栏": "단축바 펼치기",
 };
 
 export default messages;

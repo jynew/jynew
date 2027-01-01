@@ -794,7 +794,7 @@ export function BattleHUD({
                 {sheetAttrList.length > 0 && (
                   <>
                     {sheet.attrsTitle && <h4>{tMod(sheet.attrsTitle)}</h4>}
-                    <SheetAttrGrid attrs={sheetAttrList} className="inspect-attrs" columns={sheet.attrColumns ?? 2} />
+                    <SheetAttrGrid attrs={sheetAttrList} className="inspect-attrs" columns={sheet.attrColumns ?? 2} rowColumns={sheet.attrRowColumns} />
                   </>
                 )}
                 <RoleSheetPages

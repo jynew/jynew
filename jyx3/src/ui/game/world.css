@@ -339,6 +339,16 @@
   overflow: auto;
   font-size: 0.9em;
 }
+.world-more.collapsed {
+  max-width: max-content;
+  gap: 0;
+  overflow: visible;
+}
+.world-more-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
 .world-more:empty {
   display: none;
 }
@@ -364,6 +374,33 @@
     background-color 0.14s ease,
     border-color 0.14s ease,
     box-shadow 0.14s ease;
+}
+.world-more button.world-more-toggle {
+  width: max-content;
+  min-height: 28px;
+  padding: 0.28em 0.65em;
+  gap: 0.3em;
+  font-size: 0.78em;
+  letter-spacing: 0.06em;
+  border: 1px solid #d4af6866;
+  border-left: 1px solid #d4af6866;
+  border-radius: 999px;
+  background: rgba(20, 17, 13, 0.76);
+  color: #e6d5b2;
+  box-shadow: 0 2px 8px #0000004a;
+}
+.world-more button.world-more-toggle span {
+  background: none;
+  border: none;
+  padding: 0;
+  letter-spacing: inherit;
+}
+.world-more button.world-more-toggle:hover,
+.world-more button.world-more-toggle:focus-visible {
+  transform: none;
+  border-color: #f3d085b8;
+  background: rgba(38, 30, 21, 0.9);
+  color: #fff6dc;
 }
 .world-more button:hover,
 .world-more button:focus-visible {
@@ -858,6 +895,16 @@ html[data-motion='reduced'] .game-stage .unit-flag * {
   }
   .world-nav button .ink-key {
     display: none;
+  }
+  .world-more-body {
+    gap: 5px;
+  }
+  .world-more button {
+    padding: 0.38em 0.72em;
+  }
+  .world-more button.world-more-toggle {
+    min-height: 30px;
+    padding: 0.24em 0.6em;
   }
   .world-hero .ink-avatar {
     width: 3em;

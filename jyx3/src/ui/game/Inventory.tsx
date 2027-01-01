@@ -136,7 +136,7 @@ export const SelectRolePickerModal: React.FC<{
                   <Vitals role={{ ...member, maxHp: eff.maxHp, maxMp: eff.maxMp }} />
                   {(member.hurt > 0 || member.poison > 0) && (
                     <small>
-                      {tr('内伤')} {member.hurt}　{tr('中毒')} {member.poison}
+                      {tr('受伤')} {member.hurt}　{tr('中毒')} {member.poison}
                     </small>
                   )}
                   {supportDisabled && supportEv?.reason && <p>{supportEv.reason}</p>}
@@ -261,7 +261,6 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
     [tr('解毒'), eff.dePoison],
     [tr('抗毒'), eff.antiPoison],
     [tr('带毒'), eff.attackPoison, tr('攻击带毒')],
-    [tr('中毒'), role.poison],
     [tr('品德'), eff.pinde],
     [tr('声望'), role.shengwang],
     [tr('武学'), eff.wuxuechangshi],
@@ -383,10 +382,22 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
               {role.exp} / {required}
             </div>
             <Vitals role={{ ...role, maxHp: eff.maxHp, maxMp: eff.maxMp }} styles={rolePanelExtra?.vitalsStyles} />
-            {role.hurt > 0 && <p className="ink-warning">{tr('内伤')} {role.hurt}</p>}
+            <div className="team-status-row">
+              <span className={'team-status-hurt' + (role.hurt > 0 ? ' is-active' : '')}>
+                {tr('受伤')} <b>{role.hurt}</b>
+              </span>
+              <span className={'team-status-poison' + (role.poison > 0 ? ' is-active' : '')}>
+                {tr('中毒')} <b>{role.poison}</b>
+              </span>
+            </div>
             <h3>{rolePanelExtra?.attrsTitle ? tMod(rolePanelExtra.attrsTitle) : tr('人物属性')}</h3>
             {modAttrs.length ? (
-              <SheetAttrGrid attrs={modAttrs} className="team-attrs" columns={rolePanelExtra?.attrColumns} />
+              <SheetAttrGrid
+                attrs={modAttrs}
+                className="team-attrs"
+                columns={rolePanelExtra?.attrColumns}
+                rowColumns={rolePanelExtra?.attrRowColumns}
+              />
             ) : (
               <div className="team-attrs">
                 {attrs.map(([key, value, hint]) => (

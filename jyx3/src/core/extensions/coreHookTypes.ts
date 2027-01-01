@@ -162,6 +162,8 @@ export interface RoleSheetExtra {
   attrsTitle?: string;
   /** Columns of the attribute grid (cells fill row by row; default: the panel's own layout). */
   attrColumns?: number;
+  /** Optional per-row column counts for `attrs`, e.g. `[3, 5, 5, 5]`; overflow rows fall back to `attrColumns` or the last entry. */
+  attrRowColumns?: number[];
   /** Switchable per-skill columns of the martial-arts list. */
   skillViews?: RoleSheetSkillView[];
   /** Extra pages next to the martial-arts list. */

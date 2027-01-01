@@ -212,6 +212,27 @@
   margin: 0.45em 0 0.25em;
   font-size: 0.98em;
 }
+.team-status-row {
+  display: flex;
+  align-items: center;
+  gap: 1.4em;
+  margin: 0.15em 0 0.25em;
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
+}
+.team-status-hurt {
+  color: var(--cinnabar);
+  opacity: 0.82;
+}
+.team-status-poison {
+  color: #257a36;
+  opacity: 0.86;
+}
+.team-status-hurt.is-active,
+.team-status-poison.is-active {
+  opacity: 1;
+  font-weight: 600;
+}
 .team-attrs {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -221,24 +242,31 @@
 :root[lang='en'] .team-attrs {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-.team-attrs > div {
+.team-attrs > div:not(.role-sheet-attr-row),
+.team-attrs .role-sheet-attr-row > div {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 0.24em;
+  column-gap: 0.35em;
+  row-gap: 0.05em;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   font-variant-numeric: tabular-nums;
   background: linear-gradient(90deg, #6a584012, transparent);
-  padding: 2px;
+  padding: 2px 4px;
+}
+.team-attrs > div:not(.role-sheet-attr-row) > span,
+.team-attrs .role-sheet-attr-row > div > span {
+  flex: none;
   white-space: nowrap;
 }
-.team-attrs > div > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .team-attrs b {
-  flex: none;
+  margin-left: auto;
+  text-align: right;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .team-data .ink-tabs {
@@ -623,6 +651,15 @@
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 1px 7px;
     font-size: 13px;
+  }
+  .team-attrs[data-row-layout] {
+    gap: 4px;
+  }
+  .team-attrs .role-sheet-attr-row {
+    gap: 2px 7px;
+  }
+  .team-attrs .role-sheet-attr-row[data-cols='3'] {
+    column-gap: 14px;
   }
   .learned-arts {
     font-size: 13px;

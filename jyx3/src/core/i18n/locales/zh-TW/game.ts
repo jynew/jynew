@@ -851,6 +851,11 @@ const messages: TranslationCatalog = {
   "适应窗口": "適應視窗",
   "操作失败：{msg}": "操作失敗：{msg}",
   "所选目录或压缩包内未找到可用的图片/音频文件（支持 .jpg/.png/.webp/.mp3/.wav/.ogg）": "所選資料夾或壓縮檔內找不到可用的圖片／音訊檔（支援 .jpg/.png/.webp/.mp3/.wav/.ogg）",
+  "受伤": "受傷",
+  "收起": "收起",
+  "展开": "展開",
+  "收起快捷栏": "收起快捷列",
+  "展开快捷栏": "展開快捷列",
 };
 
 export default messages;

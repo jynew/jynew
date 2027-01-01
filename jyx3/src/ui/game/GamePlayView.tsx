@@ -10,6 +10,8 @@ import {
   Eye,
   LockKeyhole,
   ChevronsRight,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { KeyHint, Back, Thumbstick } from './controls/Controls';
 import { useControls } from './controls/controlStore';
@@ -630,6 +632,24 @@ export const GamePlayView: React.FC = () => {
     };
   }, [pendingSaveLoadLabel, saveLoadSeq, readySceneKey, showLoadingCurtain]);
   const [browse, setBrowse] = useState(false);
+  const [worldMoreCollapsed, setWorldMoreCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('jyx3_world_more_collapsed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleWorldMore = () => {
+    setWorldMoreCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('jyx3_world_more_collapsed_v1', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
   const [battleDialog, setBattleDialog] = useState(false);
   const [sceneBanner, setSceneBanner] = useState<{
     key: string;
@@ -1423,40 +1443,60 @@ export const GamePlayView: React.FC = () => {
           <span className="world-mod-badge" aria-hidden="true">
             {`v${APP_META.version} · ${tMod(activeMod.meta.name)}${activeMod.meta.version ? ` v${activeMod.meta.version}` : ''}`}
           </span>
-          <aside className="world-more">
-            {mainHudExtra?.difficultyBadge && <span>{tMod(mainHudExtra.difficultyBadge)}</span>}
-            {mainHudExtra?.statusText && <span>{tMod(mainHudExtra.statusText)}</span>}
-            {extraHudLines.map((ln, i) =>
-              ln.actionApi ? (
-                <button
-                  key={`l${i}`}
-                  className="world-more-line"
-                  title={ln.hint ? tMod(ln.hint) : undefined}
-                  style={ln.color ? { color: ln.color } : undefined}
-                  onClick={() => void invokeCustomLuaApi(String(ln.actionApi), [])}
-                >
-                  {renderRichWuxiaText(tMod(ln.text), 88)}
-                </button>
-              ) : (
-                <span
-                  key={`l${i}`}
-                  title={ln.hint ? tMod(ln.hint) : undefined}
-                  style={ln.color ? { color: ln.color } : undefined}
-                >
-                  {renderRichWuxiaText(tMod(ln.text), 88)}
-                </span>
-              )
-            )}
-            {extraQuickBtns.map((btn) => (
-              <button key={btn.id} onClick={() => void invokeCustomLuaApi(btn.actionApi, [])}>
-                {tMod(btn.label)}
-                {(() => {
-                  const key = hotkeyForAction(modHotkeys, btn.actionApi, 'world', hotkeyOverrides);
-                  return key ? <KeyHint keyName={key} /> : null;
-                })()}
+          {(mainHudExtra?.difficultyBadge ||
+            mainHudExtra?.statusText ||
+            extraHudLines.length > 0 ||
+            extraQuickBtns.length > 0) && (
+            <aside className={'world-more' + (worldMoreCollapsed ? ' collapsed' : '')}>
+              <button
+                type="button"
+                className="world-more-toggle"
+                aria-expanded={!worldMoreCollapsed}
+                aria-label={worldMoreCollapsed ? tr('展开快捷栏') : tr('收起快捷栏')}
+                title={worldMoreCollapsed ? tr('展开快捷栏') : tr('收起快捷栏')}
+                onClick={toggleWorldMore}
+              >
+                {worldMoreCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+                <span>{worldMoreCollapsed ? tr('展开') : tr('收起')}</span>
               </button>
-            ))}
-          </aside>
+              {!worldMoreCollapsed && (
+                <div className="world-more-body">
+                  {mainHudExtra?.difficultyBadge && <span>{tMod(mainHudExtra.difficultyBadge)}</span>}
+                  {mainHudExtra?.statusText && <span>{tMod(mainHudExtra.statusText)}</span>}
+                  {extraHudLines.map((ln, i) =>
+                    ln.actionApi ? (
+                      <button
+                        key={`l${i}`}
+                        className="world-more-line"
+                        title={ln.hint ? tMod(ln.hint) : undefined}
+                        style={ln.color ? { color: ln.color } : undefined}
+                        onClick={() => void invokeCustomLuaApi(String(ln.actionApi), [])}
+                      >
+                        {renderRichWuxiaText(tMod(ln.text), 88)}
+                      </button>
+                    ) : (
+                      <span
+                        key={`l${i}`}
+                        title={ln.hint ? tMod(ln.hint) : undefined}
+                        style={ln.color ? { color: ln.color } : undefined}
+                      >
+                        {renderRichWuxiaText(tMod(ln.text), 88)}
+                      </span>
+                    )
+                  )}
+                  {extraQuickBtns.map((btn) => (
+                    <button key={btn.id} onClick={() => void invokeCustomLuaApi(btn.actionApi, [])}>
+                      {tMod(btn.label)}
+                      {(() => {
+                        const key = hotkeyForAction(modHotkeys, btn.actionApi, 'world', hotkeyOverrides);
+                        return key ? <KeyHint keyName={key} /> : null;
+                      })()}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </aside>
+          )}
           {currentScene.isWorldMap &&
             (runtime.flags['获得罗盘'] === 1 ||
               runtime.inventory.some((e) => e.itemId === '182' && e.count > 0)) && (

@@ -22,42 +22,93 @@ export function SheetAttrGrid({
   attrs,
   className,
   columns,
+  rowColumns,
 }: {
   attrs: RoleSheetAttr[];
   className: string;
   columns?: number;
+  rowColumns?: number[];
 }) {
   useLocale();
   const cols = Math.floor(Number(columns));
+  const fallbackCols = cols >= 1 && cols <= 8 ? cols : 0;
+  const cleanRows = Array.isArray(rowColumns)
+    ? rowColumns.map((n) => Math.floor(Number(n))).filter((n) => n >= 1 && n <= 8)
+    : [];
+
+  const renderCell = (a: RoleSheetAttr, i: number, rowMaxCols: number) =>
+    a.wide && !a.label && a.value == null ? (
+      <div key={i} className="role-sheet-gap" />
+    ) : (
+      <div
+        key={i}
+        data-wide={a.wide || undefined}
+        title={a.hint ? tMod(a.hint) : undefined}
+        style={
+          !a.wide && a.colSpan
+            ? {
+                gridColumn: `span ${Math.max(1, Math.min(rowMaxCols || 8, Math.floor(a.colSpan)))}`,
+              }
+            : undefined
+        }
+      >
+        <span style={a.labelColor ? { color: a.labelColor } : undefined}>{rich(a.label)}</span>
+        <b style={a.color ? { color: a.color } : undefined}>
+          {rich(a.value)}
+          {a.suffix != null && a.suffix !== '' && <small> {rich(a.suffix)}</small>}
+        </b>
+      </div>
+    );
+
+  if (cleanRows.length > 0) {
+    const groups: Array<{ cols: number; items: Array<{ a: RoleSheetAttr; i: number }> }> = [];
+    let cursor = 0;
+    let rowIdx = 0;
+    while (cursor < attrs.length) {
+      const rc =
+        rowIdx < cleanRows.length
+          ? cleanRows[rowIdx]
+          : fallbackCols || cleanRows[cleanRows.length - 1];
+      const items: Array<{ a: RoleSheetAttr; i: number }> = [];
+      let used = 0;
+      while (cursor < attrs.length) {
+        const a = attrs[cursor];
+        if (a.wide) {
+          if (items.length > 0) break;
+          items.push({ a, i: cursor++ });
+          break;
+        }
+        const span = a.colSpan ? Math.max(1, Math.min(rc, Math.floor(a.colSpan))) : 1;
+        if (items.length > 0 && used + span > rc) break;
+        items.push({ a, i: cursor++ });
+        used += span;
+        if (used >= rc) break;
+      }
+      groups.push({ cols: rc, items });
+      rowIdx++;
+    }
+    return (
+      <div className={className + ' role-sheet-attrs'} data-row-layout="">
+        {groups.map((g, gi) => (
+          <div
+            key={gi}
+            className="role-sheet-attr-row"
+            data-cols={g.cols}
+            style={{ gridTemplateColumns: `repeat(${g.cols}, minmax(0, 1fr))` }}
+          >
+            {g.items.map(({ a, i }) => renderCell(a, i, g.cols))}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div
       className={className + ' role-sheet-attrs'}
-      style={cols >= 1 && cols <= 8 ? { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` } : undefined}
+      style={fallbackCols ? { gridTemplateColumns: `repeat(${fallbackCols}, minmax(0, 1fr))` } : undefined}
     >
-      {attrs.map((a, i) =>
-        a.wide && !a.label && a.value == null ? (
-          <div key={i} className="role-sheet-gap" />
-        ) : (
-          <div
-            key={i}
-            data-wide={a.wide || undefined}
-            title={a.hint ? tMod(a.hint) : undefined}
-            style={
-              !a.wide && a.colSpan
-                ? {
-                    gridColumn: `span ${Math.max(1, Math.min(cols >= 1 && cols <= 8 ? cols : 8, Math.floor(a.colSpan)))}`,
-                  }
-                : undefined
-            }
-          >
-            <span style={a.labelColor ? { color: a.labelColor } : undefined}>{rich(a.label)}</span>
-            <b style={a.color ? { color: a.color } : undefined}>
-              {rich(a.value)}
-              {a.suffix != null && a.suffix !== '' && <small> {rich(a.suffix)}</small>}
-            </b>
-          </div>
-        )
-      )}
+      {attrs.map((a, i) => renderCell(a, i, fallbackCols || 8))}
     </div>
   );
 }
