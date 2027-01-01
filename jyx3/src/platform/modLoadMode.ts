@@ -6,9 +6,9 @@ import { isTauriRuntime } from './storage';
  * - `stream`: fetch the package and each file when the game needs it (web only);
  * - `full`: download the whole MOD into local storage first, then run it from there.
  *
- * Packaged apps (Tauri desktop, Android, iOS) always use `full`. On the web, mobile/touch
- * browsers default to `full` so entering scenes does not stall or drop models/textures, while
- * desktop browsers default to `stream`. Web players can switch freely in data source settings.
+ * Packaged apps (Tauri desktop, Android, iOS) always use `full`. On the web, both desktop and
+ * mobile browsers now default to `full` so scene transitions, portraits, and VFX load from local
+ * cache without mid-game pop-in or white textures. Web players can switch to `stream` in settings.
  */
 export type ModLoadMode = 'stream' | 'full';
 
@@ -37,8 +37,7 @@ export function canChooseModLoadMode(): boolean {
 }
 
 export function getDefaultModLoadMode(): ModLoadMode {
-  if (!canChooseModLoadMode()) return 'full';
-  return isMobileWebEnvironment() ? 'full' : 'stream';
+  return 'full';
 }
 
 export function readModLoadMode(): ModLoadMode {

@@ -35,6 +35,7 @@
     "migrate:lua-mod": "tsx scripts/migrate-lua-mod.ts",
     "import:jyx2": "tsx scripts/import-jyx2.ts",
     "export:jyx2-3d": "tsx scripts/export-jyx2-3d.ts",
+    "export:yilin-hd": "node scripts/export-yilin-hd.mjs",
     "export:motion": "tsx scripts/export-jyx2-motion.ts",
     "verify:motion": "tsx scripts/verify-jyx2-motion.ts",
     "tauri": "tauri",

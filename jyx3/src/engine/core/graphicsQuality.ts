@@ -51,8 +51,19 @@ export const GRAPHICS_PROFILES: Record<GraphicsQuality, GraphicsProfile> = {
 
 export function recommendedQuality(mobile: boolean, cores?: number, memoryGB?: number): GraphicsQuality {
   if ((memoryGB && memoryGB <= 2) || (cores && cores <= 2)) return 'low';
+  // Device Memory is rounded and often absent on WebKit. Avoid MSAA and
+  // real-time shadows on small phones even if their CPU has many cores.
+  if (mobile && ((!cores && !memoryGB) || (cores && cores <= 4) || (memoryGB && memoryGB <= 4))) return 'low';
+  if (cores && cores <= 4 && memoryGB && memoryGB <= 4) return 'low';
   if (mobile || (memoryGB && memoryGB <= 4) || (cores && cores <= 4)) return 'medium';
   return 'high';
+}
+
+// Some devices expose desktop CPU counts despite software WebGL. Classify
+// locally, after a context exists and before loading the first exploration map.
+export function limitedGpu(maxTextureSize: number, renderer = ''): boolean {
+  return (maxTextureSize > 0 && maxTextureSize <= 4096)
+    || /SwiftShader|llvmpipe|softpipe|Microsoft Basic Render Driver|\bWARP\b/i.test(renderer);
 }
 
 export function deviceQuality(): GraphicsQuality {
@@ -61,4 +72,39 @@ export function deviceQuality(): GraphicsQuality {
     || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent));
   return recommendedQuality(mobile, navigator.hardwareConcurrency,
     (navigator as Navigator & { deviceMemory?: number }).deviceMemory);
+}
+
+/**
+ * DRS handles short spikes first. Only step down after two consecutive
+ * overloaded windows. Keep that level for this session to avoid repeated
+ * shader compilation when crossing a room boundary.
+ */
+export class AdaptiveQuality {
+  private warmup = 1800;
+  private elapsed = 0;
+  private late = 0;
+  private frames = 0;
+  private overloaded = false;
+
+  sample(ms: number, quality: GraphicsQuality, mobile: boolean): GraphicsQuality {
+    if (quality === 'low' || !Number.isFinite(ms) || ms <= 0 || ms >= 1000) return quality;
+    // Repeated sub-4 FPS frames on a weak GPU still signal overload. Cap the
+    // contribution from a single hitch so it cannot consume a whole window.
+    ms = Math.min(ms, 250);
+    if (this.warmup > 0) {
+      this.warmup -= ms;
+      return quality;
+    }
+    this.elapsed += ms;
+    this.frames++;
+    if (ms > (mobile ? 28 : 21)) this.late++;
+    if (this.elapsed < 1500) return quality;
+    const struggling = this.late >= this.frames * .35;
+    const reduce = struggling && this.overloaded;
+    this.overloaded = struggling && !reduce;
+    this.frames = this.late = this.elapsed = 0;
+    if (!reduce) return quality;
+    this.warmup = 2500;
+    return GRAPHICS_LEVELS[GRAPHICS_LEVELS.indexOf(quality) - 1];
+  }
 }

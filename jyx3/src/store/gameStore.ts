@@ -760,6 +760,28 @@ let customApiLockDepth = 0;
 /** A story event started by `sdk.ui.runEvent` inside such an API call is running. */
 let apiInlineEventRunning = false;
 let preBattleBgm: string | null = null;
+let preBattleBgmPending = false;
+const saveSlotQueues = new Map<string, Promise<void>>();
+
+function capturePreBattleBgm(): void {
+  if (!preBattleBgmPending) {
+    preBattleBgm = audioEngine.getCurrentBgm();
+    preBattleBgmPending = true;
+  }
+}
+
+function restorePreBattleBgm(fallbackBgm: string): void {
+  if (!preBattleBgmPending) return;
+  const target = preBattleBgm ?? fallbackBgm;
+  preBattleBgm = null;
+  preBattleBgmPending = false;
+  audioEngine.playBgm(target);
+}
+
+function clearPreBattleBgmState(): void {
+  preBattleBgm = null;
+  preBattleBgmPending = false;
+}
 let nextCutsceneCmdId = 1;
 const cutsceneCmdResolvers = new Map<number, () => void>();
 const loadedBuiltinCache = new Map<string, ModPackage>();
@@ -1081,7 +1103,11 @@ function createModExtensionHostAdapter(
     getLogs: () => get().runtime?.questLog ?? [],
     toast: (msg, tone = 'info') => get().pushToast(msg, tone),
     autoSave: () => {
-      void get().saveToSlot('autosave', '自动存档');
+      void get()
+        .saveToSlot('autosave', '自动存档')
+        .catch((err) => {
+          console.warn('[save] autosave failed:', err);
+        });
     },
     teleport: (sceneId, opts) => {
       get().teleportToScene(sceneId, true, {
@@ -2583,6 +2609,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   restoreRuntimeSession: (mod, runtime, opts) => {
     clearBattleTimers();
     endStorySession();
+    clearPreBattleBgmState();
+    audioEngine.stopPreview();
     activeBattleSessionId++;
     battlePromiseResolver = null;
     battleVisualReadyResolver = null;
@@ -2705,6 +2733,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     releaseModLobby(get().activeMod, mod);
     clearBattleTimers();
     endStorySession();
+    clearPreBattleBgmState();
+    audioEngine.stopPreview();
+    audioEngine.stopVoice();
+    audioEngine.stopAmbient();
     activeBattleSessionId++;
     battlePromiseResolver = null;
     battleVisualReadyResolver = null;
@@ -2759,6 +2791,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     releaseModLobby(get().activeMod);
     clearBattleTimers();
     endStorySession();
+    clearPreBattleBgmState();
+    audioEngine.stopPreview();
+    audioEngine.stopVoice();
+    audioEngine.stopAmbient();
     activeBattleSessionId++;
     battlePromiseResolver = null;
     battleVisualReadyResolver = null;
@@ -3051,6 +3087,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const prevRuntime = get().runtime;
     clearBattleTimers();
     endStorySession();
+    clearPreBattleBgmState();
+    audioEngine.stopPreview();
     activeBattleSessionId++;
     battlePromiseResolver = null;
     battleVisualReadyResolver = null;
@@ -3154,6 +3192,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   exitToTitle: () => {
     clearBattleTimers();
     endStorySession();
+    clearPreBattleBgmState();
+    audioEngine.stopPreview();
     activeBattleSessionId++;
     battlePromiseResolver = null;
     battleVisualReadyResolver = null;
@@ -3197,6 +3237,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   returnToEditor: () => {
     clearBattleTimers();
     endStorySession();
+    clearPreBattleBgmState();
+    audioEngine.stopPreview();
     activeBattleSessionId++;
     battlePromiseResolver = null;
     audioEngine.stopVoice();
@@ -3934,13 +3976,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const { activeMod, runtime } = get();
           const bDef = activeMod.battles.find((b) => b.id === String(battleId));
           if (!bDef || !runtime) return false;
-          preBattleBgm = audioEngine.getCurrentBgm();
+          capturePreBattleBgm();
           const outcome = await initBattleSession(bDef, get, set);
           if (epoch !== storySessionEpoch) throw new StaleStorySessionError();
           const curScene = get().getCurrentScene();
           const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
-          audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
-          preBattleBgm = null;
+          restorePreBattleBgm(fallbackBgm);
           return outcome === 'victory';
         },
         tryDynamicBattle: async (cfg) => {
@@ -3978,13 +4019,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             rewardSilver: 0,
             rewardItems: [],
           };
-          preBattleBgm = audioEngine.getCurrentBgm();
+          capturePreBattleBgm();
           const outcome = await initBattleSession(dynBattle, get, set, cfg.playback);
           if (epoch !== storySessionEpoch) throw new StaleStorySessionError();
           const curScene = get().getCurrentScene();
           const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
-          audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
-          preBattleBgm = null;
+          restorePreBattleBgm(fallbackBgm);
           return outcome;
         },
         getRoleConfig: (roleId) => {
@@ -4004,7 +4044,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return it?.name ?? tr('物品{itemId}', { itemId });
         },
         autoSave: () => {
-          void get().saveToSlot('autosave', '自动存档');
+          void get()
+            .saveToSlot('autosave', '自动存档')
+            .catch((err) => {
+              console.warn('[save] autosave failed:', err);
+            });
         },
         playVideo: (path, opts) => playModVideo(path, opts),
         openPanel: (panelId, params) => get().openCustomPanel(panelId, params),
@@ -6203,7 +6247,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       modData: runtime.modData,
     };
     hooks?.emitHookSync('game.onSave', { slotId, label: save.label, save });
-    await saveGameSlot(applySaveTransform(transformSaveForWrite, save));
+    const queueKey = `${save.modId}:${slotId}`;
+    const prevWrite = saveSlotQueues.get(queueKey) ?? Promise.resolve();
+    const runWrite = prevWrite
+      .catch(() => {})
+      .then(() => saveGameSlot(applySaveTransform(transformSaveForWrite, save)));
+    saveSlotQueues.set(queueKey, runWrite);
+    try {
+      await runWrite;
+    } finally {
+      if (saveSlotQueues.get(queueKey) === runWrite) saveSlotQueues.delete(queueKey);
+    }
     const saves = await listSaveSlots();
     set({ saves });
     pushToast(tr('已保存至【{label}】', { label: tMod(save.label) }), 'success');
@@ -6251,6 +6305,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const save = claimStuckCompanionItems(migrateSaveSexes(applySaveTransform(transformSaveOnLoad, rawSave)));
     clearBattleTimers();
     endStorySession();
+    clearPreBattleBgmState();
+    audioEngine.stopPreview();
     activeBattleSessionId++;
     battlePromiseResolver = null;
     battleVisualReadyResolver = null;
@@ -7315,9 +7371,7 @@ async function initBattleSession(
       finish?.('retreated');
     };
   }
-  if (!preBattleBgm) {
-    preBattleBgm = audioEngine.getCurrentBgm();
-  }
+  capturePreBattleBgm();
   audioEngine.playBgm(battleDef.bgmId || '5');
   set({
     battle: bState,
@@ -8194,8 +8248,7 @@ function checkBattleResolution(
           pendingVisualReadyBattleKey = null;
           const curScene = get().getCurrentScene();
           const fallbackBgm = resolveFallbackBgm(get().activeMod, curScene);
-          audioEngine.playBgm(preBattleBgm ?? fallbackBgm);
-          preBattleBgm = null;
+          restorePreBattleBgm(fallbackBgm);
           set({
             battleResultSummary: null,
             battle: null,

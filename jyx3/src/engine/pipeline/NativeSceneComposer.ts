@@ -40,11 +40,12 @@ import {
   findOceanSurface,
   NativeWaterSystem,
 } from './NativeWaterSystem';
+import { isYilinInn, readYilinTiles, yilinDetailUrl } from './YilinInn';
 import { addLandscapeDetails } from './LandscapeDetails';
 import { finishCaveCutaway } from './CaveCutaway';
 import { addTerrainBorder } from './TerrainBorder';
 import { attachShoreline } from './Shoreline';
-import { detailedWorldTerrain, loadWorldTerrain } from './WorldTerrain';
+import { detailedWorldTerrain, loadWorldTerrain, tileWorldTerrain } from './WorldTerrain';
 import { addWorldLandmarks, worldPlaces } from './WorldLandmarks';
 import { createPropMesh } from './WuxiaPrefabs';
 import {
@@ -519,18 +520,30 @@ export function optimizeStaticSceneBatches(
   glbRoot: THREE.Object3D,
   protectedSet: Set<THREE.Object3D>,
   batchParent: THREE.Group,
-  chunkSize = 42
+  chunkSize = 42,
+  batchParents = false
 ): { batchedDrawGroups: number; instancedCount: number; mergedCount: number } {
   glbRoot.updateMatrixWorld(true);
   const candidates: THREE.Mesh[] = [];
+  const meshParents = new Set<THREE.Mesh>();
+  const hideSource = (mesh: THREE.Mesh) => {
+    // A visibility flag would also hide the children (wall trim, shutters).
+    // Layer masks only affect the source draw, not child traversal.
+    if (meshParents.has(mesh)) {
+      mesh.userData._jyx3BatchedParentMask = mesh.layers.mask;
+      mesh.layers.disableAll();
+    } else {
+      mesh.visible = false;
+    }
+  };
 
   glbRoot.traverse((obj) => {
     if (protectedSet.has(obj)) return;
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh || !isVisibleInHierarchy(mesh, glbRoot) || !mesh.geometry || Array.isArray(mesh.material)) return;
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) return;
-    // Never batch/hide a parent Mesh that owns visible child meshes (e.g. Wall_24 owning Cube/Window children);
-    // Three.js hides the entire subtree, causing wall/window gaps when children fall into a different spatial chunk.
+    // Keep structural parents intact unless the scene opts into per-mesh layer masking.
+    // Setting visible=false here would hide windows in a different spatial chunk.
     if (mesh.children.length > 0) {
       let hasChildMesh = false;
       mesh.traverse((child) => {
@@ -538,7 +551,10 @@ export function optimizeStaticSceneBatches(
           hasChildMesh = true;
         }
       });
-      if (hasChildMesh) return;
+      if (hasChildMesh) {
+        if (!batchParents) return;
+        meshParents.add(mesh);
+      }
     }
     if (mesh.matrixWorld.determinant() <= 0) return;
     if (
@@ -623,7 +639,7 @@ export function optimizeStaticSceneBatches(
     }
     for (let i = 0; i < b.meshes.length; i++) {
       inst.setMatrixAt(i, b.meshes[i].matrixWorld);
-      b.meshes[i].visible = false;
+      hideSource(b.meshes[i]);
       handled.add(b.meshes[i]);
     }
     inst.instanceMatrix.needsUpdate = true;
@@ -686,7 +702,7 @@ export function optimizeStaticSceneBatches(
         mesh.receiveShadow = sourceMeshes[0].receiveShadow;
         if (sourceMeshes[0].userData?.isNonWalkableSurface) mesh.userData.isNonWalkableSurface = true;
         batchGroup.add(mesh);
-        for (const s of sourceMeshes) s.visible = false;
+        for (const s of sourceMeshes) hideSource(s);
         mergedCount += sourceMeshes.length;
       }
       geosToMerge.length = 0;
@@ -1452,14 +1468,21 @@ export async function composeNativeScene(
   let unregisterLiveSource: (() => void) | null = null;
 
   const preset = THEME_PRESETS[sceneDef.theme] ?? THEME_PRESETS.village;
+  const originalInn = !opts.isEditor && isYilinInn(sceneDef);
 
   if (sceneDef.sceneGltfUrl) {
     const naturalWorld = sceneDef.isWorldMap;
+    const baseUrl = sceneDef.sceneGltfUrl;
+    const detailUrl = yilinDetailUrl(sceneDef, quality, opts.isEditor);
     const [gltf, loadedMeta, heights] = await Promise.all([
-      loadSceneGlb(sceneDef.sceneGltfUrl),
+      detailUrl
+        ? loadSceneGlb(detailUrl, { optional: true }).catch(() => loadSceneGlb(baseUrl))
+        : loadSceneGlb(baseUrl),
       sceneDef.sceneMetaUrl ? fetchSceneMeta(sceneDef.sceneMetaUrl).catch(() => null) : Promise.resolve(null),
       naturalWorld ? loadWorldTerrain(sceneDef.sceneGltfUrl) : null,
     ]);
+    const detailTiles = detailUrl && loadedMeta?.terrainSplat && !opts.isCancelled()
+      ? await readYilinTiles(gltf, loadedMeta.terrainSplat).catch(() => undefined) : undefined;
     if (opts.isCancelled()) {
       disposeObjectSubtree(gltf.scene);
       return null;
@@ -1503,6 +1526,7 @@ export async function composeNativeScene(
     markShadowOnlySubtrees(glbRoot, nodesByPath, sceneDef.shadowOnlyNodePaths);
 
     applyNativeWuxiaMaterials(glbRoot, {
+      surfaceDetail: originalInn,
       defaultShader: 'static',
       viewTarget: opts.isEditor ? undefined : matAnims.viewTarget,
       cutoutWeight: opts.isEditor ? undefined : matAnims.cutoutWeight,
@@ -1597,7 +1621,7 @@ export async function composeNativeScene(
     const places = naturalWorld && useOriginalTerrain && meta ? worldPlaces(glbRoot, meta) : null;
     if (terrainMesh && terrainMeshes.length === 1 && meta?.terrainSplat) {
       upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, sceneDef.isWorldMap,
-        useOriginalTerrain && (!sceneDef.isWorldMap || places) ? glbRoot : undefined, protectedSet);
+        useOriginalTerrain && (!sceneDef.isWorldMap || places) ? glbRoot : undefined, protectedSet, detailTiles);
     }
     if (terrainMesh && sceneDef.isWorldMap) {
       const ocean = findOceanSurface(glbRoot, terrainMesh);
@@ -1642,7 +1666,7 @@ export async function composeNativeScene(
         addLandscapeDetails(glbRoot, root, protectedSet, originalTerrain, matAnims);
       }
       worldTreeColliders = markTreeMeshesAndCollectColliders(glbRoot, Boolean(sceneDef.isWorldMap));
-      optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24);
+      optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24, originalInn);
     } else {
       worldTreeColliders = markTreeMeshesAndCollectColliders(glbRoot, Boolean(sceneDef.isWorldMap));
       // In editor mode, batch billboard trees (parented under TerrainTrees so toggling TerrainTrees
@@ -1777,6 +1801,11 @@ export async function composeNativeScene(
   }
   root.add(paintedWaterSystem.group);
 
+  // Bake the complete surface first. Culling changes only the submitted
+  // terrain indices. Picking continues to see the entire original grid.
+  if (originalInn && terrainMesh && baseTerrainGrid) {
+    tileWorldTerrain(terrainMesh, null);
+  }
   const groundFoliageMaterials = collectGroundFoliageMaterials(root);
 
   return {

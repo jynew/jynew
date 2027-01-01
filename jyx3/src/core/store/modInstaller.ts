@@ -310,7 +310,11 @@ export async function installOrUpdateMod(opts: InstallModOptions): Promise<Insta
         validators = { etag: reuse.etag, lastModified: reuse.lastModified };
       }
     } else if (resp.status === 404 || resp.status === 410) {
-      if (!optionalProbePaths.has(asset.localPath) && !/\.terrain-v1\.bin$/i.test(asset.localPath)) {
+      if (
+        !asset.optional &&
+        !optionalProbePaths.has(asset.localPath) &&
+        !/\.terrain-v1\.bin$/i.test(asset.localPath)
+      ) {
         missingFiles.push(asset.localPath);
       }
       return;
@@ -331,11 +335,11 @@ export async function installOrUpdateMod(opts: InstallModOptions): Promise<Insta
     if (/\.gltf$/i.test(asset.localPath)) {
       enqueueDeps(planGltfDependencies(await blob.text(), asset.url, asset.localPath));
     } else if (/\.meta\.json$/i.test(asset.localPath)) {
-      enqueueDeps(planSceneMetaDependencies(await blob.text(), asset.url, asset.localPath));
+      enqueueDeps(planSceneMetaDependencies(await blob.text(), asset.url, asset.localPath, baseUrl));
     } else if (/(?:^|\/)vfx-catalog\.json$/i.test(asset.localPath)) {
-      enqueueDeps(planVfxCatalogDependencies(await blob.text(), asset.url, asset.localPath));
+      enqueueDeps(planVfxCatalogDependencies(await blob.text(), asset.url, asset.localPath, baseUrl));
     } else if (/(?:^|\/)weapon-catalog\.json$/i.test(asset.localPath)) {
-      enqueueDeps(planWeaponCatalogDependencies(await blob.text(), asset.url, asset.localPath));
+      enqueueDeps(planWeaponCatalogDependencies(await blob.text(), asset.url, asset.localPath, baseUrl));
     } else if (/\.glb$/i.test(asset.localPath)) {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       enqueueDeps(planGlbDependencies(bytes, asset.url, asset.localPath));

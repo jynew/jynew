@@ -105,14 +105,31 @@ const gradeScene = /* glsl */ `
   void main() {
     vec4 surface = texture2D(tScene, vUv);
     vec3 c = max(surface.rgb, vec3(0.));
-    #if AO_SAMPLES > 0
-      vec3 across = texture2D(tScene, vUv + vec2(uPixel.x, 0.)).rgb
-                  + texture2D(tScene, vUv - vec2(uPixel.x, 0.)).rgb;
-      vec3 along = texture2D(tScene, vUv + vec2(0., uPixel.y)).rgb
-                 + texture2D(tScene, vUv - vec2(0., uPixel.y)).rgb;
+    #if AO_SAMPLES > 0 || defined(EDGE_RESOLVE)
+      vec3 e = texture2D(tScene, vUv + vec2(uPixel.x, 0.)).rgb;
+      vec3 w = texture2D(tScene, vUv - vec2(uPixel.x, 0.)).rgb;
+      vec3 n = texture2D(tScene, vUv + vec2(0., uPixel.y)).rgb;
+      vec3 s = texture2D(tScene, vUv - vec2(0., uPixel.y)).rgb;
+      float edge = 0.;
+      #ifdef EDGE_RESOLVE
+        // Reuse the sharpen neighbourhood. Filter along high-contrast staircase
+        // edges in the existing resolve pass, preserving flat strokes and grain.
+        const vec3 y = vec3(.2126, .7152, .0722);
+        vec2 gradient = vec2(dot(e - w, y), dot(n - s, y));
+        float contrast = length(gradient);
+        edge = smoothstep(.09, .28, contrast / (.23 + dot(c, y)));
+        if (edge > 0.) {
+          vec2 tangent = vec2(-gradient.y, gradient.x) * uPixel * (.72 / contrast);
+          vec3 a = texture2D(tScene, vUv - tangent).rgb;
+          vec3 b = texture2D(tScene, vUv + tangent).rgb;
+          c = mix(c, (a + b) * .5, .42 * edge);
+        }
+      #endif
       // Limit edge contrast to local albedo so outlines and white snow do not ring.
       vec3 bound = min(c * .22, vec3(.055));
-      c += uSharpness * clamp(c - .25 * (across + along), -bound, bound);
+      c += uSharpness * (1. - .75 * edge) * clamp(c - .25 * (e + w + n + s), -bound, bound);
+    #endif
+    #if AO_SAMPLES > 0
       c = illuminate(c, eyeDepth(vUv), surface.a);
     #endif
     #if CONTACT_SAMPLES > 0
@@ -180,6 +197,8 @@ export class PostProcessingPipeline {
   });
   private quality?: GraphicsQuality;
   private bloomStrength = 0.14;
+  private edgeResolve = false;
+  private sharpness = 0;
   private readonly unsubResize: () => void;
   private readonly unsubContextRestored: () => void;
 
@@ -232,6 +251,8 @@ export class PostProcessingPipeline {
     this.ambient.defines = { AO_SAMPLES: occlusionSamples, SHAFT_STEPS: profile.shaftSteps };
     this.ambient.needsUpdate = true;
     this.grade.defines = { ...this.ambient.defines, CONTACT_SAMPLES: profile.contactSamples, ...(hdr ? { BLOOM: 1 } : {}) };
+    this.setEdgeResolve(this.edgeResolve);
+    this.grade.uniforms.uSharpness.value = samples > 0 ? this.sharpness : 0;
     this.grade.needsUpdate = true;
     this.grade.uniforms.tScene.value = this.sceneTarget.texture;
     this.grade.uniforms.tDepth.value = depthTexture;
@@ -239,6 +260,15 @@ export class PostProcessingPipeline {
     this.grade.uniforms.tHalo.value = this.haloTarget?.texture ?? null;
     this.grade.uniforms.tAmbient.value = this.ambientTarget?.texture ?? null;
     this.resize();
+  }
+
+  public setEdgeResolve(requested: boolean): void {
+    this.edgeResolve = requested;
+    const enabled = requested && this.quality !== 'low';
+    if (enabled === !!this.grade.defines.EDGE_RESOLVE) return;
+    if (enabled) this.grade.defines.EDGE_RESOLVE = 1;
+    else delete this.grade.defines.EDGE_RESOLVE;
+    this.grade.needsUpdate = true;
   }
 
   public get samples(): number {
@@ -263,6 +293,7 @@ export class PostProcessingPipeline {
     u.uShafts.value = settings.lightShafts * Math.min(1.25, sun.intensity / 1.35);
     // Without MSAA (e.g. mobile medium quality), unsharp masking amplifies sub-pixel alpha-cutout
     // foliage shimmer; attenuate sharpening cleanly when samples === 0.
+    this.sharpness = settings.sharpness;
     u.uSharpness.value = this.sceneTarget.samples > 0 ? settings.sharpness : 0;
     u.uAir.value = settings.aerialPerspective;
     u.uAirTint.value.copy(airTint);
@@ -288,6 +319,27 @@ export class PostProcessingPipeline {
       this.grade.uniforms.uAmbientPixel.value.set(1 / this.ambientTarget.width, 1 / this.ambientTarget.height);
     }
     this.grade.uniforms.uPixel.value.set(1 / w, 1 / h);
+  }
+
+  /** Compile visible passes against the same offscreen format they will draw
+   * into. This lets the driver link programs in parallel before the first draw. */
+  public compileVisible(): void {
+    const { renderer, scene, camera } = this.core;
+    const previous = renderer.getRenderTarget();
+    // WebGLRenderer.compile normally visits hidden objects too. Feed it a
+    // filtered traversal without detaching, cloning or mutating live nodes.
+    const drawList = new THREE.Group();
+    drawList.traverse = visit => scene.traverseVisible(obj => {
+      if (!camera.layers.test(obj.layers)) return;
+      const mat = (obj as THREE.Mesh).material;
+      if (Array.isArray(mat) ? mat.some(m => m.visible) : mat?.visible) visit(obj);
+    });
+    try {
+      renderer.setRenderTarget(this.sceneTarget);
+      renderer.compile(drawList, camera, scene);
+    } finally {
+      renderer.setRenderTarget(previous);
+    }
   }
 
   public render(): void {

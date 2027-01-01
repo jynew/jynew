@@ -369,8 +369,10 @@ describe('MOD load mode', () => {
   beforeEach(() => vi.stubGlobal('localStorage', memoryStorage()));
   afterEach(() => vi.unstubAllGlobals());
 
-  it('defaults to streaming on the web and remembers the choice', () => {
+  it('defaults to full download on the web and remembers the choice', () => {
     expect(canChooseModLoadMode()).toBe(true);
+    expect(readModLoadMode()).toBe('full');
+    writeModLoadMode('stream');
     expect(readModLoadMode()).toBe('stream');
     writeModLoadMode('full');
     expect(readModLoadMode()).toBe('full');

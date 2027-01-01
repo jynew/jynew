@@ -4,13 +4,21 @@ import { getInstalledRouteKey, setInstalledModAssetRoute } from '../assets/remot
 import { getModInstallStorage } from './modInstallStore';
 
 const EAGER_BLOB_MAX_BYTES = 512 * 1024;
+const EAGER_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+const EAGER_UI_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif|json|woff2?|ttf|otf)$/i;
 const EAGER_READ_BATCH = 16;
+
+function shouldMaterializeEagerly(file: { path: string; sizeBytes: number }): boolean {
+  if (/\.gltf$/i.test(file.path)) return true;
+  if (file.sizeBytes <= EAGER_BLOB_MAX_BYTES) return true;
+  return EAGER_UI_EXT_RE.test(file.path) && file.sizeBytes <= EAGER_IMAGE_MAX_BYTES;
+}
 
 /**
  * Makes a downloaded MOD's files available to the game without pulling hundreds of MB into mobile RAM:
- * - Small files (<= 512 KB: portraits, icons, UI, VFX textures, JSONs) and `.gltf` files are eagerly
- *   turned into `blob:` URLs in bounded batches so sync resolvers stay instant.
- * - Heavy binary files (> 512 KB non-`.gltf`, e.g. scene GLBs / MP4s / BGM) are materialized on demand
+ * - Small files (<= 512 KB), UI/image/font/JSON files (<= 4 MB: portraits, icons, CGs, panels, covers),
+ *   and `.gltf` files are eagerly turned into `blob:` URLs so UI resolves synchronously with zero flash.
+ * - Heavy binary files (`.glb`, `.mp4`, `.mp3` > 512 KB; huge images > 4 MB) are materialized on demand
  *   via a bounded LRU `lazyLoader`.
  */
 export async function activateInstalledModAssets(record: InstalledModRecord): Promise<void> {
@@ -19,11 +27,9 @@ export async function activateInstalledModAssets(record: InstalledModRecord): Pr
   const storage = getModInstallStorage();
   const urls = new Map<string, string>();
   const gltfBlobs = new Map<string, Blob>();
-  const eagerFiles = record.files.filter(
-    (f) => f.sizeBytes <= EAGER_BLOB_MAX_BYTES || /\.gltf$/i.test(f.path)
-  );
+  const eagerFiles = record.files.filter(shouldMaterializeEagerly);
   const lazyPathSet = new Set(
-    record.files.filter((f) => f.sizeBytes > EAGER_BLOB_MAX_BYTES && !/\.gltf$/i.test(f.path)).map((f) => f.path)
+    record.files.filter((f) => !shouldMaterializeEagerly(f)).map((f) => f.path)
   );
 
   for (let i = 0; i < eagerFiles.length; i += EAGER_READ_BATCH) {

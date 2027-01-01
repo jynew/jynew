@@ -6,6 +6,7 @@ import {
   resolveModAssetUrlSync,
 } from '../../assets/assetResolver';
 import { withBasePath } from '../../platform/basePath';
+import { trackPendingAsset } from '../core/AssetCache';
 
 const DEFAULT_SMOKE_TEXTURE = '/assets/jyx2-3d/vfx/textures/cfx3_t_smokepuff_aff991.webp';
 
@@ -744,33 +745,35 @@ export class SceneVfxSystem {
 
   private loadTextureAsync(handle: EmitterHandle, rawUrl: string): void {
     if (typeof Image === 'undefined') return;
-    void (async () => {
-      try {
-        const sync = resolveModAssetUrlSync(rawUrl);
-        const resolved = isLocalModAssetPath(sync) ? await resolveModAssetUrlAsync(rawUrl) : sync;
-        const url = withBasePath(resolved);
-        if (this.disposed || handle.disposed) return;
-        const img = await new Promise<HTMLImageElement | null>((resolve) => {
-          const im = new Image();
-          im.crossOrigin = 'anonymous';
-          im.onload = () => resolve(im);
-          im.onerror = () => resolve(null);
-          im.src = url;
-        });
-        if (this.disposed || handle.disposed || !img || img.naturalWidth === 0) return;
-        const tex = new THREE.Texture(img);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.needsUpdate = true;
-        handle.tex = tex;
-        handle.ownedTex = true;
-        handle.mat.uniforms.uMaskMode.value = inspectMaskMode(img);
-        handle.mat.uniforms.uMap.value = tex;
-        handle.mat.uniforms.uHasMap.value = 1.0;
-        handle.mat.needsUpdate = true;
-      } catch {
-        // Leave soft radial fallback if offline/test environment cannot load texture.
-      }
-    })();
+    trackPendingAsset(
+      (async () => {
+        try {
+          const sync = resolveModAssetUrlSync(rawUrl);
+          const resolved = isLocalModAssetPath(sync) ? await resolveModAssetUrlAsync(rawUrl) : sync;
+          const url = withBasePath(resolved);
+          if (this.disposed || handle.disposed) return;
+          const img = await new Promise<HTMLImageElement | null>((resolve) => {
+            const im = new Image();
+            im.crossOrigin = 'anonymous';
+            im.onload = () => resolve(im);
+            im.onerror = () => resolve(null);
+            im.src = url;
+          });
+          if (this.disposed || handle.disposed || !img || img.naturalWidth === 0) return;
+          const tex = new THREE.Texture(img);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.needsUpdate = true;
+          handle.tex = tex;
+          handle.ownedTex = true;
+          handle.mat.uniforms.uMaskMode.value = inspectMaskMode(img);
+          handle.mat.uniforms.uMap.value = tex;
+          handle.mat.uniforms.uHasMap.value = 1.0;
+          handle.mat.needsUpdate = true;
+        } catch {
+          // Leave soft radial fallback if offline/test environment cannot load texture.
+        }
+      })()
+    );
   }
 
   private updateEmitter(handle: EmitterHandle, dt: number, camera: THREE.Camera | null): void {

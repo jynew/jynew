@@ -82,11 +82,45 @@ import {
   builtinOfflineManifestUrl,
   canUseWebOfflineCopies,
   deleteWebOfflineCopy,
+  ensureWebOfflineUrlsCached,
   installWebOfflineCopy,
   listWebOfflineCopies,
   sharedOfflineManifestUrl,
   syncWebOfflineServing,
 } from '../platform/webOfflineCopies';
+
+function collectSiteAssetPathsFromMod(mod: ModPackage): string[] {
+  const out = new Set<string>();
+  const add = (raw?: string) => {
+    if (!raw || typeof raw !== 'string') return;
+    const clean = raw.trim().split('#')[0];
+    if (!clean.startsWith('/assets/')) return;
+    out.add(clean);
+    if (/\/scenes\/.+\.glb(?:\?.*)?$/i.test(clean)) {
+      const base = clean.split('?')[0].replace(/\.glb$/i, '');
+      out.add(`${base}.meta.json`);
+      out.add(`${base}.terrain-v1.bin`);
+    }
+  };
+  for (const sc of mod.scenes ?? []) {
+    add(sc.sceneGltfUrl);
+    add(sc.sceneMetaUrl);
+    if (sc.variants) {
+      for (const v of Object.values(sc.variants)) {
+        add(v?.sceneGltfUrl);
+        add(v?.sceneMetaUrl);
+      }
+    }
+  }
+  for (const bt of mod.battles ?? []) {
+    add(bt.battleSceneGltfUrl);
+    add(bt.battleSceneMetaUrl);
+  }
+  for (const ch of mod.characters ?? []) {
+    add(ch.gltfUrl);
+  }
+  return Array.from(out);
+}
 
 /** What the store UI shows about a MOD downloaded in full load mode. */
 export interface InstalledModSummary {
@@ -614,7 +648,11 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   },
 
   initSources: async (customMods) => {
-    void syncWebOfflineServing(get().loadMode);
+    const initialMode = get().loadMode;
+    await syncWebOfflineServing(initialMode).catch(() => {});
+    if (initialMode === 'full') {
+      void requestPersistentModStorage();
+    }
     const persisted = await loadPersistedWorkspaceState();
     const rawSavedConfigs =
       persisted.userSources.length > 0 ? persisted.userSources : listModSources();
@@ -1696,6 +1734,16 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       }
     }
 
+    const prefetchExtraSiteAssets = async (pkg: ModPackage): Promise<ModPackage> => {
+      if (forPlay && item.sourceKind !== 'builtin' && get().loadMode === 'full' && canUseWebOfflineCopies()) {
+        const extraPaths = collectSiteAssetPathsFromMod(pkg);
+        if (extraPaths.length > 0) {
+          await ensureWebOfflineUrlsCached(extraPaths);
+        }
+      }
+      return pkg;
+    };
+
     if (willDownloadRemote) {
       const installKey = installKeyFor(item.sourceId, item.entry.id);
       let pending = installsInFlight.get(installKey);
@@ -1732,14 +1780,14 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       const record = await pending;
       void get().refreshInstalledMods();
       await activateInstalledModAssets(record);
-      return record.package;
+      return prefetchExtraSiteAssets(record.package);
     }
     if (item.sourceKind === 'steam-workshop') {
       if (item.entry.projectPath && isPlayableWorkshopEntry(item.entry)) {
         const loaded = await readModPackageFromLocalEntry(item.entry, { forPlay });
         const rw = rewriteModAssetUrls(loaded.mod, item.entry.assetBaseUrl);
         resolvedPkgCache.set(cacheKey, rw);
-        return rw;
+        return prefetchExtraSiteAssets(rw);
       }
       if (item.entry.steamWorkshop?.compatibility === 'legacy-jyx2') {
         throw new Error(
@@ -1757,16 +1805,16 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       const loaded = await readModPackageFromLocalEntry(item.entry, { forPlay });
       const rw = rewriteModAssetUrls(loaded.mod, item.entry.assetBaseUrl);
       resolvedPkgCache.set(cacheKey, rw);
-      return rw;
+      return prefetchExtraSiteAssets(rw);
     }
     const streamSourceUrl = downloadable
       ? get().sources.find((st) => st.config.id === item.sourceId)?.config.url
       : undefined;
-    const withStreamRoute = (pkg: ModPackage): ModPackage => {
+    const withStreamRoute = async (pkg: ModPackage): Promise<ModPackage> => {
       if (forPlay && downloadable) {
         setStreamModAssetRoute(pkg.meta.id, resolveEntryAssetBase(item.entry, streamSourceUrl));
       }
-      return pkg;
+      return prefetchExtraSiteAssets(pkg);
     };
     if (item.entry.inlinePackage) {
       const rw = rewriteModAssetUrls(item.entry.inlinePackage, item.entry.assetBaseUrl);

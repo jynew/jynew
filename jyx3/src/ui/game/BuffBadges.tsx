@@ -1,5 +1,5 @@
 import React from 'react';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { useResolvedAsset } from '../../assets/assetResolver';
 import {
   fillBuffText,
   isEmptyBuffText,
@@ -17,7 +17,7 @@ const isImageIcon = (icon: string | undefined): icon is string => Boolean(icon &
 /** The square icon of a buff: its image, its glyph, or the first character of its name. */
 export function BuffIcon({ badge }: { badge: BuffBadge }) {
   const image = isImageIcon(badge.icon) ? badge.icon : undefined;
-  const url = useResolvedAssetUrl(image);
+  const { url, pending } = useResolvedAsset(image);
   const glyph = image ? '' : badge.icon ? badge.icon.slice(0, 2) : Array.from(tMod(badge.name))[0] ?? '';
   const showStackBadge = badge.showStacks !== false && badge.stacks > 1;
   // Plain spans with own class names: the health-bar flag styles its <i>, <b>, <em> and direct <span>s.
@@ -26,7 +26,7 @@ export function BuffIcon({ badge }: { badge: BuffBadge }) {
       className={'buff-icon ' + badge.kind}
       style={badge.color ? ({ '--buff-color': badge.color } as React.CSSProperties) : undefined}
     >
-      {url ? <img src={url} alt="" draggable={false} /> : glyph}
+      {!pending && url ? <img src={url} alt="" draggable={false} /> : glyph}
       {showStackBadge && <span className="buff-stack">{badge.stacks}</span>}
     </span>
   );

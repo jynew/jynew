@@ -9,7 +9,7 @@ import { SaveSheet } from './SaveSheet';
 import { useNewV1Saves, V1ImportSheet } from './V1ImportSheet';
 import { Confirm, Sheet, Meter, Portrait, sampleId } from './Ink';
 import './title.css';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { useResolvedAsset } from '../../assets/assetResolver';
 import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import {
@@ -161,7 +161,9 @@ export const TitleScreen: React.FC = () => {
   }, [subView]);
 
   const handleStartGame = () => {
-    wakeAudio();
+    // Only unlock audio context & set music bank — do NOT re-play title BGM right before startNewGame switches to scene BGM.
+    audioEngine.setMusicPrefix(resolveModMusicPrefix(activeMod));
+    audioEngine.resumeIfNeeded();
     const trimmed = customName.trim();
     const finalName =
       !trimmed || !userEditedNameRef.current || trimmed === localizedDefaultName
@@ -289,10 +291,10 @@ export const TitleScreen: React.FC = () => {
   ).map((a) => ({ ...a, value: Number(roleValues[a.key]) || 0 }));
   const rollExtraLines = rollExtra?.extraLines ? toLuaArray<string>(rollExtra.extraLines) : [];
 
-  const resolvedLogoUrl = useResolvedAssetUrl(activeMod.jyx2Meta?.titleLogoUrl);
-  const resolvedBgUrl = useResolvedAssetUrl(activeMod.jyx2Meta?.titleBgUrl);
-  const logoUrl = resolvedLogoUrl || resolveImageAssetUrl(activeMod.jyx2Meta?.titleLogoUrl);
-  const bgUrl = resolvedBgUrl || resolveImageAssetUrl(activeMod.jyx2Meta?.titleBgUrl);
+  const logoAsset = useResolvedAsset(activeMod.jyx2Meta?.titleLogoUrl);
+  const bgAsset = useResolvedAsset(activeMod.jyx2Meta?.titleBgUrl);
+  const logoUrl = logoAsset.pending ? undefined : (logoAsset.url || resolveImageAssetUrl(activeMod.jyx2Meta?.titleLogoUrl));
+  const bgUrl = bgAsset.pending ? undefined : (bgAsset.url || resolveImageAssetUrl(activeMod.jyx2Meta?.titleBgUrl));
 
   const versionBanner: VersionBannerExtension | null = modExtensionRuntime?.hasHook(
     'ui.getVersionBanner'

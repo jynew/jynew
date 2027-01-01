@@ -170,6 +170,14 @@ export const App: React.FC = () => {
     void ensureAppBooted();
   }, []);
 
+  // Pre-warm the GamePlayView JS chunk while sitting on the Title Screen so entering gameplay
+  // never flashes "正在载入游戏引擎…" after resources are already cached.
+  useEffect(() => {
+    if (appMode === 'title') {
+      void import('./ui/game/GamePlayView').catch(() => {});
+    }
+  }, [appMode]);
+
   // Apply optional per-MOD custom UI font (`mod.meta.uiFontUrl`) only while on Title / Playing screens.
   const activeUiFontUrl =
     appMode === 'title' || appMode === 'playing' ? activeMod?.meta?.uiFontUrl?.trim() || '' : '';

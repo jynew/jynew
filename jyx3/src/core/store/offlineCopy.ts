@@ -31,6 +31,8 @@ export interface OfflineCopyManifest {
   totalBytes: number;
   /** `[site-relative path, size in bytes, content hash]` */
   files: Array<[string, number, string]>;
+  /** Optional device/locale filter key so changing filter criteria triggers backfill. */
+  filterKey?: string;
 }
 
 export interface OfflineCopySummary {
@@ -63,7 +65,42 @@ export interface InstallOfflineCopyOptions {
   onProgress?: (p: ModInstallProgress) => void;
   /** Optional filter to skip non-essential files (e.g. inactive locales or desktop editor chunks on mobile). */
   skipFile?: (relPath: string) => boolean;
+  /** Optional key identifying the active `skipFile` policy (locale/device). */
+  filterKey?: string;
   now?: () => Date;
+}
+
+/**
+ * Ensures arbitrary site-hosted URLs (e.g. built-in `/assets/jyx2-3d/...` referenced by a remote
+ * or locally imported MOD) are present in the offline asset cache so scene switches never stream.
+ */
+export async function ensureOfflineUrlsCached(
+  urls: readonly string[],
+  deps: OfflineCopyDeps
+): Promise<void> {
+  if (!urls.length) return;
+  const cache = await deps.caches.open(OFFLINE_COPY_CACHE);
+  const unique = [...new Set(urls.filter((u) => /^https?:\/\//i.test(u)))];
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < unique.length) {
+      const url = unique[cursor++];
+      try {
+        if (await cache.match(url)) continue;
+        const r = await fetchWithRetry(
+          networkOnlyUrl(url),
+          { cache: 'no-cache' },
+          { retries: 2, timeoutMs: 30_000, baseDelayMs: 200, fetchImpl: deps.fetch }
+        );
+        if (r.ok) {
+          await cache.put(url, r);
+        }
+      } catch {
+        // best-effort prefetch
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, unique.length) }, worker));
 }
 
 export function networkOnlyUrl(url: string): string {
@@ -232,7 +269,8 @@ export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promi
         };
   const siteBase = siteBaseOf(manifestUrl);
 
-  if (prev && prev.manifest.buildId === next.buildId) {
+  const filterKey = opts.filterKey;
+  if (prev && prev.manifest.buildId === next.buildId && (!filterKey || prev.manifest.filterKey === filterKey)) {
     return { status: 'up-to-date', summary: summarize(manifestUrl, prev.manifest, prev.installedAt) };
   }
 
@@ -304,9 +342,10 @@ export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promi
     if (r) await cache.put(url, r);
   }
   const installedAt = now().toISOString();
+  const committedManifest = filterKey ? { ...next, filterKey } : next;
   await cache.put(
     manifestUrl,
-    new Response(JSON.stringify(next), {
+    new Response(JSON.stringify(committedManifest), {
       headers: { 'content-type': 'application/json', [INSTALLED_AT_HEADER]: installedAt },
     })
   );

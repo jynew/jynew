@@ -86,12 +86,19 @@ fn local_low_dir() -> Option<PathBuf> {
 fn saves_dir(app: &AppHandle) -> Result<PathBuf, String> {
     #[cfg(windows)]
     {
+        static LEGACY_SAVES_MIGRATED: std::sync::Once = std::sync::Once::new();
         if let Some(low) = local_low_dir() {
             let dir = CLOUD_SAVE_SUBDIR.iter().fold(low, |p, s| p.join(s));
             fs::create_dir_all(&dir)
                 .map_err(|e| format!("Failed to create dir {}: {e}", dir.display()))?;
-            if let Ok(base) = app.path().app_data_dir() {
-                copy_missing_saves(&base.join("saves"), &dir);
+            let marker = dir.join(".legacy_migrated");
+            if !marker.exists() {
+                if let Ok(base) = app.path().app_data_dir() {
+                    LEGACY_SAVES_MIGRATED.call_once(|| {
+                        copy_missing_saves(&base.join("saves"), &dir);
+                        let _ = fs::write(&marker, b"1");
+                    });
+                }
             }
             return Ok(dir);
         }
@@ -143,17 +150,33 @@ fn dir_has_files(dir: &Path) -> bool {
 }
 
 fn write_file_atomic(target: &Path, payload: &str) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let tmp = target.with_extension("json.tmp");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let file_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "save.json".to_string());
+    let tmp = target.with_file_name(format!("{file_name}.{pid}.{seq}.tmp"));
     fs::write(&tmp, payload).map_err(|e| e.to_string())?;
     match fs::rename(&tmp, target) {
         Ok(()) => Ok(()),
-        Err(_) => {
-            let res = fs::write(target, payload).map_err(|e| e.to_string());
+        Err(err) => {
+            // Brief retry on transient Windows file-lock conflicts before giving up (never truncate target blindly first).
+            let mut last_err = err;
+            for _ in 0..3 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                match fs::rename(&tmp, target) {
+                    Ok(()) => return Ok(()),
+                    Err(e) => last_err = e,
+                }
+            }
             let _ = fs::remove_file(&tmp);
-            res
+            Err(last_err.to_string())
         }
     }
 }
@@ -347,7 +370,7 @@ async fn save_game_slot(app: AppHandle, slot_id: String, payload: String) -> Res
         let safe = sanitize_id(&slot_id)?;
         let dir = saves_dir(&app)?;
         let file_path = dir.join(format!("{safe}.save.json"));
-        fs::write(&file_path, payload).map_err(|e| e.to_string())
+        write_file_atomic(&file_path, &payload)
     })
     .await
     .map_err(|e| format!("任务执行异常: {e}"))?

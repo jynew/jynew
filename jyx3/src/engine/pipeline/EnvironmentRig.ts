@@ -13,7 +13,7 @@ import { buildTerrainHeightField, type TerrainHeightField } from './TerrainGrid'
 import { WeatherGroundDecals } from './WeatherGroundDecals';
 import { getBrushTile } from './PaintedSurfaces';
 import { buildLanterns, type SceneFixtures } from './Lanterns';
-import { disposeObjectSubtree, loadSkyboxCubemap } from '../core/AssetCache';
+import { disposeObjectSubtree, loadSkyboxCubemap, trackPendingAsset } from '../core/AssetCache';
 import type { EngineCore } from '../core/EngineCore';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
 import type { PostProcessingPipeline } from '../core/PostProcessingPipeline';
@@ -248,6 +248,7 @@ function buildShanshuiHorizonRing(
 
 interface LightingContext {
   isWorldMap?: boolean;
+  fitGroundShadows?: boolean;
   isEnclosedCave?: boolean;
   hasPointLight?: boolean;
   sceneMeta?: Jyx2SceneMeta | null;
@@ -257,6 +258,37 @@ interface LightingContext {
   terrainMeshes?: THREE.Mesh[];
   terrainHeightField?: TerrainHeightField | null;
   groundFoliageMaterials?: THREE.Material[];
+}
+
+/**
+ * Project the four ground intersections into directional-light space. Return a
+ * square half extent including the shadow-edge fade. Keep the authored volume
+ * for a horizon shot, wide view or a camera below the focus plane.
+ * 'out' is both the scratch ray and the final light-space centre offset.
+ */
+export function fitGroundShadow(
+  camera: THREE.PerspectiveCamera, focus: THREE.Vector3,
+  right: THREE.Vector3, up: THREE.Vector3, base: number, out: THREE.Vector3,
+): number {
+  const height = camera.position.y - focus.y;
+  if (height <= .01) return 0;
+  let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+  for (let x = -1; x <= 1; x += 2) {
+    for (let y = -1; y <= 1; y += 2) {
+      out.set(x, y, 0).applyMatrix4(camera.projectionMatrixInverse).applyQuaternion(camera.quaternion);
+      if (out.y >= -1e-5) return 0;
+      out.multiplyScalar(-height / out.y).add(camera.position).sub(focus);
+      const u = right.dot(out), v = up.dot(out);
+      x0 = Math.min(x0, u);
+      x1 = Math.max(x1, u);
+      y0 = Math.min(y0, v);
+      y1 = Math.max(y1, v);
+    }
+  }
+  const d = Math.max(18, 2 * Math.ceil(Math.max(x1 - x0, y1 - y0) / (4 * .72)));
+  if (d >= base) return 0;
+  out.set((x1 + x0) * .5, (y1 + y0) * .5, 0);
+  return d;
 }
 
 let softShadowFadeInstalled = false;
@@ -344,6 +376,7 @@ export class EnvironmentRig {
   private windStrength = 1.0;
 
   // Scratch vectors for texel-snapping shadow frustum to avoid shadow edge shimmer
+  private shadowOffset = new THREE.Vector3();
   private snapRight = new THREE.Vector3();
   private snapUp = new THREE.Vector3();
   private snappedFocus = new THREE.Vector3();
@@ -769,36 +802,38 @@ export class EnvironmentRig {
       return;
     }
     this.applyWeatherGroundUniforms();
-    void (async () => {
-      const sync = resolveModAssetUrlSync(key);
-      const candidate = isLocalModAssetPath(sync) ? await resolveModAssetUrlAsync(key) : sync;
-      const url = withBasePath(candidate);
-      if (seq !== this.groundTextureSeq) return;
-      const img = await new Promise<HTMLImageElement | null>((resolve) => {
-        if (typeof Image === 'undefined') {
-          resolve(null);
-          return;
+    trackPendingAsset(
+      (async () => {
+        const sync = resolveModAssetUrlSync(key);
+        const candidate = isLocalModAssetPath(sync) ? await resolveModAssetUrlAsync(key) : sync;
+        const url = withBasePath(candidate);
+        if (seq !== this.groundTextureSeq) return;
+        const img = await new Promise<HTMLImageElement | null>((resolve) => {
+          if (typeof Image === 'undefined') {
+            resolve(null);
+            return;
+          }
+          const im = new Image();
+          im.crossOrigin = 'anonymous';
+          im.onload = () => resolve(im);
+          im.onerror = () => resolve(null);
+          im.src = url;
+        });
+        if (seq !== this.groundTextureSeq || !img || img.naturalWidth === 0) return;
+        if (this.ownedGroundTexture) {
+          this.ownedGroundTexture.dispose();
+          this.ownedGroundTexture = null;
         }
-        const im = new Image();
-        im.crossOrigin = 'anonymous';
-        im.onload = () => resolve(im);
-        im.onerror = () => resolve(null);
-        im.src = url;
-      });
-      if (seq !== this.groundTextureSeq || !img || img.naturalWidth === 0) return;
-      if (this.ownedGroundTexture) {
-        this.ownedGroundTexture.dispose();
-        this.ownedGroundTexture = null;
-      }
-      const tex = new THREE.Texture(img);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.anisotropy = GRAPHICS_PROFILES[this.core.getQuality()].anisotropy;
-      tex.needsUpdate = true;
-      this.ownedGroundTexture = tex;
-      this.applyWeatherGroundUniforms();
-    })();
+        const tex = new THREE.Texture(img);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = GRAPHICS_PROFILES[this.core.getQuality()].anisotropy;
+        tex.needsUpdate = true;
+        this.ownedGroundTexture = tex;
+        this.applyWeatherGroundUniforms();
+      })()
+    );
   }
 
   public getDefaults(): Required<SceneAtmosphere> | undefined {
@@ -875,23 +910,41 @@ export class EnvironmentRig {
    * so moving across stone tiles & terrain never causes shimmering shadow edges.
    */
   public followFocusPoint(pos: THREE.Vector3, viewDistance?: number): void {
-    if (typeof viewDistance === 'number' && Number.isFinite(viewDistance)) {
+    const upRef = Math.abs(this.sunDir.y) > 0.98 ? this.fallbackUp : this.worldUp;
+    this.snapRight.crossVectors(upRef, this.sunDir).normalize();
+    this.snapUp.crossVectors(this.sunDir, this.snapRight).normalize();
+    const shadow = this.sunLight.shadow;
+    const res = Math.max(512, shadow.mapSize.x);
+    const d = this.context.fitGroundShadows && this.sunLight.castShadow
+      ? fitGroundShadow(this.core.camera, pos, this.snapRight, this.snapUp, this.baseShadowHalfExtent, this.shadowOffset)
+      : 0;
+    if (d) {
+      // Snap the projection to whole texels. The sun direction, target,
+      // intensity and authored camera stay unchanged.
+      const step = 2 * d / res;
+      const x = Math.round(this.shadowOffset.x / step) * step;
+      const y = Math.round(this.shadowOffset.y / step) * step;
+      const cam = shadow.camera;
+      if (d !== this.shadowHalfExtent || cam.left !== x - d || cam.bottom !== y - d) {
+        this.shadowHalfExtent = d;
+        cam.left = x - d;
+        cam.right = x + d;
+        cam.bottom = y - d;
+        cam.top = y + d;
+        cam.updateProjectionMatrix();
+      }
+    } else if (typeof viewDistance === 'number' && Number.isFinite(viewDistance)) {
       const clamped = THREE.MathUtils.clamp(
         viewDistance * 0.95,
         this.baseShadowHalfExtent,
         this.baseShadowHalfExtent * 1.85
       );
       const desired = Math.ceil(clamped / 4) * 4;
-      if (Math.abs(desired - this.shadowHalfExtent) >= 4) {
+      if (Math.abs(desired - this.shadowHalfExtent) >= 4 || shadow.camera.left !== -this.shadowHalfExtent) {
         this.configureShadowFrustum(this.isWorldMapScene, desired);
       }
     }
-    const res = Math.max(512, this.sunLight.shadow.mapSize.x);
     const texelSize = (this.shadowHalfExtent * 2) / res;
-
-    const upRef = Math.abs(this.sunDir.y) > 0.98 ? this.fallbackUp : this.worldUp;
-    this.snapRight.crossVectors(upRef, this.sunDir).normalize();
-    this.snapUp.crossVectors(this.sunDir, this.snapRight).normalize();
 
     const u = Math.round(pos.dot(this.snapRight) / texelSize) * texelSize;
     const v = Math.round(pos.dot(this.snapUp) / texelSize) * texelSize;

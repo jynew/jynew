@@ -187,18 +187,32 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
 
 function readLocalRecord<T>(key: string): Record<string, T> {
   if (typeof window === 'undefined' || !window.localStorage) return {};
+  let raw: string | null = null;
   try {
-    const raw = window.localStorage.getItem(key);
+    raw = window.localStorage.getItem(key);
     if (!raw) return {};
     return JSON.parse(raw) as Record<string, T>;
-  } catch {
+  } catch (err) {
+    console.warn(`[storage] Failed to parse localStorage key "${key}":`, err);
+    if (raw) {
+      try {
+        window.localStorage.setItem(`${key}_corrupt_backup`, raw);
+      } catch {
+        // best-effort backup only
+      }
+    }
     return {};
   }
 }
 
 function writeLocalRecord<T>(key: string, data: Record<string, T>): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
-  window.localStorage.setItem(key, JSON.stringify(data));
+  try {
+    window.localStorage.setItem(key, JSON.stringify(data));
+  } catch (err) {
+    console.warn(`[storage] Failed to write localStorage key "${key}":`, err);
+    throw err;
+  }
 }
 
 export async function getPlatformRuntimeLabel(): Promise<string> {

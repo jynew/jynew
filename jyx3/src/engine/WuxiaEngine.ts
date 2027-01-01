@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { AdaptiveQuality, limitedGpu } from './core/graphicsQuality';
 import {
   getRuntimeAssetContextVersion,
   isLocalModAssetPath,
 } from '../assets/assetResolver';
+import { readModLoadMode } from '../platform/modLoadMode';
 import { setModI18nPlayerName, t } from '../core/i18n';
 import { canvasFraction, gameDelta, viewportTurn } from './core/gameViewport';
 import type { BattleState, GridCoord } from '../core/battle/battleEngine';
@@ -74,6 +76,7 @@ import {
   loadNativeModelAsset,
   waitAnimationFrames,
   waitForPendingTextures,
+  trackPendingAsset,
 } from './core/AssetCache';
 import { EngineCore } from './core/EngineCore';
 import { matchesGlbPath, resolveIndexedGlbNode } from './core/glbNodeIndex';
@@ -132,6 +135,7 @@ import {
   getTerrainWorldBounds,
 } from './pipeline/NativeTerrainSystem';
 import { terrainGrid } from './pipeline/TerrainGrid';
+import { isYilinInn } from './pipeline/YilinInn';
 import {
   createBedMesh,
   createCharacterRig,
@@ -199,6 +203,27 @@ export function resolveSceneObjectStateMap(
 }
 
 export class WuxiaEngine {
+  private adaptiveQuality?: { monitor: AdaptiveQuality; paused: boolean; changed: (level: GraphicsQuality) => void };
+
+  private constrainedGpu?: boolean;
+
+  public automaticGraphicsLevel(requested: GraphicsQuality): GraphicsQuality {
+    if (this.constrainedGpu === undefined) {
+      const { renderer } = this.core;
+      const gl = renderer.getContext();
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      this.constrainedGpu = limitedGpu(renderer.capabilities.maxTextureSize,
+        info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '');
+    }
+    if (this.constrainedGpu) return 'low';
+    if (this.core.isMobile() && (requested === 'high' || requested === 'extreme')) return 'medium';
+    return requested;
+  }
+
+  public watchAutomaticQuality(changed?: (level: GraphicsQuality) => void, paused = false): void {
+    this.adaptiveQuality = changed ? { monitor: new AdaptiveQuality(), paused, changed } : undefined;
+  }
+
   private readonly core: EngineCore;
   private readonly post: PostProcessingPipeline;
   private readonly env: EnvironmentRig;
@@ -437,14 +462,46 @@ export class WuxiaEngine {
     applySceneQuality(root, this.core.getQuality(), this.core.getMaxAnisotropy(), this.post.samples);
   }
 
-  public setGraphicsQuality(quality: GraphicsQuality): void {
+  public setGraphicsQuality(quality: GraphicsQuality, adaptive = false): void {
     if (quality === this.core.getQuality()) return;
     this.core.setQuality(quality);
     this.post.setQuality(quality);
     this.env.setQuality(quality);
     const aniso = this.core.getMaxAnisotropy();
-    this.battleStage.setQuality(quality, aniso, this.post.samples);
-    this.applyCurrentQuality(this.worldGroup);
+    this.battleStage.setQuality(quality, aniso, this.post.samples, adaptive);
+    applySceneQuality(this.worldGroup, quality, adaptive ? null : aniso, this.post.samples);
+  }
+
+  /** Prime only variants reachable by auto mode, synchronously behind the
+   * loading curtain. Leave the canvas dimensions and user preference alone. */
+  private warmAdaptiveShaders(): void {
+    const level = this.core.getQuality();
+    if (!this.adaptiveQuality || level === 'low') {
+      this.post.compileVisible();
+      this.post.render();
+      return;
+    }
+    const { renderer } = this.core;
+    const shadows = renderer.shadowMap.enabled;
+    const prepare = (q: GraphicsQuality) => {
+      renderer.shadowMap.enabled = q !== 'low' && shadows;
+      this.env.setQuality(q);
+      this.post.setQuality(q);
+      applySceneQuality(this.worldGroup, q, null, this.post.samples);
+    };
+    try {
+      prepare('low');
+      this.post.compileVisible();
+      this.post.render();
+      if (level === 'high' || level === 'extreme') {
+        prepare('medium');
+        this.post.compileVisible();
+        this.post.render();
+      }
+    } finally {
+      prepare(level);
+      this.post.render();
+    }
   }
 
   public setViewportMode(mode: ViewportMode): void {
@@ -473,6 +530,7 @@ export class WuxiaEngine {
       meta ? this.player.pos.clone() : new THREE.Vector3().copy(scene.spawnPoint);
     this.env.applySceneAtmosphere(scene.theme, {
       overrides: this.atmosphereFor(scene),
+      fitGroundShadows: this.mode === 'explore' && isYilinInn(scene),
       isWorldMap: scene.isWorldMap,
       hasPointLight: scene.hasPointLight,
       sceneMeta: meta,
@@ -533,8 +591,17 @@ export class WuxiaEngine {
     for (const c of chars) this.characterCatalog.set(c.id, c);
   }
 
+  /** True when the requested exploration scene (and its GLB composition if any) is already loaded in memory. */
+  public hasLoadedExploreScene(sceneId: string, sceneGltfUrl?: string): boolean {
+    if (!this.currentSceneDef || this.currentSceneDef.id !== sceneId) return false;
+    if ((this.currentSceneDef.sceneGltfUrl ?? '') !== (sceneGltfUrl ?? '')) return false;
+    if (sceneGltfUrl && !this.composedScene) return false;
+    return true;
+  }
+
   public setMode(mode: EngineMode): void {
     this.mode = mode;
+    this.post.setEdgeResolve(mode === 'explore' && !!this.currentSceneDef && isYilinInn(this.currentSceneDef));
     const isEditor = mode === 'editor';
     const isBattle = mode === 'battle';
     if (isBattle) {
@@ -2084,6 +2151,7 @@ export class WuxiaEngine {
 
     this.clearWorld();
     this.currentSceneDef = sceneDef;
+    this.post.setEdgeResolve(this.mode === 'explore' && isYilinInn(sceneDef));
 
     if (!hasRealGlb) this.configureSceneLighting(sceneDef);
 
@@ -2123,7 +2191,11 @@ export class WuxiaEngine {
           maxAnisotropy: this.core.getMaxAnisotropy(),
           isEditor: this.mode === 'editor',
         });
-        if (!composed || this.disposed || this.loadSeq !== mySeq) return;
+        if (!composed) return;
+        if (this.disposed || this.loadSeq !== mySeq) {
+          composed.dispose();
+          return;
+        }
         this.composedScene = composed;
         this.worldGroup.add(composed.root);
         if (composed.terrainMesh?.userData.isWorldRelief) {
@@ -2323,14 +2395,15 @@ export class WuxiaEngine {
           }
         }
 
-        // Chest animation data is optional for the initial reveal. Start it in the
-        // background so a scene with many chests does not wait on this JSON request.
+        // Track optional chest clip & boat loads inside pending assets so full-mode loading curtain waits for them.
         if (!this.chestClipsCache && sceneDef.chests.length > 0) {
-          void fetchChestClips().then((clips) => {
-            if (this.disposed || this.loadSeq !== mySeq) return;
-            this.chestClipsCache = clips;
-            this.applyVisibilityFlags();
-          });
+          trackPendingAsset(
+            fetchChestClips().then((clips) => {
+              if (this.disposed || this.loadSeq !== mySeq) return;
+              this.chestClipsCache = clips;
+              this.applyVisibilityFlags();
+            })
+          );
         }
 
         // Locate or spawn PlayerBoat (WorldMap or any scene declaring boatSpawn)
@@ -2358,42 +2431,44 @@ export class WuxiaEngine {
             rotY: boatCfg.rotY ?? 0,
           };
           this.boatMinShoreY = boatCfg.minShoreY ?? null;
-          void loadNativeModelAsset(boatUrl)
-            .then((asset) => {
-              if (this.disposed || this.loadSeq !== mySeq) return;
-              // When extracting a boat node from a scene GLB via `#node=`, buildNormalizedPrefabFromSourceNode
-              // bakes the source node's world quaternion (including yaw) onto asset.root.children[0].
-              // Strip only the baked world Y-axis yaw so wrapper.rotation.y === player.rotY matches
-              // the world map where Level/PlayerBoat.rotation.y is overwritten directly.
-              if (boatUrl.includes('#node=') && asset.root.children.length > 0) {
-                const inner = asset.root.children[0];
-                const euler = new THREE.Euler(0, 0, 0, 'YXZ').setFromQuaternion(inner.quaternion);
-                if (Math.abs(euler.y) > 1e-4) {
-                  const stripYaw = new THREE.Quaternion().setFromAxisAngle(
-                    new THREE.Vector3(0, 1, 0),
-                    -euler.y
-                  );
-                  inner.quaternion.premultiply(stripYaw);
+          trackPendingAsset(
+            loadNativeModelAsset(boatUrl)
+              .then((asset) => {
+                if (this.disposed || this.loadSeq !== mySeq) return;
+                // When extracting a boat node from a scene GLB via `#node=`, buildNormalizedPrefabFromSourceNode
+                // bakes the source node's world quaternion (including yaw) onto asset.root.children[0].
+                // Strip only the baked world Y-axis yaw so wrapper.rotation.y === player.rotY matches
+                // the world map where Level/PlayerBoat.rotation.y is overwritten directly.
+                if (boatUrl.includes('#node=') && asset.root.children.length > 0) {
+                  const inner = asset.root.children[0];
+                  const euler = new THREE.Euler(0, 0, 0, 'YXZ').setFromQuaternion(inner.quaternion);
+                  if (Math.abs(euler.y) > 1e-4) {
+                    const stripYaw = new THREE.Quaternion().setFromAxisAngle(
+                      new THREE.Vector3(0, 1, 0),
+                      -euler.y
+                    );
+                    inner.quaternion.premultiply(stripYaw);
+                  }
                 }
-              }
-              if (boatCfg.modelYawOffset) {
-                asset.root.rotation.y += boatCfg.modelYawOffset;
-              }
-              const wrapper = new THREE.Group();
-              wrapper.name = 'ScenePlayerBoat';
-              wrapper.add(asset.root);
-              wrapper.position.set(boatCfg.x, boatCfg.y, boatCfg.z);
-              wrapper.rotation.y = boatCfg.rotY ?? 0;
-              if (boatCfg.scale && boatCfg.scale !== 1) wrapper.scale.setScalar(boatCfg.scale);
-              this.worldGroup.add(wrapper);
-              this.ownedBoatNode = wrapper;
-              this.boatNode = wrapper;
-              this.applyCurrentQuality(wrapper);
-              if (sceneDef.isWorldMap) this.applySavedBoatState();
-            })
-            .catch(() => {
-              // Optional boat model failed to load; leave boat disabled gracefully.
-            });
+                if (boatCfg.modelYawOffset) {
+                  asset.root.rotation.y += boatCfg.modelYawOffset;
+                }
+                const wrapper = new THREE.Group();
+                wrapper.name = 'ScenePlayerBoat';
+                wrapper.add(asset.root);
+                wrapper.position.set(boatCfg.x, boatCfg.y, boatCfg.z);
+                wrapper.rotation.y = boatCfg.rotY ?? 0;
+                if (boatCfg.scale && boatCfg.scale !== 1) wrapper.scale.setScalar(boatCfg.scale);
+                this.worldGroup.add(wrapper);
+                this.ownedBoatNode = wrapper;
+                this.boatNode = wrapper;
+                this.applyCurrentQuality(wrapper);
+                if (sceneDef.isWorldMap) this.applySavedBoatState();
+              })
+              .catch(() => {
+                // Optional boat model failed to load; leave boat disabled gracefully.
+              })
+          );
         }
 
         this.applyCurrentQuality(this.worldGroup);
@@ -2426,18 +2501,59 @@ export class WuxiaEngine {
           );
         }
 
+        const isFullMode = readModLoadMode() === 'full';
         if (hasRealGlb) {
-          // Wait for the player model (up to 10s on slow mobile JSON-imported saves) and nearby
-          // scene entity GLBs (up to 4s) so the protagonist is visible before opening cutscenes start.
+          // Wait for player model, nearby scene entity GLBs, motion bank, and all tracked textures
+          // (including terrain splats/tiles, custom foliage, weather decals, boat & chest clips)
+          // inside the loading curtain so no white textures or pop-in appear after reveal.
           await Promise.all([
-            Promise.race([playerReady, new Promise<void>((r) => setTimeout(r, 10000))]),
+            Promise.race([playerReady, new Promise<void>((r) => setTimeout(r, isFullMode ? 12000 : 10000))]),
             Promise.race([
               Promise.allSettled(entityPending),
-              new Promise<void>((r) => setTimeout(r, 4000)),
+              new Promise<void>((r) => setTimeout(r, isFullMode ? 12000 : 4000)),
+            ]),
+            Promise.race([
+              loadJyx2MotionBank().catch(() => {}),
+              new Promise<void>((r) => setTimeout(r, isFullMode ? 8000 : 2000)),
             ]),
           ]);
           if (this.disposed || this.loadSeq !== mySeq) return;
-          await waitForPendingTextures(2000);
+          await waitForPendingTextures(isFullMode ? 10000 : 2500);
+          if (this.disposed || this.loadSeq !== mySeq) return;
+          // Warm GPU textures & shader programs behind the loading curtain.
+          try {
+            if (this.mode === 'explore' && isYilinInn(sceneDef)) {
+              // This renders the exact frame targets and visible materials. A second
+              // compile on the default canvas would also build unused sRGB variants.
+              this.warmAdaptiveShaders();
+            } else {
+              const r = this.core.renderer;
+              const seenTex = new Set<THREE.Texture>();
+              this.worldGroup.traverse((obj) => {
+                const mat = (obj as THREE.Mesh).material;
+                if (!mat) return;
+                const mats = Array.isArray(mat) ? mat : [mat];
+                for (const m of mats) {
+                  if (!m) continue;
+                  for (const val of Object.values(m)) {
+                    const tex = val as THREE.Texture | undefined;
+                    if (tex && tex.isTexture && tex.image && !seenTex.has(tex)) {
+                      seenTex.add(tex);
+                      r.initTexture?.(tex);
+                    }
+                  }
+                }
+              });
+              if (typeof r.compileAsync === 'function') {
+                await Promise.race([
+                  r.compileAsync(this.core.scene, this.core.camera).catch(() => {}),
+                  new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+                ]);
+              }
+            }
+          } catch {
+            // Safe fallback on mocked/headless WebGL contexts
+          }
           if (this.disposed || this.loadSeq !== mySeq) return;
           if (this.mode === 'explore') {
             this.restoreRoleAnimations();
@@ -2446,6 +2562,8 @@ export class WuxiaEngine {
           await waitAnimationFrames(2);
         } else if (hasPlayerGlb) {
           await Promise.race([playerReady, new Promise<void>((r) => setTimeout(r, 8000))]);
+          if (this.disposed || this.loadSeq !== mySeq) return;
+          await waitForPendingTextures(isFullMode ? 6000 : 2000);
           if (this.disposed || this.loadSeq !== mySeq) return;
           await waitAnimationFrames(1);
         }
@@ -3094,6 +3212,10 @@ export class WuxiaEngine {
       this.sceneVfx = null;
     }
     if (this.composedScene) {
+      // Drop weather sampler references before disposal. A loading frame
+      // between the two scenes would otherwise re-upload the old height map.
+      this.env.setActiveTerrain([]);
+      this.env.setActiveGroundFoliage([]);
       this.composedScene.root.removeFromParent();
       this.composedScene.dispose();
       this.composedScene = null;
@@ -5848,6 +5970,14 @@ export class WuxiaEngine {
       this.lastFrameTimeMs = nowMs;
       if (this.overlayRenderMode === 'normal') {
         this.core.recordFrameTime(rawFrameMs);
+        if (this.adaptiveQuality && !this.adaptiveQuality.paused && !resizedBeforeTick && !document.hidden && this.mode !== 'editor') {
+          const level = this.core.getQuality();
+          const next = this.adaptiveQuality.monitor.sample(rawFrameMs, level, this.core.isMobile());
+          if (next !== level) {
+            this.setGraphicsQuality(next, true);
+            this.adaptiveQuality.changed(next);
+          }
+        }
         // Apply any DRS DPR change synchronously BEFORE post.render() so the canvas is never left blank.
         this.core.flushPendingResize();
       } else {

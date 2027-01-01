@@ -149,6 +149,7 @@ export function invalidateModelAssetCache(url?: string): void {
       }
     }
     texCache.clear();
+    reusableTextureLru.clear();
     return;
   }
   const norm = normalizeCacheTargetPath(url);
@@ -229,11 +230,31 @@ export function registerLivePrefabSourceScene(
 const modelCache = new Map<string, Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }>>();
 const skyboxCache = new Map<string, THREE.CubeTexture>();
 const texCache = new Map<string, THREE.Texture>();
+// Bounded LRU keeping shared reusable scene textures (`terrain-tiles/`, `shared/tex/`, lightbeam)
+// alive across scene switches so returning to visited scenes never re-decodes/re-uploads them.
+const reusableTextureLru = new Map<string, THREE.Texture>();
+const REUSABLE_TEXTURE_KEY_RE = /terrain-tiles\/|shared\/tex\/|Lightbeam_Cloud_Alpha/i;
 // Scene GLBs are parsed per load. Track their textures before shader conversion
 // drops maps or moves them to uniforms. Cached actors and weapons own their maps separately.
 const sceneTextures = new WeakMap<THREE.Object3D, Set<THREE.Texture>>();
 const textureOwners = new WeakMap<THREE.Texture, number>();
 const textureKeys = new WeakMap<THREE.Texture, string>();
+
+function retainInReusableLru(key: string, tex: THREE.Texture): void {
+  const maxEntries = isMobileAssetEnv() ? 48 : 120;
+  reusableTextureLru.delete(key);
+  reusableTextureLru.set(key, tex);
+  while (reusableTextureLru.size > maxEntries) {
+    const oldest = reusableTextureLru.entries().next().value as [string, THREE.Texture] | undefined;
+    if (!oldest) break;
+    const [oldKey, oldTex] = oldest;
+    reusableTextureLru.delete(oldKey);
+    if ((textureOwners.get(oldTex) ?? 0) === 0) {
+      if (texCache.get(oldKey) === oldTex) texCache.delete(oldKey);
+      oldTex.dispose();
+    }
+  }
+}
 
 export function retainSceneTextures(owner: THREE.Object3D, textures: Iterable<THREE.Texture>): void {
   const retained = sceneTextures.get(owner) ?? new Set<THREE.Texture>();
@@ -257,6 +278,10 @@ function releaseSceneTextures(owner: THREE.Object3D): void {
     }
     textureOwners.delete(tex);
     const key = textureKeys.get(tex);
+    if (key && REUSABLE_TEXTURE_KEY_RE.test(key) && texCache.get(key) === tex) {
+      retainInReusableLru(key, tex);
+      continue;
+    }
     if (key && texCache.get(key) === tex) texCache.delete(key);
     tex.dispose();
   }
@@ -330,6 +355,18 @@ function trackTexturePromise(p: Promise<void>): void {
   });
 }
 
+/**
+ * Registers any async scene asset promise (textures, 3D foliage templates, weather overlays,
+ * boat models, chest clips) so the loading curtain waits until it finishes before revealing the scene.
+ */
+export function trackPendingAsset(p: Promise<unknown>): void {
+  const settled = p.then(
+    () => undefined,
+    () => undefined
+  );
+  trackTexturePromise(settled);
+}
+
 export async function waitForPendingTextures(timeoutMs = 2200): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (let pass = 0; pass < 3; pass++) {
@@ -395,10 +432,10 @@ export async function fetchChestClips(): Promise<ChestClipCatalog> {
   return chestClipsPromise;
 }
 
-async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {
+async function fetchGlbBuffer(gltfUrl: string, optional = false): Promise<ArrayBuffer> {
   let cached = sceneBufferCache.get(gltfUrl);
   if (!cached) {
-    const maxBuffers = isMobileAssetEnv() ? 2 : 4;
+    const maxBuffers = isMobileAssetEnv() ? 2 : 8;
     if (sceneBufferCache.size >= maxBuffers) {
       const oldestKey = sceneBufferCache.keys().next().value;
       if (oldestKey) sceneBufferCache.delete(oldestKey);
@@ -412,7 +449,7 @@ async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {
       fetchWithRetry(
         gltfUrl,
         isLocalDynamic ? { cache: 'no-store' } : undefined,
-        { retries: 3, timeoutMs: 45_000 }
+        optional ? { retries: 0, timeoutMs: 4_000 } : { retries: 3, timeoutMs: 45_000 }
       ).then((r) => {
         if (!r.ok) throw new Error(`Failed to fetch scene GLB ${gltfUrl}: ${r.status}`);
         return r.arrayBuffer();
@@ -498,7 +535,7 @@ function needsModRelativeUriMapping(logicalUrl: string, resolved: string): boole
   return isLocalModAssetPath(logicalUrl) && /^(blob:|data:)/i.test(resolved);
 }
 
-export async function loadSceneGlb(gltfUrl: string): Promise<GLTF> {
+export async function loadSceneGlb(gltfUrl: string, options?: { optional?: boolean }): Promise<GLTF> {
   const resolved = withBasePath(await resolveAssetUrl(gltfUrl));
   const fmt = detectModelFormat(gltfUrl, resolved);
   if (fmt === 'fbx' || fmt === 'obj') {
@@ -518,7 +555,7 @@ export async function loadSceneGlb(gltfUrl: string): Promise<GLTF> {
   if (fmt === 'gltf') {
     return registerSceneAssets(await gltfLoader.loadAsync(resolved));
   }
-  const buf = await fetchGlbBuffer(resolved);
+  const buf = await fetchGlbBuffer(resolved, options?.optional);
   const basePath = THREE.LoaderUtils.extractUrlBase(resolved);
   if (needsModRelativeUriMapping(gltfUrl, resolved)) {
     return registerSceneAssets(await parseGlbWithModRelativeUris(buf, gltfUrl, basePath));
@@ -611,6 +648,11 @@ function buildNormalizedPrefabFromSourceNode(sourceNode: THREE.Object3D): THREE.
   clone.traverse((child) => {
     child.visible = true;
     if (child.userData) {
+      // Live scene sources may have just their parent draw suppressed by batching.
+      if (typeof child.userData._jyx3BatchedParentMask === 'number') {
+        child.layers.mask = child.userData._jyx3BatchedParentMask;
+        delete child.userData._jyx3BatchedParentMask;
+      }
       delete child.userData._jyx2HiddenRoot;
       delete child.userData._jyx3NodePath;
       delete child.userData._jyx3RawPath;
@@ -807,7 +849,13 @@ export function loadCachedTexture(
   const needsAsyncResolve = isLocal && isLocalModAssetPath(resolvedUrl);
   const key = `${opts.isControlMap ? 'ctrl' : 'srgb'}:${opts.repeat ? 'r' : 'c'}:${needsAsyncResolve ? `local:${url}` : resolvedUrl}`;
   const cached = texCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    if (reusableTextureLru.has(key)) {
+      reusableTextureLru.delete(key);
+      reusableTextureLru.set(key, cached);
+    }
+    return cached;
+  }
 
   const configureTex = (t: THREE.Texture) => {
     t.flipY = false;

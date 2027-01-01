@@ -65,7 +65,8 @@ export function loadLivePlaySession(
     if (
       projectPath &&
       parsed.projectPath &&
-      parsed.projectPath.toLowerCase() !== projectPath.toLowerCase()
+      parsed.projectPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() !==
+        projectPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
     ) {
       return null;
     }
@@ -547,12 +548,11 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
     }
 
     if (route.mode === 'playing') {
-      // Fast-path if already playing this exact MOD & scene
+      // Fast-path: never tear down an active playing session for this MOD even if route.sceneId lags.
       if (
         gs.appMode === 'playing' &&
         gs.activeMod.meta.id === route.modId &&
-        gs.runtime &&
-        (!route.sceneId || gs.runtime.sceneId === route.sceneId)
+        gs.runtime
       ) {
         return;
       }
@@ -574,15 +574,18 @@ export async function applyRouteToStores(route: AppRoute): Promise<void> {
       useModStore.getState().recordPlayed(resolved.mod.meta.id);
 
       const snapshot = loadLivePlaySession(resolved.mod.meta.id, route.projectPath);
-      if (snapshot && (!route.sceneId || snapshot.runtime.sceneId === route.sceneId)) {
+      if (snapshot) {
         gs.restoreRuntimeSession(resolved.mod, snapshot.runtime, {
           origin: resolved.origin,
           fromEditor: Boolean(route.fromEditor || snapshot.fromEditor),
           playtimeSec: snapshot.playtimeSec,
         });
-      } else {
+      } else if (route.fromEditor) {
         gs.launchModFromStore(resolved.mod, 'title', resolved.origin);
-        gs.startNewGame(undefined, Boolean(route.fromEditor), route.sceneId);
+        gs.startNewGame(undefined, true, route.sceneId);
+      } else {
+        // Never silently start a Level-1 new game on a stale/reloaded #/play URL without a snapshot.
+        gs.launchModFromStore(resolved.mod, 'title', resolved.origin);
       }
       return;
     }
@@ -644,7 +647,8 @@ function syncUrlNow(route: AppRoute, mode: 'auto' | 'replace' = 'auto'): void {
     if (shouldPush) {
       window.history.pushState(null, '', nextUrl);
     } else {
-      window.history.replaceState(null, '', nextUrl);
+      const state = route.mode === 'playing' && playBackGuardArmed ? { jyx3PlayGuard: true } : null;
+      window.history.replaceState(state, '', nextUrl);
     }
   } catch {
     // Ignore restricted history API contexts
@@ -747,18 +751,25 @@ export function startAppUrlSync(): void {
     const currentHash = window.location.hash;
     const playing = gs.appMode === 'playing' && Boolean(gs.runtime);
     const parsed = parseAppRoute(window.location.hash, window.location.search);
-    // Back must not drop a running game (a stray swipe-back, Android back): stay on the game's URL,
-    // re-arm the guard entry and let the game treat it as its own "back".
-    if (
-      e.type === 'popstate' &&
-      playing &&
-      lastSyncedHash &&
-      (currentHash === lastSyncedHash ||
-        parsed.mode !== 'playing' ||
-        parsed.modId !== gs.activeMod.meta.id)
-    ) {
+    // Back/forward must NEVER drop or reset a running game (including stale same-MOD ?scene= entries).
+    if (e.type === 'popstate' && playing && lastSyncedHash) {
       armPlayBackGuard(true);
       window.dispatchEvent(new Event(BACK_GESTURE_EVENT));
+      return;
+    }
+    if (
+      e.type === 'hashchange' &&
+      playing &&
+      lastSyncedHash &&
+      parsed.mode === 'playing' &&
+      parsed.modId === gs.activeMod.meta.id &&
+      currentHash !== lastSyncedHash
+    ) {
+      try {
+        window.history.replaceState(playBackGuardArmed ? { jyx3PlayGuard: true } : null, '', lastSyncedHash);
+      } catch {
+        // Ignore restricted history API contexts
+      }
       return;
     }
     if (currentHash === lastSyncedHash) return;

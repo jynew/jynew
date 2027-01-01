@@ -20,15 +20,26 @@ const CATALOG_URL = new URL('mods/catalog.json', SCOPE).href;
 const NAV_TIMEOUT_MS = 12000;
 const ASSET_TIMEOUT_MS = 60000;
 const IMMUTABLE_HASHED_ASSET_RE = /\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|wasm|webp|png|jpg|jpeg|svg|woff2)$/i;
-const RUNTIME_GAME_ASSET_RE = /\/assets\/jyx2(?:-3d)?\//i;
-const RANGE_MEDIA_RE = /\.(?:mp4|webm|mp3|ogg|oga|wav|m4a|glb|bin)$/i;
+const RUNTIME_GAME_ASSET_RE = /\/assets\/(?:jyx2(?:-3d|-vfx)?|mods)\//i;
+const RANGE_MEDIA_RE = /\.(?:mp4|webm|mp3|ogg|oga|wav|m4a)$/i;
 
 let serving = null;
+let assetCachePromise = null;
+
+function openAssetCache() {
+  if (!assetCachePromise) {
+    assetCachePromise = caches.open(CACHE_NAME).catch((err) => {
+      assetCachePromise = null;
+      throw err;
+    });
+  }
+  return assetCachePromise;
+}
 
 async function isServing() {
   if (serving === null) {
     try {
-      const cache = await caches.open(CACHE_NAME);
+      const cache = await openAssetCache();
       const res = await cache.match(CONFIG_URL);
       serving = res ? (await res.json()).serve === true : false;
     } catch {
@@ -50,7 +61,7 @@ function cacheKey(url) {
 }
 
 async function fromCache(key) {
-  const cache = await caches.open(CACHE_NAME);
+  const cache = await openAssetCache();
   return cache.match(key);
 }
 

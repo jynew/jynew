@@ -101,6 +101,7 @@ const messages: TranslationCatalog = {
   "背景音乐": "BGM",
   "本回合已行动": "Already acted this turn",
   "本回合已移动": "Already moved this turn",
+  "自动档 · {level}": "Auto · {level}",
   "本机建议 · {level}": "Recommended · {level}",
   "必选": "Required",
   "标记敌方威胁 / 自动战斗": "Toggle Enemy Threat / Auto Battle",

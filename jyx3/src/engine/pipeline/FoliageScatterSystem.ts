@@ -17,7 +17,7 @@ import {
   type FoliageSpeciesPreset,
 } from '../../core/editor/foliageBrush';
 import type { FoliageLayer, SceneFoliageConfig } from '../../core/schema/modSchema';
-import { disposeObjectSubtree, loadNativeModelAsset } from '../core/AssetCache';
+import { disposeObjectSubtree, loadNativeModelAsset, trackPendingAsset } from '../core/AssetCache';
 import {
   applyNativeWuxiaMaterials,
   patchStylizedWuxiaLambert,
@@ -725,13 +725,15 @@ export class FoliageScatterSystem {
     }
 
     if (missingCustomUrls.size > 0) {
-      void Promise.all(Array.from(missingCustomUrls).map((u) => ensureCustomFoliageTemplate(u))).then(
-        (results) => {
-          if (this.disposed || this.syncSeq !== mySeq) return;
-          if (results.some(Boolean) && this.lastConfig) {
-            this.sync(this.lastConfig);
+      trackPendingAsset(
+        Promise.all(Array.from(missingCustomUrls).map((u) => ensureCustomFoliageTemplate(u))).then(
+          (results) => {
+            if (this.disposed || this.syncSeq !== mySeq) return;
+            if (results.some(Boolean) && this.lastConfig) {
+              this.sync(this.lastConfig);
+            }
           }
-        }
+        )
       );
     }
   }

@@ -6,6 +6,7 @@ import {
 } from '../../assets/assetResolver';
 import type { WeatherGroundEffect } from '../core/types';
 import { withBasePath } from '../../platform/basePath';
+import { trackPendingAsset } from '../core/AssetCache';
 import type { TerrainHeightField } from './TerrainGrid';
 
 const CAPACITY = 300;
@@ -180,7 +181,7 @@ async function resolveDecalUrl(raw: string): Promise<string> {
 }
 
 function loadImageElement(url: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
+  const p = new Promise<HTMLImageElement | null>((resolve) => {
     if (typeof Image === 'undefined') {
       resolve(null);
       return;
@@ -191,6 +192,8 @@ function loadImageElement(url: string): Promise<HTMLImageElement | null> {
     img.onerror = () => resolve(null);
     img.src = url;
   });
+  trackPendingAsset(p);
+  return p;
 }
 
 function effectCode(effect: WeatherGroundEffect | undefined): number {

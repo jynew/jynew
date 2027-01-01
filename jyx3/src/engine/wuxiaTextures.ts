@@ -6,6 +6,7 @@ import {
 } from '../assets/assetResolver';
 import type { SceneTheme } from '../core/schema/modSchema';
 import { withBasePath } from '../platform/basePath';
+import { trackPendingAsset } from './core/AssetCache';
 
 let cachedToonGradient: THREE.DataTexture | null = null;
 const cachedTerrain = new Map<string, THREE.CanvasTexture>();
@@ -465,29 +466,31 @@ export function createCustomTerrainPaintAtlasTexture(
       if (!rawUrl) continue;
       const col = slot % 4;
       const row = Math.floor(slot / 4);
-      void (async () => {
-        try {
-          const sync = resolveModAssetUrlSync(rawUrl);
-          const resolved = isLocalModAssetPath(sync)
-            ? await resolveModAssetUrlAsync(rawUrl)
-            : sync;
-          const finalUrl = withBasePath(resolved);
-          if (disposed) return;
-          const img = await new Promise<HTMLImageElement | null>((resolve) => {
-            const im = new Image();
-            im.crossOrigin = 'anonymous';
-            im.onload = () => resolve(im);
-            im.onerror = () => resolve(null);
-            im.src = finalUrl;
-          });
-          if (disposed || !img || img.naturalWidth === 0) return;
-          ctx.clearRect(col * tile, row * tile, tile, tile);
-          ctx.drawImage(img, col * tile, row * tile, tile, tile);
-          texture.needsUpdate = true;
-        } catch {
-          // Keep procedural fallback tile if image fails to load.
-        }
-      })();
+      trackPendingAsset(
+        (async () => {
+          try {
+            const sync = resolveModAssetUrlSync(rawUrl);
+            const resolved = isLocalModAssetPath(sync)
+              ? await resolveModAssetUrlAsync(rawUrl)
+              : sync;
+            const finalUrl = withBasePath(resolved);
+            if (disposed) return;
+            const img = await new Promise<HTMLImageElement | null>((resolve) => {
+              const im = new Image();
+              im.crossOrigin = 'anonymous';
+              im.onload = () => resolve(im);
+              im.onerror = () => resolve(null);
+              im.src = finalUrl;
+            });
+            if (disposed || !img || img.naturalWidth === 0) return;
+            ctx.clearRect(col * tile, row * tile, tile, tile);
+            ctx.drawImage(img, col * tile, row * tile, tile, tile);
+            texture.needsUpdate = true;
+          } catch {
+            // Keep procedural fallback tile if image fails to load.
+          }
+        })()
+      );
     }
   }
 

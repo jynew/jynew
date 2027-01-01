@@ -47,6 +47,8 @@ export interface PlannedModAsset {
   url: string;
   /** Path the file is stored under and the package refers to after localization (`assets/...`). */
   localPath: string;
+  /** Best-effort probe (e.g. script literals or optional catalogs): 404/410 is not recorded as missing. */
+  optional?: boolean;
 }
 
 export interface ModAssetPlan {
@@ -150,6 +152,30 @@ export function planModAssets(
     }
   };
   walk(pkg, null);
+  // Also discover string-literal `assets/...` references embedded inside MOD scripts (optional probes).
+  const SCRIPT_ASSET_RE = /(['"`])(assets\/[^'"`\s*?<>|$\\]+\.[a-z0-9]{1,8})\1/gi;
+  const scanScriptNode = (node: unknown) => {
+    if (typeof node === 'string') {
+      SCRIPT_ASSET_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = SCRIPT_ASSET_RE.exec(node))) {
+        const assetPath = normalizeModAssetPath(m[2]);
+        if (!assetPath || byLocal.has(assetPath)) continue;
+        const u = tryUrl(assetPath, baseUrl);
+        if (!u) continue;
+        byLocal.set(assetPath, { url: u.href, localPath: assetPath, optional: true });
+      }
+    } else if (Array.isArray(node)) {
+      for (const item of node) scanScriptNode(item);
+    } else if (node && typeof node === 'object') {
+      for (const v of Object.values(node as Record<string, unknown>)) scanScriptNode(v);
+    }
+  };
+  if (pkg && typeof pkg === 'object') {
+    const p = pkg as Record<string, unknown>;
+    if (p.scripts) scanScriptNode(p.scripts);
+    if (p.luaScripts) scanScriptNode(p.luaScripts);
+  }
   for (const p of extraPaths) plan(p, null);
 
   const localizeNode = (node: unknown): unknown => {
@@ -204,6 +230,40 @@ export function planGltfDependencies(
   return out;
 }
 
+function deriveModBaseUrl(baseUrl: string, baseLocalPath: string, explicitModBaseUrl?: string): string {
+  if (explicitModBaseUrl) return explicitModBaseUrl.endsWith('/') ? explicitModBaseUrl : `${explicitModBaseUrl}/`;
+  const u = tryUrl(baseUrl);
+  const normLocal = baseLocalPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (u && normLocal) {
+    const decodedPath = decodeURIComponent(u.pathname);
+    if (decodedPath.toLowerCase().endsWith(`/${normLocal.toLowerCase()}`)) {
+      u.pathname = decodedPath.slice(0, decodedPath.length - normLocal.length);
+      u.search = '';
+      u.hash = '';
+      return u.href;
+    }
+  }
+  return urlDirectory(baseUrl);
+}
+
+/**
+ * Resolves a reference found inside a MOD file (`meta.json`, `vfx-catalog.json`, etc.):
+ * - MOD-root-relative `assets/...` resolves against `modBaseUrl` (never double-prefixing `assets/scenes/assets/scenes/...`);
+ * - true relative paths (`./`, `../`, `foo.png`) resolve against `fileUrl`.
+ */
+function resolvePlannedAssetUrl(
+  ref: string,
+  fileUrl: string,
+  fileLocalPath: string,
+  explicitModBaseUrl?: string
+): URL | null {
+  if (normalizeModAssetPath(ref)) {
+    const rootBase = deriveModBaseUrl(fileUrl, fileLocalPath, explicitModBaseUrl);
+    return tryUrl(ref.replace(/^\.\//, ''), rootBase);
+  }
+  return tryUrl(ref, fileUrl);
+}
+
 function resolveRelativeModAssetPath(baseLocalPath: string, relUri: string): string | null {
   const cleanRel = decodeURIComponent(relUri.split(/[?#]/)[0]).replace(/\\/g, '/');
   const normDirect = normalizeModAssetPath(cleanRel);
@@ -228,7 +288,8 @@ function resolveRelativeModAssetPath(baseLocalPath: string, relUri: string): str
 export function planSceneMetaDependencies(
   metaText: string,
   metaUrl: string,
-  metaLocalPath: string
+  metaLocalPath: string,
+  modBaseUrl?: string
 ): PlannedModAsset[] {
   let json: {
     terrainSplat?: { splatUrls?: string[]; layers?: Array<{ url?: string }> };
@@ -258,7 +319,7 @@ export function planSceneMetaDependencies(
     if (/^(data:|blob:|\/)/i.test(ref)) continue;
     const local = resolveRelativeModAssetPath(metaLocalPath, ref);
     if (!local || seen.has(local)) continue;
-    const u = tryUrl(ref, metaUrl);
+    const u = resolvePlannedAssetUrl(ref, metaUrl, metaLocalPath, modBaseUrl);
     if (!u) continue;
     seen.add(local);
     out.push({ url: u.href, localPath: local });
@@ -331,7 +392,8 @@ function planCatalogUrlDependencies(
   catalogText: string,
   catalogUrl: string,
   catalogLocalPath: string,
-  urlKeys: ReadonlySet<string>
+  urlKeys: ReadonlySet<string>,
+  modBaseUrl?: string
 ): PlannedModAsset[] {
   let json: unknown;
   try {
@@ -344,7 +406,7 @@ function planCatalogUrlDependencies(
   const addRef = (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed || /^(data:|blob:|\/|builtin:)/i.test(trimmed)) return;
-    const u = tryUrl(trimmed, catalogUrl);
+    const u = resolvePlannedAssetUrl(trimmed, catalogUrl, catalogLocalPath, modBaseUrl);
     if (!u || !/^https?:$/.test(u.protocol)) return;
     const local = /^[a-z]+:/i.test(trimmed)
       ? remoteAssetLocalPath(u.href)
@@ -384,17 +446,19 @@ const WEAPON_CATALOG_URL_KEYS: ReadonlySet<string> = new Set([
 export function planVfxCatalogDependencies(
   catalogText: string,
   catalogUrl: string,
-  catalogLocalPath: string
+  catalogLocalPath: string,
+  modBaseUrl?: string
 ): PlannedModAsset[] {
-  return planCatalogUrlDependencies(catalogText, catalogUrl, catalogLocalPath, VFX_CATALOG_URL_KEYS);
+  return planCatalogUrlDependencies(catalogText, catalogUrl, catalogLocalPath, VFX_CATALOG_URL_KEYS, modBaseUrl);
 }
 
 export function planWeaponCatalogDependencies(
   catalogText: string,
   catalogUrl: string,
-  catalogLocalPath: string
+  catalogLocalPath: string,
+  modBaseUrl?: string
 ): PlannedModAsset[] {
-  return planCatalogUrlDependencies(catalogText, catalogUrl, catalogLocalPath, WEAPON_CATALOG_URL_KEYS);
+  return planCatalogUrlDependencies(catalogText, catalogUrl, catalogLocalPath, WEAPON_CATALOG_URL_KEYS, modBaseUrl);
 }
 
 /** Rewrites the relative URIs of a `.gltf` JSON through `mapUri` (used to point them at blob URLs). */

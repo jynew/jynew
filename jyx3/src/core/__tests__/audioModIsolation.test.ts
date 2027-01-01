@@ -5,12 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AUDIO_SETTINGS_STORAGE_KEY,
   audioEngine,
-  DEFAULT_BGM_CROSSFADE_MS,
   isBuiltinMusicUrl,
   loadSavedAudioSettings,
   resolveBuiltinMusicUrl,
   resolveModMusicPrefix,
 } from '../../assets/audioEngine';
+import { setRuntimeAssetResolvers } from '../../assets/assetResolver';
 import { hasIllustratedDialoguePortrait } from '../../assets/jyx2Assets';
 
 function fileMd5Prefix(filePath: string): string {
@@ -281,7 +281,7 @@ describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
     }
   });
 
-  it('crossfades smoothly between BGM tracks instead of hard-cutting and handles mute/rapid switches', () => {
+  it('enforces single-active BGM (no overlap) on scene switch, rapid switches, stopBgm, and media pause', () => {
     vi.useFakeTimers();
     const created: MockAudio[] = [];
 
@@ -290,15 +290,33 @@ describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
       public loop = false;
       public volume = 1;
       public paused = true;
+      public plays = 0;
       public onerror: (() => void) | null = null;
+      private listeners = new Map<string, Set<() => void>>();
       constructor() {
         created.push(this);
       }
       getAttribute(attr: string) {
         return attr === 'src' ? this.src : null;
       }
+      removeAttribute(attr: string) {
+        if (attr === 'src') this.src = '';
+      }
+      load() {}
+      addEventListener(ev: string, fn: () => void) {
+        const s = this.listeners.get(ev) ?? new Set();
+        s.add(fn);
+        this.listeners.set(ev, s);
+      }
+      removeEventListener(ev: string, fn: () => void) {
+        this.listeners.get(ev)?.delete(fn);
+      }
+      emit(ev: string) {
+        for (const fn of this.listeners.get(ev) ?? []) fn();
+      }
       play() {
         this.paused = false;
+        this.plays++;
         return Promise.resolve();
       }
       pause() {
@@ -318,7 +336,7 @@ describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
       audioEngine.setBgmVolume(0.5, { persist: false });
       audioEngine.setMusicPrefix('musics');
 
-      // 1. Start track 16 and let initial fade-in complete
+      // 1. Start track 16 and let fade-in complete
       audioEngine.playBgm('16');
       expect(created.length).toBe(1);
       const trackA = created[0];
@@ -328,45 +346,60 @@ describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
       vi.advanceTimersByTime(600);
       expect(trackA.volume).toBeCloseTo(0.5, 3);
 
-      // 2. Switch to track 19 -> trackA fades out smoothly while trackB fades in from 0
+      // 2. Switch to track 19 -> trackA is IMMEDIATELY stopped & detached, zero simultaneous playback
       audioEngine.playBgm('19');
       expect(created.length).toBe(2);
       const trackB = created[1];
-      expect(trackA.paused).toBe(false); // NOT hard-cut!
-      expect(trackB.paused).toBe(false);
-      expect(trackB.volume).toBe(0);
-
-      // Mid-crossfade (~50%): both tracks audible at equal-power levels
-      vi.advanceTimersByTime(DEFAULT_BGM_CROSSFADE_MS / 2);
-      expect(trackA.paused).toBe(false);
-      expect(trackA.volume).toBeGreaterThan(0.15);
-      expect(trackA.volume).toBeLessThan(0.45);
-      expect(trackB.volume).toBeGreaterThan(0.15);
-      expect(trackB.volume).toBeLessThan(0.45);
-
-      // Finish crossfade: trackA paused at volume 0, trackB steady at 0.5
-      vi.advanceTimersByTime(DEFAULT_BGM_CROSSFADE_MS);
       expect(trackA.paused).toBe(true);
       expect(trackA.volume).toBe(0);
+      expect(trackA.src).toBe('');
       expect(trackB.paused).toBe(false);
+      expect(created.filter((a) => !a.paused)).toHaveLength(1);
+
+      vi.advanceTimersByTime(600);
       expect(trackB.volume).toBeCloseTo(0.5, 3);
 
-      // 3. Rapid double switch (19 -> 22 -> 0) and immediate mute stops ALL decks
+      // 3. Rapid switches (19 -> 22 -> 0) keep strictly 1 active deck at every step
       audioEngine.playBgm('22');
-      vi.advanceTimersByTime(200);
+      expect(trackB.paused).toBe(true);
+      vi.advanceTimersByTime(50);
       audioEngine.playBgm('0');
       expect(created.length).toBe(4);
       const trackC = created[2];
       const trackD = created[3];
-      expect(trackB.paused).toBe(false);
-      expect(trackC.paused).toBe(false);
-      expect(trackD.paused).toBe(false);
-
-      audioEngine.setMuted(true, { persist: false });
+      expect(created.filter((a) => !a.paused)).toEqual([trackD]);
       expect(trackB.paused).toBe(true);
       expect(trackC.paused).toBe(true);
+      expect(trackD.paused).toBe(false);
+
+      // 4. Fallback onerror preserves canonical trackKey so repeat playBgm('0') deduplicates
+      trackD.onerror?.();
+      audioEngine.playBgm('0');
+      expect(created.length).toBe(4);
+
+      // 5. pauseBgmForMedia blocks new playBgm until released, then resumes the latest track
+      const release = audioEngine.pauseBgmForMedia();
       expect(trackD.paused).toBe(true);
-      expect(trackD.volume).toBe(0);
+      audioEngine.playBgm('2');
+      const trackE = created[4];
+      expect(trackE.paused).toBe(true);
+      expect(trackE.plays).toBe(0);
+      release();
+      release(); // idempotent
+      expect(trackE.paused).toBe(false);
+      expect(trackD.paused).toBe(true);
+
+      // 6. stopBgm never resurrects on resumeIfNeeded, unmute, or stale pause events
+      const totalPlaysBeforeStop = created.reduce((s, a) => s + a.plays, 0);
+      audioEngine.stopBgm();
+      expect(trackE.paused).toBe(true);
+      trackE.emit('pause');
+      audioEngine.resumeIfNeeded();
+      audioEngine.setMuted(true, { persist: false });
+      audioEngine.setMuted(false, { persist: false });
+      vi.advanceTimersByTime(2000);
+      expect(created.reduce((s, a) => s + a.plays, 0)).toBe(totalPlaysBeforeStop);
+      expect(created.every((a) => a.paused)).toBe(true);
     } finally {
       audioEngine.stopBgm();
       vi.useRealTimers();
@@ -489,6 +522,135 @@ describe('Per-MOD audio bank isolation (JYX2 vs SAMPLE vs Roguelike)', () => {
         vi.stubGlobal('document', originalDocument);
       }
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('guards async local MOD BGM, voice, and preview resolution against stale races', async () => {
+    const created: Array<{ src: string; paused: boolean; plays: number }> = [];
+    const deferred = () => {
+      let resolve!: (v: string) => void;
+      const promise = new Promise<string>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+    const flush = async () => {
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    };
+
+    class MockAudio {
+      public src = '';
+      public loop = false;
+      public volume = 1;
+      public paused = true;
+      public plays = 0;
+      public onerror: (() => void) | null = null;
+      public onended: (() => void) | null = null;
+      private listeners = new Map<string, Set<() => void>>();
+      constructor(src?: string) {
+        if (src) this.src = src;
+        created.push(this);
+      }
+      getAttribute(attr: string) {
+        return attr === 'src' ? this.src : null;
+      }
+      removeAttribute(attr: string) {
+        if (attr === 'src') this.src = '';
+      }
+      load() {}
+      addEventListener(ev: string, fn: () => void) {
+        const s = this.listeners.get(ev) ?? new Set();
+        s.add(fn);
+        this.listeners.set(ev, s);
+      }
+      removeEventListener(ev: string, fn: () => void) {
+        this.listeners.get(ev)?.delete(fn);
+      }
+      play() {
+        this.paused = false;
+        this.plays++;
+        return Promise.resolve();
+      }
+      pause() {
+        this.paused = true;
+      }
+    }
+
+    (globalThis as Record<string, unknown>).window = {
+      location: { search: '' },
+      clearInterval: globalThis.clearInterval,
+      setInterval: globalThis.setInterval,
+    };
+    (globalThis as Record<string, unknown>).Audio = MockAudio;
+
+    const queue = new Map<string, Array<ReturnType<typeof deferred>>>();
+    const enqueue = (raw: string) => {
+      const d = deferred();
+      const list = queue.get(raw) ?? [];
+      list.push(d);
+      queue.set(raw, list);
+      return d;
+    };
+    setRuntimeAssetResolvers(null, (raw) => {
+      const next = queue.get(raw)?.shift();
+      return next ? next.promise : Promise.resolve('');
+    });
+
+    try {
+      audioEngine.setMuted(false, { persist: false });
+      audioEngine.setMusicPrefix('musics');
+
+      // 1. A -> B race: stale local BGM 'a.mp3' resolves AFTER switching to builtin '5'
+      const a1 = enqueue('assets/musics/a.mp3');
+      audioEngine.playBgm('assets/musics/a.mp3');
+      audioEngine.playBgm('5');
+      expect(created.length).toBe(1);
+      expect(created[0].src).toBe('/assets/jyx2/musics/5.mp3');
+      a1.resolve('blob:a-stale');
+      await flush();
+      expect(created.length).toBe(1);
+      expect(created[0].paused).toBe(false);
+      expect(audioEngine.getCurrentBgm()).toBe('5');
+
+      // 2. ABA race: a#1 -> '5' -> a#2; resolve a#1 then a#2 -> only a#2 plays
+      created.length = 0;
+      audioEngine.stopBgm();
+      const aba1 = enqueue('assets/musics/a.mp3');
+      audioEngine.playBgm('assets/musics/a.mp3');
+      audioEngine.playBgm('5');
+      const aba2 = enqueue('assets/musics/a.mp3');
+      audioEngine.playBgm('assets/musics/a.mp3');
+      aba1.resolve('blob:a-old');
+      await flush();
+      expect(created.filter((e) => e.src.startsWith('blob:a-old'))).toHaveLength(0);
+      aba2.resolve('blob:a-new');
+      await flush();
+      const aNewEls = created.filter((e) => e.src === 'blob:a-new' && !e.paused);
+      expect(aNewEls).toHaveLength(1);
+      expect(created.filter((e) => !e.paused)).toHaveLength(1);
+
+      // 3. playVoice cancelled before async resolution -> 0 elements created/played
+      created.length = 0;
+      const v1 = enqueue('assets/voice/line1.mp3');
+      audioEngine.playVoice('assets/voice/line1.mp3');
+      audioEngine.stopVoice();
+      v1.resolve('blob:voice-1');
+      await flush();
+      expect(created).toHaveLength(0);
+
+      // 4. previewAudio cancelled before async resolution -> 0 elements created/played
+      created.length = 0;
+      const p1 = enqueue('assets/musics/p.mp3');
+      audioEngine.previewAudio('assets/musics/p.mp3', 'bgm');
+      audioEngine.stopPreview();
+      p1.resolve('blob:preview-1');
+      await flush();
+      expect(created).toHaveLength(0);
+    } finally {
+      setRuntimeAssetResolvers(null, null);
+      audioEngine.stopBgm();
+      audioEngine.stopVoice();
+      audioEngine.stopPreview();
     }
   });
 });

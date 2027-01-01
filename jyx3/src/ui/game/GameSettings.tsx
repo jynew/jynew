@@ -440,6 +440,7 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
     audioMuted,
     toggleAudio,
     graphicsQuality,
+    automaticGraphics,
     setGraphicsQuality,
     viewportMode,
     setViewportMode,
@@ -611,11 +612,18 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
             <h3>{t('场景与界面')}</h3>
             {displayModeSupported() && <DisplayModeSection />}
             <Row label={t('画面品质')}>
+              <button
+                data-default={automaticGraphics || undefined}
+                aria-pressed={automaticGraphics}
+                onClick={() => setGraphicsQuality('auto')}
+              >
+                {t('自动档 · {level}', { level: t(qualityLabels[automaticGraphics ? graphicsQuality : deviceQuality()][0]) })}
+              </button>
               {GRAPHICS_LEVELS.map((val) => (
                 <button
                   key={val}
-                  data-default={graphicsQuality === val || undefined}
-                  aria-pressed={graphicsQuality === val}
+                  data-default={!automaticGraphics && graphicsQuality === val || undefined}
+                  aria-pressed={!automaticGraphics && graphicsQuality === val}
                   onClick={() => setGraphicsQuality(val)}
                 >
                   {t(qualityLabels[val][0])}

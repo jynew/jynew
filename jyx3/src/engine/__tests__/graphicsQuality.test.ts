@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { disposeObjectSubtree, markSharedModelSubtree, retainSceneTextures } from '../core/AssetCache';
 import { capPixelRatioToMaxResolution } from '../core/EngineCore';
-import { GRAPHICS_LEVELS, GRAPHICS_PROFILES, recommendedQuality } from '../core/graphicsQuality';
+import { AdaptiveQuality, GRAPHICS_LEVELS, GRAPHICS_PROFILES, limitedGpu, recommendedQuality } from '../core/graphicsQuality';
 import {
   applyNativeWuxiaMaterials,
   applySceneQuality,
@@ -24,6 +24,54 @@ function heightfield() {
 }
 
 describe('visual settings', () => {
+  it('uses conservative tiers on small phones and entry level PCs', () => {
+    expect(recommendedQuality(true, 8, 4)).toBe('low');
+    expect(recommendedQuality(true, 4)).toBe('low');
+    expect(recommendedQuality(true)).toBe('low');
+    expect(recommendedQuality(false, 4, 4)).toBe('low');
+    expect(recommendedQuality(false, 4, 8)).toBe('medium');
+    expect(recommendedQuality(false, 8, 8)).toBe('high');
+  });
+
+  it('detects small or software WebGL devices even when CPU hints are optimistic', () => {
+    expect(limitedGpu(4096)).toBe(true);
+    expect(limitedGpu(16384, 'ANGLE (Google, Vulkan 1.3 SwiftShader Device)')).toBe(true);
+    expect(limitedGpu(16384, 'llvmpipe (LLVM)')).toBe(true);
+    expect(limitedGpu(16384, 'NVIDIA Direct3D11')).toBe(false);
+    expect(limitedGpu(8192)).toBe(false);
+  });
+
+  it('allows a slower mobile cadence and falls back on sustained overload', () => {
+    const monitor = new AdaptiveQuality();
+    for (let i = 0; i < 252; i++) expect(monitor.sample(25, 'medium', true)).toBe('medium');
+    for (let i = 0; i < 75; i++) expect(monitor.sample(40, 'medium', true)).toBe('medium');
+    expect(monitor.sample(40, 'medium', true)).toBe('low');
+  });
+
+  it('does not get stuck on a GPU delivering fewer than four frames per second', () => {
+    const monitor = new AdaptiveQuality();
+    let level: (typeof GRAPHICS_LEVELS)[number] = 'medium';
+    for (let i = 0; i < 20; i++) level = monitor.sample(310, level, true);
+    expect(level).toBe('low');
+  });
+
+  it('waits for sustained frame loss, ignores pauses and never oscillates', () => {
+    const monitor = new AdaptiveQuality();
+    let level: (typeof GRAPHICS_LEVELS)[number] = 'high';
+    const feed = (frames: number, ms: number) => {
+      for (let i = 0; i < frames; i++) level = monitor.sample(ms, level, false);
+      return level;
+    };
+    expect(feed(120, 16)).toBe('high');
+    expect(feed(50, 1000)).toBe('high');
+    expect(feed(40, 40)).toBe('high');
+    expect(feed(200, 16)).toBe('high');
+    expect(feed(80, 40)).toBe('medium');
+    expect(feed(50, 40)).toBe('medium');
+    expect(feed(100, 40)).toBe('low');
+    expect(feed(800, 12)).toBe('low');
+  });
+
   it('uses bounded defaults on mobile and low memory devices', () => {
     expect(recommendedQuality(true, 8, 8)).toBe('medium');
     expect(recommendedQuality(false, 2, 16)).toBe('low');
@@ -96,6 +144,23 @@ describe('visual settings', () => {
       expect(details.visible).toBe(details.count > 0);
     }
     disposeObjectSubtree(root);
+  });
+
+  it('changes cutouts on adaptive downshifts without re-uploading resident maps', () => {
+    const map = new THREE.Texture();
+    const mat = new THREE.MeshLambertMaterial({ map, alphaTest: 0.4 });
+    mat.userData.jyx2Converted = 'leaf';
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), mat);
+    applySceneQuality(mesh, 'high');
+    const version = map.version;
+    expect(mat.alphaToCoverage).toBe(true);
+    applySceneQuality(mesh, 'low', null);
+    expect(mat.alphaToCoverage).toBe(false);
+    expect(map.version).toBe(version);
+    expect(map.anisotropy).toBe(GRAPHICS_PROFILES.high.anisotropy);
+    applySceneQuality(mesh, 'low');
+    expect(map.anisotropy).toBe(1);
+    disposeObjectSubtree(mesh);
   });
 
   it('keeps the animated grass and actor cutout shader hooks after changing tier', () => {

@@ -183,6 +183,12 @@ class WuxiaAudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private bgmAudio: HTMLAudioElement | null = null;
+  private bgmCleanupMap = new WeakMap<HTMLAudioElement, () => void>();
+  private bgmRequestSeq = 0;
+  private pendingBgmSeq: number | null = null;
+  private resolvedBgmSrc: string | null = null;
+  private voiceRequestSeq = 0;
+  private previewRequestSeq = 0;
   private bgmFadeGain = 1;
   private bgmFadeIn: { startTime: number; durationMs: number; fromGain: number } | null = null;
   private fadingOutBgms: Array<{
@@ -237,11 +243,33 @@ class WuxiaAudioEngine {
     }
   }
 
+  private disposeBgmElement(el: HTMLAudioElement | null): void {
+    if (!el) return;
+    const cleanup = this.bgmCleanupMap.get(el);
+    if (cleanup) {
+      cleanup();
+      this.bgmCleanupMap.delete(el);
+    }
+    el.onerror = null;
+    try {
+      el.volume = 0;
+      el.pause();
+      if (typeof el.removeAttribute === 'function') {
+        el.removeAttribute('src');
+      } else {
+        el.src = '';
+      }
+      if (typeof el.load === 'function') {
+        el.load();
+      }
+    } catch {
+      // ignore mock/restricted media element teardown errors
+    }
+  }
+
   private clearAllFadingOutBgms(): void {
     for (const entry of this.fadingOutBgms) {
-      entry.el.onerror = null;
-      entry.el.volume = 0;
-      entry.el.pause();
+      this.disposeBgmElement(entry.el);
     }
     this.fadingOutBgms = [];
   }
@@ -255,9 +283,8 @@ class WuxiaAudioEngine {
 
   private enqueueFadeOut(el: HTMLAudioElement, startGain: number, durationMs: number): void {
     el.onerror = null;
-    if (this.muted || el.paused || startGain <= 0.001 || durationMs <= 0) {
-      el.volume = 0;
-      el.pause();
+    if (this.muted || this.mediaPauseCount > 0 || el.paused || startGain <= 0.001 || durationMs <= 0) {
+      this.disposeBgmElement(el);
       return;
     }
     this.fadingOutBgms.push({
@@ -312,9 +339,7 @@ class WuxiaAudioEngine {
         const eased = Math.cos(t * Math.PI * 0.5);
         entry.currentGain = entry.startGain * eased;
         if (t >= 1 || entry.currentGain <= 0.001) {
-          entry.el.volume = 0;
-          entry.el.onerror = null;
-          entry.el.pause();
+          this.disposeBgmElement(entry.el);
         } else {
           entry.el.volume = this.muted ? 0 : clampVolume(this.bgmVolume * entry.currentGain, 0);
           remaining.push(entry);
@@ -337,25 +362,19 @@ class WuxiaAudioEngine {
       hadPreviousTrack?: boolean;
     }
   ): void {
-    const prevEl = this.bgmAudio;
-    const prevGain = this.bgmFadeGain;
-    const hadActiveAudio = Boolean(prevEl && !prevEl.paused && prevGain > 0.001);
-    const isCrossfade = hadActiveAudio || Boolean(opts?.hadPreviousTrack) || this.fadingOutBgms.length > 0;
-    const fadeMs = opts?.fadeMs ?? (isCrossfade ? DEFAULT_BGM_CROSSFADE_MS : INITIAL_BGM_FADE_IN_MS);
-
-    if (prevEl) {
-      if (!this.muted && hadActiveAudio && fadeMs > 0) {
-        this.enqueueFadeOut(prevEl, prevGain, fadeMs);
-      } else {
-        prevEl.onerror = null;
-        prevEl.volume = 0;
-        prevEl.pause();
-      }
-    }
+    // Enforce strict single-active-BGM invariant: immediately stop & dispose any previous deck
+    // and fading decks so two BGM tracks can NEVER play concurrently (even under main-thread stalls,
+    // rapid scene switches, or iOS Safari read-only volume).
+    const fadeMs = opts?.fadeMs ?? INITIAL_BGM_FADE_IN_MS;
+    this.stopFadeLoop();
+    this.clearAllFadingOutBgms();
+    this.disposeBgmElement(this.bgmAudio);
+    this.bgmAudio = null;
 
     const nextEl = new Audio();
     nextEl.loop = true;
     this.bgmAudio = nextEl;
+    this.resolvedBgmSrc = src;
 
     if (opts?.fallbackSrc && opts.fallbackSrc !== src) {
       const fallbackSrc = opts.fallbackSrc;
@@ -367,9 +386,10 @@ class WuxiaAudioEngine {
           (!trackId || this.currentTrack === trackId) &&
           nextEl.getAttribute('src') === src
         ) {
-          this.currentTrackKey = fallbackSrc;
+          // Preserve canonical `this.currentTrackKey` so subsequent playBgm(id) still deduplicates.
+          this.resolvedBgmSrc = fallbackSrc;
           nextEl.src = fallbackSrc;
-          if (!this.muted) {
+          if (this.currentTrack !== null && !this.muted && this.mediaPauseCount === 0) {
             void nextEl.play().catch(() => {});
           }
         }
@@ -380,7 +400,7 @@ class WuxiaAudioEngine {
 
     this.watchBgmElement(nextEl);
     nextEl.src = src;
-    if (this.muted) {
+    if (this.muted || this.mediaPauseCount > 0) {
       this.bgmFadeGain = 1;
       this.bgmFadeIn = null;
       nextEl.volume = 0;
@@ -409,8 +429,18 @@ class WuxiaAudioEngine {
    */
   private watchBgmElement(el: HTMLAudioElement): void {
     let retries = 0;
+    let disposed = false;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const schedule = (ms: number) => {
+      if (disposed) return;
+      const id = setTimeout(() => {
+        timers.delete(id);
+        if (!disposed) recover();
+      }, ms);
+      timers.add(id);
+    };
     const recover = () => {
-      if (!this.wantsBgmPlaying(el) || !el.paused || retries >= 5) return;
+      if (disposed || !this.wantsBgmPlaying(el) || !el.paused || retries >= 5) return;
       retries += 1;
       if (el.error) {
         const src = el.getAttribute('src');
@@ -418,12 +448,25 @@ class WuxiaAudioEngine {
       }
       void el.play().catch(() => this.armGestureResume());
     };
-    el.addEventListener?.('playing', () => {
+    const onPlaying = () => {
       retries = 0;
+    };
+    const onPause = () => schedule(250);
+    const onError = () => schedule(500);
+    const onStalled = () => schedule(1500);
+    el.addEventListener?.('playing', onPlaying);
+    el.addEventListener?.('pause', onPause);
+    el.addEventListener?.('error', onError);
+    el.addEventListener?.('stalled', onStalled);
+    this.bgmCleanupMap.set(el, () => {
+      disposed = true;
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      el.removeEventListener?.('playing', onPlaying);
+      el.removeEventListener?.('pause', onPause);
+      el.removeEventListener?.('error', onError);
+      el.removeEventListener?.('stalled', onStalled);
     });
-    el.addEventListener?.('pause', () => setTimeout(recover, 250));
-    el.addEventListener?.('error', () => setTimeout(recover, 500));
-    el.addEventListener?.('stalled', () => setTimeout(recover, 1500));
   }
 
   private ensureVisibilityListener(): void {
@@ -588,13 +631,14 @@ class WuxiaAudioEngine {
         }
       }
     } else {
-      if (this.bgmAudio) {
-        this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
-        void this.bgmAudio.play().catch(() => {});
-      }
-      if (this.currentTrack && !/^\d+$/.test(this.currentTrack) && !isDirectAudioSource(this.currentTrack)) {
-        this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
-        this.startBgmTimer(this.currentTrack as BgmTrack);
+      if (this.currentTrack !== null && this.mediaPauseCount === 0) {
+        if (this.bgmAudio) {
+          this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
+          void this.bgmAudio.play().catch(() => {});
+        } else if (!/^\d+$/.test(this.currentTrack) && !isDirectAudioSource(this.currentTrack)) {
+          this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
+          this.startBgmTimer(this.currentTrack as BgmTrack);
+        }
       }
       for (const [channel, track] of Array.from(this.ambientTracks.entries())) {
         if (track.el) {
@@ -622,21 +666,22 @@ class WuxiaAudioEngine {
     this.musicPrefix = next;
     // Invalidate any numeric track from the previous MOD's music bank so switching MODs never leaks OSTs.
     if (this.currentTrack && /^\d+$/.test(this.currentTrack)) {
+      this.bgmRequestSeq++;
+      this.pendingBgmSeq = null;
       this.currentTrack = null;
       this.currentTrackKey = null;
-      if (this.bgmAudio) {
-        const prev = this.bgmAudio;
-        const prevGain = this.bgmFadeGain;
-        this.bgmAudio = null;
-        this.bgmFadeIn = null;
-        this.bgmFadeGain = 1;
-        this.enqueueFadeOut(prev, prevGain, DEFAULT_BGM_CROSSFADE_MS);
-      }
+      this.resolvedBgmSrc = null;
+      this.stopFadeLoop();
+      this.clearAllFadingOutBgms();
+      this.disposeBgmElement(this.bgmAudio);
+      this.bgmAudio = null;
+      this.bgmFadeIn = null;
+      this.bgmFadeGain = 1;
     }
   }
 
   public getCurrentBgmSrc(): string | null {
-    return this.bgmAudio?.getAttribute('src') ?? this.currentTrackKey;
+    return this.resolvedBgmSrc ?? this.bgmAudio?.getAttribute('src') ?? this.currentTrackKey;
   }
 
   public playBgm(track: string, opts?: { fadeMs?: number }): void {
@@ -646,7 +691,10 @@ class WuxiaAudioEngine {
     const resolvedNumericSrc = isNumeric ? resolveBuiltinMusicUrl(id, this.musicPrefix) : null;
     const trackKey = resolvedNumericSrc ?? id;
 
-    if (this.currentTrackKey === trackKey && (this.bgmAudio || this.timer !== null)) {
+    if (
+      this.currentTrackKey === trackKey &&
+      (this.bgmAudio || this.timer !== null || this.pendingBgmSeq === this.bgmRequestSeq)
+    ) {
       if (this.bgmAudio && this.bgmAudio.paused && !this.muted && this.mediaPauseCount === 0) {
         this.startFadeIn(opts?.fadeMs ?? INITIAL_BGM_FADE_IN_MS, 0);
         void this.bgmAudio.play().catch(() => {});
@@ -655,13 +703,22 @@ class WuxiaAudioEngine {
     }
 
     const hadPreviousTrack = this.currentTrack !== null || this.timer !== null;
+    const reqSeq = ++this.bgmRequestSeq;
+    this.pendingBgmSeq = null;
     this.currentTrack = id;
     this.currentTrackKey = trackKey;
+    this.resolvedBgmSrc = null;
+    // Immediately tear down previous deck/fades/timer so nothing overlaps while a new track resolves.
     this.stopBgmTimer();
+    this.stopFadeLoop();
+    this.clearAllFadingOutBgms();
+    this.disposeBgmElement(this.bgmAudio);
+    this.bgmAudio = null;
+    this.bgmFadeIn = null;
 
     if (typeof window === 'undefined') return;
 
-    // Numeric track ID -> play active MOD's isolated MP3 bank (with graceful base-bank fallback) with crossfade!
+    // Numeric track ID -> play active MOD's isolated MP3 bank (with graceful base-bank fallback)
     if (resolvedNumericSrc) {
       const fallbackSrc = withBasePath(`/assets/jyx2/${DEFAULT_MUSIC_PREFIX}/${id}.mp3`);
       this.transitionToAudioTrack(resolvedNumericSrc, {
@@ -673,10 +730,12 @@ class WuxiaAudioEngine {
       return;
     }
 
-    // Custom MOD audio file or direct URL with crossfade
+    // Custom MOD audio file or direct URL (guarded by monotonic request token against async races)
     if (isDirectAudioSource(id)) {
       const playResolved = (src: string) => {
-        if (this.currentTrack !== id) return;
+        if (reqSeq !== this.bgmRequestSeq || this.currentTrack !== id) return;
+        this.pendingBgmSeq = null;
+        if (!src || isLocalModAssetPath(src)) return;
         this.transitionToAudioTrack(src, {
           trackId: id,
           fadeMs: opts?.fadeMs,
@@ -688,7 +747,12 @@ class WuxiaAudioEngine {
         if (syncSrc && !isLocalModAssetPath(syncSrc)) {
           playResolved(syncSrc);
         } else {
-          void resolveModAssetUrlAsync(id).then(playResolved);
+          this.pendingBgmSeq = reqSeq;
+          void resolveModAssetUrlAsync(id)
+            .then(playResolved)
+            .catch(() => {
+              if (this.pendingBgmSeq === reqSeq) this.pendingBgmSeq = null;
+            });
         }
       } else {
         playResolved(withBasePath(id));
@@ -696,16 +760,10 @@ class WuxiaAudioEngine {
       return;
     }
 
-    if (this.bgmAudio) {
-      const prev = this.bgmAudio;
-      const prevGain = this.bgmFadeGain;
-      this.bgmAudio = null;
-      this.enqueueFadeOut(prev, prevGain, opts?.fadeMs ?? DEFAULT_BGM_CROSSFADE_MS);
-    }
     const normalized = (id in PENTATONIC ? id : 'village') as BgmTrack;
     this.step = 0;
-    if (!this.muted) {
-      this.startFadeIn(opts?.fadeMs ?? (hadPreviousTrack ? DEFAULT_BGM_CROSSFADE_MS : INITIAL_BGM_FADE_IN_MS), 0);
+    if (!this.muted && this.mediaPauseCount === 0) {
+      this.startFadeIn(opts?.fadeMs ?? INITIAL_BGM_FADE_IN_MS, 0);
       this.startBgmTimer(normalized);
     }
   }
@@ -718,6 +776,8 @@ class WuxiaAudioEngine {
    */
   public pauseBgmForMedia(): () => void {
     this.mediaPauseCount++;
+    this.stopFadeLoop();
+    this.clearAllFadingOutBgms();
     this.stopBgmTimer();
     this.bgmAudio?.pause();
     let released = false;
@@ -725,11 +785,11 @@ class WuxiaAudioEngine {
       if (released) return;
       released = true;
       this.mediaPauseCount = Math.max(0, this.mediaPauseCount - 1);
-      if (this.mediaPauseCount > 0 || this.muted) return;
+      if (this.mediaPauseCount > 0 || this.muted || this.currentTrack === null) return;
       if (this.bgmAudio && this.bgmAudio.src) {
         this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
         void this.bgmAudio.play().catch(() => {});
-      } else if (this.currentTrack && !/^\d+$/.test(this.currentTrack) && !isDirectAudioSource(this.currentTrack)) {
+      } else if (!/^\d+$/.test(this.currentTrack) && !isDirectAudioSource(this.currentTrack)) {
         this.startFadeIn(INITIAL_BGM_FADE_IN_MS, 0);
         this.startBgmTimer(this.currentTrack as BgmTrack);
       }
@@ -737,7 +797,7 @@ class WuxiaAudioEngine {
   }
 
   public resumeIfNeeded(): void {
-    if (this.muted || this.mediaPauseCount > 0) return;
+    if (this.muted || this.mediaPauseCount > 0 || this.currentTrack === null) return;
     this.ensureVisibilityListener();
     if (this.ctx && isContextSuspendedOrInterrupted(this.ctx)) {
       void this.ctx.resume().catch(() => this.armGestureResume());
@@ -753,8 +813,11 @@ class WuxiaAudioEngine {
   }
 
   public stopBgm(opts?: { fadeMs?: number }): void {
+    this.bgmRequestSeq++;
+    this.pendingBgmSeq = null;
     this.currentTrack = null;
     this.currentTrackKey = null;
+    this.resolvedBgmSrc = null;
     this.stopBgmTimer();
     const fadeMs = opts?.fadeMs ?? 0;
     if (fadeMs > 0 && !this.muted && this.bgmAudio && !this.bgmAudio.paused) {
@@ -770,11 +833,8 @@ class WuxiaAudioEngine {
     this.bgmFadeIn = null;
     this.bgmFadeGain = 1;
     this.clearAllFadingOutBgms();
-    if (this.bgmAudio) {
-      this.bgmAudio.onerror = null;
-      this.bgmAudio.volume = 0;
-      this.bgmAudio.pause();
-    }
+    this.disposeBgmElement(this.bgmAudio);
+    this.bgmAudio = null;
   }
 
   private stopBgmTimer(): void {
@@ -968,6 +1028,7 @@ class WuxiaAudioEngine {
 
   /** Stops the active single-channel voice track (if any). */
   public stopVoice(): void {
+    this.voiceRequestSeq++;
     if (!this.voiceEl) return;
     try {
       this.voiceEl.pause();
@@ -987,12 +1048,12 @@ class WuxiaAudioEngine {
     if (!relPath || this.muted || typeof window === 'undefined') return;
     const raw = relPath.trim();
     if (!raw) return;
+    const reqSeq = this.voiceRequestSeq;
     const volMul = Math.max(0, Math.min(1.5, opts.volume ?? 1));
     this.voiceVolMul = volMul;
 
     const start = (url: string) => {
-      if (this.muted || !url || isLocalModAssetPath(url)) return;
-      this.stopVoice();
+      if (reqSeq !== this.voiceRequestSeq || this.muted || !url || isLocalModAssetPath(url)) return;
       this.voiceVolMul = volMul;
       const audio = new Audio(url);
       audio.volume = Math.max(0, Math.min(1, this.sfxVolume * volMul));
@@ -1013,9 +1074,11 @@ class WuxiaAudioEngine {
       if (syncUrl && !isLocalModAssetPath(syncUrl)) {
         start(syncUrl);
       } else {
-        void resolveModAssetUrlAsync(raw).then((resolved) => {
-          if (resolved && !isLocalModAssetPath(resolved)) start(resolved);
-        });
+        void resolveModAssetUrlAsync(raw)
+          .then((resolved) => {
+            if (resolved && !isLocalModAssetPath(resolved)) start(resolved);
+          })
+          .catch(() => {});
       }
       return;
     }
@@ -1226,6 +1289,7 @@ class WuxiaAudioEngine {
   }
 
   public stopPreview(): void {
+    this.previewRequestSeq++;
     if (this.previewEl) {
       this.previewEl.pause();
       this.previewEl.src = '';
@@ -1242,9 +1306,10 @@ class WuxiaAudioEngine {
     if (!source || this.muted || typeof window === 'undefined') return;
     const raw = source.trim();
     if (!raw || raw === '-1') return;
+    const reqSeq = this.previewRequestSeq;
 
     const launch = (url: string, fallbackUrl?: string) => {
-      if (this.muted || !url) return;
+      if (reqSeq !== this.previewRequestSeq || this.muted || !url) return;
       const el = new Audio(url);
       el.volume = kind === 'bgm' ? this.bgmVolume : this.sfxVolume;
       this.previewEl = el;
@@ -1266,7 +1331,7 @@ class WuxiaAudioEngine {
     if (isLocalModAssetPath(raw)) {
       const syncUrl = resolveModAssetUrlSync(raw);
       if (syncUrl && !isLocalModAssetPath(syncUrl)) launch(syncUrl);
-      else void resolveModAssetUrlAsync(raw).then((u) => launch(u));
+      else void resolveModAssetUrlAsync(raw).then((u) => launch(u)).catch(() => {});
       return;
     }
     if (/^(https?:|blob:|data:|\/)/i.test(raw)) {

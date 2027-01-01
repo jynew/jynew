@@ -7,6 +7,7 @@ import {
 import type { SceneAtmosphere } from '../../core/schema/modSchema';
 import type { WeatherGroundEffect } from '../core/types';
 import { withBasePath } from '../../platform/basePath';
+import { trackPendingAsset } from '../core/AssetCache';
 import type { TerrainHeightField } from './TerrainGrid';
 
 const DUMMY_HEIGHT_DATA = new Uint16Array([0]);
@@ -229,7 +230,7 @@ async function resolveParticleUrl(raw: string): Promise<string> {
 }
 
 function loadImageElement(url: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
+  const p = new Promise<HTMLImageElement | null>((resolve) => {
     if (typeof Image === 'undefined') {
       resolve(null);
       return;
@@ -240,6 +241,8 @@ function loadImageElement(url: string): Promise<HTMLImageElement | null> {
     img.onerror = () => resolve(null);
     img.src = url;
   });
+  trackPendingAsset(p);
+  return p;
 }
 
 export class AtmosphereParticles extends THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial> {

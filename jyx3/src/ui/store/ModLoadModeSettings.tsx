@@ -21,8 +21,8 @@ interface CopyRow {
 }
 
 /**
- * Data source setting: how MODs from online sources load. The web build offers streaming
- * (default) and full download; packaged apps always download in full.
+ * Data source setting: how MODs from online sources load. The web build offers full download
+ * (default) and streaming; packaged apps always download in full.
  */
 export const ModLoadModeSettings: React.FC = () => {
   useLocale();
@@ -76,14 +76,14 @@ export const ModLoadModeSettings: React.FC = () => {
   const defaultMode = getDefaultModLoadMode();
   const options: Array<{ mode: ModLoadMode; title: string; desc: string }> = [
     {
-      mode: 'stream',
-      title: `${t('流式加载')}${defaultMode === 'stream' ? t('（默认）') : ''}`,
-      desc: t('进入游戏更快，资源按需联网读取，需要保持网络连接'),
-    },
-    {
       mode: 'full',
       title: `${t('全量下载')}${defaultMode === 'full' ? t('（默认）') : ''}`,
       desc: t('首次游玩先完整下载到本地，之后可离线运行，有新版本时自动更新'),
+    },
+    {
+      mode: 'stream',
+      title: `${t('流式加载')}${defaultMode === 'stream' ? t('（默认）') : ''}`,
+      desc: t('进入游戏更快，资源按需联网读取，需要保持网络连接'),
     },
   ];
   const activeDesc = options.find((o) => o.mode === loadMode)?.desc ?? '';

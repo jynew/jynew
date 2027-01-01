@@ -390,13 +390,14 @@ export class BattleStageRenderer {
   }
 
   public setQuality(
-    q: GraphicsQuality, aniso = GRAPHICS_PROFILES[q].anisotropy, samples = GRAPHICS_PROFILES[q].samples
+    q: GraphicsQuality, aniso = GRAPHICS_PROFILES[q].anisotropy, samples = GRAPHICS_PROFILES[q].samples,
+    keepTextureFilters = false
   ): void {
     this.quality = q;
     this.samples = samples;
     this.vfx.setParticleDensity(GRAPHICS_PROFILES[q].particles);
     this.maxAnisotropy = aniso;
-    applySceneQuality(this.battleGroup, q, aniso, samples);
+    applySceneQuality(this.battleGroup, q, keepTextureFilters ? null : aniso, samples);
   }
 
   public setSkillCatalog(modId: string, skills: readonly SkillDef[], items: readonly ItemDef[] = []): void {

@@ -29,7 +29,7 @@ import {
   type MainHudMinimapSpec,
   type MainHudPartyCard,
 } from '../../core/extensions/coreHookTypes';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import { useResolvedAsset } from '../../assets/assetResolver';
 import { expNeededForLevel } from '../../core/rpg/roleLogic';
 import { SceneRenderer } from '../../engine/SceneRenderer';
 import { setActiveModAssetContext } from '../../platform/localWorkspace';
@@ -74,8 +74,8 @@ function HudResolvedImg({
   className?: string;
   style?: React.CSSProperties;
 }) {
-  const url = useResolvedAssetUrl(src);
-  if (!url) return null;
+  const { url, pending } = useResolvedAsset(src);
+  if (pending || !url) return null;
   return <img src={url} alt={alt} className={className} style={style} draggable={false} />;
 }
 
@@ -283,6 +283,7 @@ export const GamePlayView: React.FC = () => {
     battleUnitClipCue,
     lastMovePath,
     graphicsQuality,
+    automaticGraphics,
     viewportMode,
     screenDark,
     screenVignette,
@@ -487,8 +488,21 @@ export const GamePlayView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    rendererRef.current?.setGraphicsQuality(graphicsQuality);
-  }, [graphicsQuality]);
+    const engine = rendererRef.current;
+    if (!engine) return;
+    const level = automaticGraphics ? engine.automaticGraphicsLevel(graphicsQuality) : graphicsQuality;
+    engine.setGraphicsQuality(level);
+    if (level !== graphicsQuality) useGameStore.setState({ graphicsQuality: level });
+  }, [graphicsQuality, automaticGraphics]);
+
+  useEffect(() => {
+    const engine = rendererRef.current;
+    if (!engine || !automaticGraphics) return;
+    engine.watchAutomaticQuality(level => {
+      if (useGameStore.getState().automaticGraphics) useGameStore.setState({ graphicsQuality: level });
+    }, battle ? battleLoading : sceneLoading);
+    return () => engine.watchAutomaticQuality();
+  }, [automaticGraphics, Boolean(battle), battleLoading, sceneLoading]);
 
   useEffect(() => {
     rendererRef.current?.setViewportMode(viewportMode);
@@ -1016,12 +1030,18 @@ export const GamePlayView: React.FC = () => {
       renderer.syncBattle(null);
       if (wasInBattleRef.current && effectiveScene) {
         wasInBattleRef.current = false;
-        if (effectiveScene.sceneGltfUrl) {
-          setReadySceneKey(null);
+        const alreadyLoaded = renderer.hasLoadedExploreScene(
+          effectiveScene.id,
+          effectiveScene.sceneGltfUrl
+        );
+        if (!alreadyLoaded) {
+          if (effectiveScene.sceneGltfUrl) {
+            setReadySceneKey(null);
+          }
+          const protStyle = getPartyLeader(runtime?.party, activeMod.protagonistId)?.modelStyle ?? 'hero';
+          const protCharDef = activeMod.characters.find((c) => c.id === getPartyLeader(runtime?.party, activeMod.protagonistId)?.characterId);
+          renderer.loadScene(effectiveScene, protStyle, protCharDef?.gltfUrl);
         }
-        const protStyle = getPartyLeader(runtime?.party, activeMod.protagonistId)?.modelStyle ?? 'hero';
-        const protCharDef = activeMod.characters.find((c) => c.id === getPartyLeader(runtime?.party, activeMod.protagonistId)?.characterId);
-        renderer.loadScene(effectiveScene, protStyle, protCharDef?.gltfUrl);
         if (runtime) {
           renderer.setPlayerPosition(runtime.playerPos);
           renderer.setRuntimeFlags({

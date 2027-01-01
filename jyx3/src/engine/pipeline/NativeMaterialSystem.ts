@@ -89,6 +89,7 @@ export interface NativeMaterialOptions {
   cutoutWeight?: { value: number };
   actorScale?: { value: number };
   maxAnisotropy?: number;
+  surfaceDetail?: boolean;
   onShaderCreated?: (mat: THREE.Material, refs: NativeShaderUniformRef) => void;
 }
 
@@ -1511,13 +1512,54 @@ export function applyOutlineQuality(mat: THREE.Material, quality: GraphicsQualit
   mat.visible = quality !== 'low' || mat.userData.isCharacterOutline === true;
 }
 
+// Keep the originating texture owned by the GLB, even when a lower tier
+// temporarily removes its normal sampler. Do not put textures in userData:
+// Three.js deep-copies it when making a prefab clone.
+const detailedSurfaces = new WeakMap<THREE.MeshLambertMaterial, THREE.Texture | null>();
+
+export function setDetailNormal(mat: THREE.MeshLambertMaterial, normal: THREE.Texture | null): void {
+  detailedSurfaces.set(mat, normal);
+}
+
+function preserveSurfaceDetail(mat: THREE.MeshLambertMaterial, source: THREE.MeshStandardMaterial): void {
+  setDetailNormal(mat, source.normalMap ?? null);
+  if (source.normalMap) {
+    mat.normalMap = source.normalMap;
+    mat.normalScale.copy(source.normalScale);
+  }
+  const compile = mat.onBeforeCompile;
+  const key = mat.customProgramCacheKey();
+  mat.customProgramCacheKey = () => key + ':surface-detail';
+  mat.onBeforeCompile = (shader, renderer) => {
+    compile.call(mat, shader, renderer);
+    if (!mat.defines?.JYX_SURFACE_DETAIL) return;
+    // Recover a narrow band of detail between two filtered mip levels.
+    // Apply the same bounded gain to RGB. Preserve cutout alpha and flat colours.
+    const sample = THREE.ShaderChunk.map_fragment.replace(
+      'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
+      /* glsl */ `
+      vec4 sampledDiffuseColor = texture2D(map, vMapUv, -0.55);
+      #ifdef USE_ALPHATEST
+        sampledDiffuseColor.a = texture2D(map, vMapUv).a;
+      #endif
+      vec3 coarse = texture2D(map, vMapUv, 0.85).rgb;
+      const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+      float fineY = dot(sampledDiffuseColor.rgb, luma);
+      float detail = (fineY - dot(coarse, luma)) / max(0.04, fineY);
+      sampledDiffuseColor.rgb *= 1.0 + clamp(detail * 0.36, -0.09, 0.09);
+      `
+    );
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', sample);
+  };
+}
+
 /**
  * Keep node visibility under gameplay control. A quality change can turn off
  * an outline material without revealing hidden NPCs, chests or their siblings.
  */
 export function applySceneQuality(
   root: THREE.Object3D, quality: GraphicsQuality,
-  aniso = GRAPHICS_PROFILES[quality].anisotropy, samples = GRAPHICS_PROFILES[quality].samples
+  aniso: number | null = GRAPHICS_PROFILES[quality].anisotropy, samples = GRAPHICS_PROFILES[quality].samples
 ): void {
   const seen = new Set<THREE.Material>();
   root.traverse((obj) => {
@@ -1541,6 +1583,20 @@ export function applySceneQuality(
           mat.needsUpdate = true;
         }
       }
+      if (mat instanceof THREE.MeshLambertMaterial && detailedSurfaces.has(mat)) {
+        const enabled = quality === 'high' || quality === 'extreme';
+        if (enabled !== !!mat.defines?.JYX_SURFACE_DETAIL) {
+          mat.defines ??= {};
+          if (enabled) mat.defines.JYX_SURFACE_DETAIL = 1;
+          else delete mat.defines.JYX_SURFACE_DETAIL;
+          mat.needsUpdate = true;
+        }
+        mat.normalMap = enabled ? detailedSurfaces.get(mat) ?? null : null;
+        if (aniso !== null) applyTextureAnisotropy(mat.normalMap, aniso);
+      }
+      // An automatic step down must not invalidate every resident WebGL texture.
+      // New textures will get the new profile when they are loaded.
+      if (aniso === null) continue;
       const anyMat = mat as THREE.MeshLambertMaterial;
       applyTextureAnisotropy(anyMat.map, aniso);
       applyTextureAnisotropy(anyMat.emissiveMap, aniso);
@@ -2183,6 +2239,11 @@ export function applyNativeWuxiaMaterials(
       delete replacement.userData._sharedCachedMaterial;
       if (willProtectView && options.viewTarget) {
         protectActorView(replacement, options.viewTarget, options.cutoutWeight, options.actorScale);
+      }
+      if (options.surfaceDetail && map && replacement instanceof THREE.MeshLambertMaterial &&
+          (kind === 'standard' || kind === 'mktoon' || kind === 'static' ||
+            (kind === 'leaf' && !isFoliageLeafMaterial(std.name)))) {
+        preserveSurfaceDetail(replacement, std);
       }
       if (foot) blendRockFooting(replacement, foot);
       if (!portrait && kind === rawKind && !customWindEnabled && !isCustomPrepared) {

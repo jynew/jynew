@@ -2,6 +2,7 @@ import {
   OFFLINE_COPY_CACHE,
   coreOfflineManifestUrl,
   deleteOfflineCopy,
+  ensureOfflineUrlsCached,
   installOfflineCopy,
   readOfflineCopies,
   offlineManifestUrlForPackage,
@@ -139,6 +140,7 @@ export async function installWebOfflineCopy(
   return installOfflineCopy({
     ...opts,
     skipFile: opts.skipFile ?? shouldSkipOfflineAssetForDevice,
+    filterKey: opts.filterKey ?? `${getLocale().toLowerCase()}:m${isMobileWebEnvironment() ? 1 : 0}`,
     deps: { caches, fetch: window.fetch.bind(window) },
   });
 }
@@ -155,4 +157,27 @@ export async function listWebOfflineCopies(): Promise<{ copies: OfflineCopySumma
 export async function deleteWebOfflineCopy(manifestUrl: string): Promise<void> {
   if (!canUseWebOfflineCopies()) return;
   await deleteOfflineCopy({ caches }, manifestUrl);
+}
+
+/**
+ * Best-effort prefetch of site-hosted `/assets/...` files (e.g. shared 3D scenes/models referenced
+ * by remote or local MODs) into the web offline cache when running in full load mode.
+ */
+export async function ensureWebOfflineUrlsCached(sitePaths: readonly string[]): Promise<void> {
+  if (!canUseWebOfflineCopies() || sitePaths.length === 0) return;
+  const urls = Array.from(
+    new Set(
+      sitePaths
+        .map((p) => p.trim())
+        .filter((p) => p.startsWith('/assets/'))
+        .map((p) => new URL(withBasePath(p), window.location.href).href)
+    )
+  );
+  if (urls.length === 0) return;
+  try {
+    await ensureWorker();
+    await ensureOfflineUrlsCached(urls, { caches, fetch: window.fetch.bind(window) });
+  } catch (err) {
+    console.warn('[JYX3] extra site assets prefetch skipped', err);
+  }
 }

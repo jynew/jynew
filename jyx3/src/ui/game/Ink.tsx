@@ -10,7 +10,7 @@ import {
   getItemIconUrl,
   getFallbackItemIconUrl,
 } from '../../assets/jyx2Assets';
-import { useResolvedAsset, useResolvedAssetUrl } from '../../assets/assetResolver';
+import { useResolvedAsset } from '../../assets/assetResolver';
 import { useGameStore } from '../../store/gameStore';
 import { Back } from './controls/Controls';
 import { t, tMod } from '../../core/i18n';
@@ -236,7 +236,8 @@ export function ItemArt({ item }: { item: { name: string; iconId?: string | numb
   useLocale();
   const sample = useGameStore((s) => s.activeMod.meta.id === sampleId);
   const custom = typeof item.iconId === 'string' && item.iconId.includes('/');
-  const url = useResolvedAssetUrl(custom ? String(item.iconId) : undefined);
+  const resolvedIcon = useResolvedAsset(custom ? String(item.iconId) : undefined);
+  const url = resolvedIcon.pending ? undefined : resolvedIcon.url;
   if (sample && !custom) {
     for (const [name, labels] of Object.entries(atlases)) {
       const i = labels.indexOf(item.name);
@@ -258,7 +259,7 @@ export function ItemArt({ item }: { item: { name: string; iconId?: string | numb
       className="ink-object"
       alt=""
       draggable={false}
-      src={url || getItemIconUrl(item.iconId)}
+      src={custom && resolvedIcon.pending ? undefined : (url || getItemIconUrl(item.iconId))}
       onError={(e) => {
         if (!e.currentTarget.src.startsWith('data:'))
           e.currentTarget.src = getFallbackItemIconUrl(item.iconId);
@@ -311,12 +312,12 @@ const artBySchool: Record<string, number> = {
 export function SkillArt({ name, category, iconUrl }: { name: string; category?: string; iconUrl?: string }) {
   useLocale();
   const trimmed = iconUrl?.trim() || undefined;
-  const resolved = useResolvedAssetUrl(trimmed);
+  const { url: resolved, pending } = useResolvedAsset(trimmed);
   const [broken, setBroken] = React.useState(false);
   React.useEffect(() => {
     setBroken(false);
-  }, [trimmed]);
-  if (trimmed && resolved && !broken) {
+  }, [trimmed, resolved]);
+  if (trimmed && !pending && resolved && !broken) {
     return (
       <span className="ink-art ink-art--custom" aria-hidden="true">
         <img src={resolved} alt="" draggable={false} onError={() => setBroken(true)} />
