@@ -129,8 +129,41 @@ export function getAllAvailableVfxPrefabs(
 }
 
 /** Built-in VFX paths are site-absolute; a MOD's own `assets/...` paths go through its resolver. */
+let resolvedLocalVfxVersion = -1;
+const resolvedLocalVfxUrls = new Map<string, string>();
+
+function syncVfxLocalUrlCache(): void {
+  const cur = getRuntimeAssetContextVersion();
+  if (resolvedLocalVfxVersion !== cur) {
+    resolvedLocalVfxVersion = cur;
+    resolvedLocalVfxUrls.clear();
+  }
+}
+
 function resolveVfxAssetUrl(url: string): string {
-  return withBasePath(isLocalModAssetPath(url) ? resolveModAssetUrlSync(url) : url);
+  if (!isLocalModAssetPath(url)) return withBasePath(url);
+  syncVfxLocalUrlCache();
+  const cached = resolvedLocalVfxUrls.get(url);
+  if (cached) return cached;
+  const sync = resolveModAssetUrlSync(url);
+  if (sync && !isLocalModAssetPath(sync)) {
+    resolvedLocalVfxUrls.set(url, withBasePath(sync));
+    return withBasePath(sync);
+  }
+  return withBasePath(sync || url);
+}
+
+async function resolveVfxAssetUrlAsync(url: string): Promise<string> {
+  if (!isLocalModAssetPath(url)) return withBasePath(url);
+  syncVfxLocalUrlCache();
+  const cached = resolvedLocalVfxUrls.get(url);
+  if (cached) return cached;
+  const resolved = await resolveModAssetUrlAsync(url);
+  const finalUrl = withBasePath(resolved || url);
+  if (resolved && !isLocalModAssetPath(resolved)) {
+    resolvedLocalVfxUrls.set(url, finalUrl);
+  }
+  return finalUrl;
 }
 
 // ============================================================================
@@ -285,9 +318,18 @@ export async function preloadJyx2VfxPrefabAssets(
     if (!mat) return;
     for (const u of [mat.mainTexUrl, mat.noiseTexUrl, mat.maskTexUrl, mat.emissionTexUrl]) {
       if (!u) continue;
-      loadVfxTexture(u);
-      const p = vfxTexReadyCache.get(resolveVfxAssetUrl(u));
-      if (p) tasks.push(p);
+      if (isLocalModAssetPath(u)) {
+        tasks.push(
+          resolveVfxAssetUrlAsync(u).then(() => {
+            loadVfxTexture(u);
+            return vfxTexReadyCache.get(resolveVfxAssetUrl(u));
+          })
+        );
+      } else {
+        loadVfxTexture(u);
+        const p = vfxTexReadyCache.get(resolveVfxAssetUrl(u));
+        if (p) tasks.push(p);
+      }
     }
   };
   for (const em of def.emitters ?? []) {
@@ -416,13 +458,13 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
     vfxGeoCache.set(meshUrl, p);
     return p;
   }
-  const resolved = resolveVfxAssetUrl(meshUrl);
-  const existing = vfxGeoCache.get(resolved);
+  const cacheKey = isLocalModAssetPath(meshUrl) ? `local:${getRuntimeAssetContextVersion()}:${meshUrl}` : resolveVfxAssetUrl(meshUrl);
+  const existing = vfxGeoCache.get(cacheKey);
   if (existing) return existing;
   const isGlb = /\.(glb|gltf)(?:[?#]|$)/i.test(meshUrl.trim());
   const loadGroupPromise = isGlb
     ? loadNativeModelAsset(meshUrl).then((res) => res.root)
-    : vfxFbxLoader.loadAsync(resolved);
+    : resolveVfxAssetUrlAsync(meshUrl).then((url) => vfxFbxLoader.loadAsync(url));
   const p = loadGroupPromise
     .then((group) => {
       group.updateMatrixWorld(true);
@@ -464,19 +506,19 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
       return merged;
     })
     .catch(() => {
-      vfxGeoCache.delete(resolved);
+      vfxGeoCache.delete(cacheKey);
       return createBuiltinGeometry('builtin:quad');
     });
-  vfxGeoCache.set(resolved, p);
+  vfxGeoCache.set(cacheKey, p);
   return p;
 }
 
 function loadDragonScene(meshUrl: string): Promise<CachedDragonScene> {
-  const resolved = resolveVfxAssetUrl(meshUrl);
-  const existing = vfxDragonSceneCache.get(resolved);
+  const cacheKey = isLocalModAssetPath(meshUrl) ? `local:${getRuntimeAssetContextVersion()}:${meshUrl}` : resolveVfxAssetUrl(meshUrl);
+  const existing = vfxDragonSceneCache.get(cacheKey);
   if (existing) return existing;
-  const p = vfxFbxLoader
-    .loadAsync(resolved)
+  const p = resolveVfxAssetUrlAsync(meshUrl)
+    .then((url) => vfxFbxLoader.loadAsync(url))
     .then((root) => {
     // Protect shared morph-target BufferGeometries & GPU DataArrayTextures from per-cast disposal.
     markSharedModelSubtree(root);
@@ -543,7 +585,7 @@ function loadDragonScene(meshUrl: string): Promise<CachedDragonScene> {
 
     return { root, animations: root.animations ?? [], normScale, morphOrderByMeshName };
   });
-  vfxDragonSceneCache.set(resolved, p);
+  vfxDragonSceneCache.set(cacheKey, p);
   return p;
 }
 
@@ -868,25 +910,32 @@ export function createVfxShaderWarmupGroup(): THREE.Group {
   instGeo.index = dummyQuad.index;
   instGeo.setAttribute('position', dummyQuad.getAttribute('position'));
   instGeo.setAttribute('uv', dummyQuad.getAttribute('uv'));
-  instGeo.setAttribute('aColor', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1, 1]), 4));
-  instGeo.setAttribute('aUvRect', new THREE.InstancedBufferAttribute(new Float32Array([0, 0, 1, 1]), 4));
-  instGeo.setAttribute('aLifeT', new THREE.InstancedBufferAttribute(new Float32Array([0.5]), 1));
+  // Must match INSTANCED_VFX_VERT attribute names exactly so driver shader compile warms up cleanly.
+  instGeo.setAttribute('aInstanceColor', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1, 1]), 4));
+  instGeo.setAttribute('aInstanceUvRect', new THREE.InstancedBufferAttribute(new Float32Array([0, 0, 1, 1]), 4));
+  instGeo.setAttribute('aInstanceLifeT', new THREE.InstancedBufferAttribute(new Float32Array([0.5]), 1));
 
-  const mInstAdd = new THREE.InstancedMesh(instGeo, makeMat('add', true), 1);
-  mInstAdd.frustumCulled = false;
-  group.add(mInstAdd);
+  const warmupKinds: Array<Jyx2VfxMaterialData['shaderKind']> = [
+    'add',
+    'add_alpha8',
+    'alpha_blend',
+    'sword_slash',
+    'dissolve',
+    'distortion',
+  ];
+  for (const kind of warmupKinds) {
+    const mInst = new THREE.InstancedMesh(instGeo, makeMat(kind, true), 1);
+    mInst.frustumCulled = false;
+    group.add(mInst);
 
-  const mInstAlpha = new THREE.InstancedMesh(instGeo, makeMat('alpha_blend', true), 1);
-  mInstAlpha.frustumCulled = false;
-  group.add(mInstAlpha);
+    const mSingle = new THREE.Mesh(dummyQuad, makeMat(kind, false));
+    mSingle.frustumCulled = false;
+    group.add(mSingle);
+  }
 
   const mFlipbookBatch = new THREE.InstancedMesh(dummyQuad, makeMat('add', false), 1);
   mFlipbookBatch.frustumCulled = false;
   group.add(mFlipbookBatch);
-
-  const mSingle = new THREE.Mesh(dummyQuad, makeMat('add', false));
-  mSingle.frustumCulled = false;
-  group.add(mSingle);
 
   const mGhostDepth = new THREE.Mesh(dummyQuad, createGhostDepthMaterial(THREE.FrontSide, 'WarmupGhostDepth'));
   mGhostDepth.frustumCulled = false;

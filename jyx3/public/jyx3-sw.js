@@ -12,6 +12,7 @@
  */
 const CACHE_NAME = 'jyx3-mod-assets-v1';
 const RUNTIME_HASH_CACHE = 'jyx3-runtime-hashed-v1';
+const RUNTIME_ASSET_CACHE = 'jyx3-runtime-assets-v1';
 const SCOPE = self.registration.scope;
 const CONFIG_URL = new URL('__jyx3__/asset-cache-config', SCOPE).href;
 const INDEX_URL = new URL('index.html', SCOPE).href;
@@ -19,6 +20,8 @@ const CATALOG_URL = new URL('mods/catalog.json', SCOPE).href;
 const NAV_TIMEOUT_MS = 12000;
 const ASSET_TIMEOUT_MS = 60000;
 const IMMUTABLE_HASHED_ASSET_RE = /\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|wasm|webp|png|jpg|jpeg|svg|woff2)$/i;
+const RUNTIME_GAME_ASSET_RE = /\/assets\/jyx2(?:-3d)?\//i;
+const RANGE_MEDIA_RE = /\.(?:mp4|webm|mp3|ogg|oga|wav|m4a|glb|bin)$/i;
 
 let serving = null;
 
@@ -83,11 +86,23 @@ async function resilientNetworkFetch(request, url, timeoutMs) {
   }
 }
 
+function withAcceptRanges(res, pathname) {
+  if (res.status !== 200 || !RANGE_MEDIA_RE.test(pathname)) return res;
+  if (res.headers.get('accept-ranges')) return res;
+  const headers = new Headers(res.headers);
+  headers.set('Accept-Ranges', 'bytes');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 async function rangeResponse(res, rangeHeader) {
   const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
   const blob = await res.blob();
   const size = blob.size;
-  if (!m || (m[1] === '' && m[2] === '')) return new Response(blob, { status: 200, headers: res.headers });
+  if (!m || (m[1] === '' && m[2] === '')) {
+    const headers = new Headers(res.headers);
+    headers.set('Accept-Ranges', 'bytes');
+    return new Response(blob, { status: 200, headers });
+  }
   let start;
   let end;
   if (m[1] === '') {
@@ -101,6 +116,7 @@ async function rangeResponse(res, rangeHeader) {
     return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
   }
   const headers = new Headers(res.headers);
+  headers.set('Accept-Ranges', 'bytes');
   headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
   headers.set('Content-Length', String(end - start + 1));
   return new Response(blob.slice(start, end + 1), { status: 206, headers });
@@ -134,10 +150,32 @@ async function handleImmutableHashed(request, url) {
   }
 }
 
+async function handleRuntimeGameAsset(request, url) {
+  const key = cacheKey(url);
+  const range = request.headers.get('range');
+  try {
+    const cache = await caches.open(RUNTIME_ASSET_CACHE);
+    const cached = await cache.match(key);
+    if (cached) {
+      return range ? rangeResponse(cached, range) : withAcceptRanges(cached, url.pathname);
+    }
+    const res = await resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
+    if (res && res.ok && res.status === 200 && !range) {
+      void cache.put(key, res.clone()).catch(() => {});
+    }
+    return res;
+  } catch {
+    return resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
+  }
+}
+
 async function handle(request, url) {
   if (!(await isServing())) {
     if (IMMUTABLE_HASHED_ASSET_RE.test(url.pathname)) {
       return handleImmutableHashed(request, url);
+    }
+    if (RUNTIME_GAME_ASSET_RE.test(url.pathname)) {
+      return handleRuntimeGameAsset(request, url);
     }
     return resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
   }
@@ -149,10 +187,13 @@ async function handle(request, url) {
     if (IMMUTABLE_HASHED_ASSET_RE.test(url.pathname)) {
       return handleImmutableHashed(request, url);
     }
+    if (RUNTIME_GAME_ASSET_RE.test(url.pathname)) {
+      return handleRuntimeGameAsset(request, url);
+    }
     return resilientNetworkFetch(request, url, ASSET_TIMEOUT_MS);
   }
   const range = request.headers.get('range');
-  return range ? rangeResponse(cached, range) : cached;
+  return range ? rangeResponse(cached, range) : withAcceptRanges(cached, url.pathname);
 }
 
 self.addEventListener('fetch', (event) => {

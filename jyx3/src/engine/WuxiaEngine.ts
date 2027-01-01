@@ -2077,7 +2077,8 @@ export class WuxiaEngine {
     }
 
     const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
-    if (hasRealGlb) {
+    const hasPlayerGlb = Boolean(protagonistGltfUrl && protagonistGltfUrl !== 'none');
+    if (hasRealGlb || hasPlayerGlb) {
       this.callbacks.onSceneLoading?.(true, sceneDef.name);
     }
 
@@ -2426,10 +2427,10 @@ export class WuxiaEngine {
         }
 
         if (hasRealGlb) {
-          // Wait for the player model (up to 8s on slow mobile JSON-imported saves) and nearby
+          // Wait for the player model (up to 10s on slow mobile JSON-imported saves) and nearby
           // scene entity GLBs (up to 4s) so the protagonist is visible before opening cutscenes start.
           await Promise.all([
-            Promise.race([playerReady, new Promise<void>((r) => setTimeout(r, 8000))]),
+            Promise.race([playerReady, new Promise<void>((r) => setTimeout(r, 10000))]),
             Promise.race([
               Promise.allSettled(entityPending),
               new Promise<void>((r) => setTimeout(r, 4000)),
@@ -2443,6 +2444,10 @@ export class WuxiaEngine {
             this.checkEnterTriggers(true);
           }
           await waitAnimationFrames(2);
+        } else if (hasPlayerGlb) {
+          await Promise.race([playerReady, new Promise<void>((r) => setTimeout(r, 8000))]);
+          if (this.disposed || this.loadSeq !== mySeq) return;
+          await waitAnimationFrames(1);
         }
       } catch (err) {
         console.warn(`[WuxiaEngine] Scene compose failed for ${sceneDef.id}:`, err);

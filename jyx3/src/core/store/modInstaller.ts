@@ -1,5 +1,6 @@
 import { t as tr } from '../i18n';
 import { fetchWithRetry } from '../../platform/resilientFetch';
+import { isProtectedModEnvelope, unpackProtectedModEnvelope } from '../mod/modProtection';
 import { validateMod } from '../mod/validateMod';
 import type { ModPackage } from '../schema/modSchema';
 import type { ModCatalogEntry } from './modSourceSchema';
@@ -8,6 +9,8 @@ import {
   planGltfDependencies,
   planModAssets,
   planSceneMetaDependencies,
+  planVfxCatalogDependencies,
+  planWeaponCatalogDependencies,
   urlDirectory,
   type PlannedModAsset,
 } from './modAssetPlan';
@@ -245,8 +248,16 @@ export async function installOrUpdateMod(opts: InstallModOptions): Promise<Insta
 
   let raw: ModPackage;
   try {
-    raw = JSON.parse(pkgText.text) as ModPackage;
+    const parsed = JSON.parse(pkgText.text) as unknown;
+    if (isProtectedModEnvelope(parsed)) {
+      const unpacked = unpackProtectedModEnvelope(parsed, { forEdit: false });
+      if (!unpacked.ok) throw new InvalidPackageError(unpacked.error);
+      raw = unpacked.mod;
+    } else {
+      raw = parsed as ModPackage;
+    }
   } catch (err) {
+    if (err instanceof InvalidPackageError) throw err;
     throw new InvalidPackageError(tr('MOD 包不是有效的 JSON: {message}', { message: (err as Error).message }));
   }
   const report = validateMod(raw);
@@ -261,6 +272,18 @@ export async function installOrUpdateMod(opts: InstallModOptions): Promise<Insta
   const prevFiles = new Map((existing?.files ?? []).map((f) => [f.path, f]));
   const queue: PlannedModAsset[] = [...plan.assets];
   const seen = new Set(queue.map((a) => a.localPath));
+  const optionalProbePaths = new Set<string>();
+  for (const extraPath of ['assets/vfx/vfx-catalog.json', 'assets/weapons/weapon-catalog.json']) {
+    if (!seen.has(extraPath)) {
+      try {
+        queue.push({ url: new URL(extraPath, baseUrl).href, localPath: extraPath });
+        seen.add(extraPath);
+        optionalProbePaths.add(extraPath);
+      } catch {
+        // ignore invalid baseUrl
+      }
+    }
+  }
   const files: InstalledModFile[] = [];
   const missingFiles: string[] = [];
   let bytes = 0;
@@ -287,7 +310,9 @@ export async function installOrUpdateMod(opts: InstallModOptions): Promise<Insta
         validators = { etag: reuse.etag, lastModified: reuse.lastModified };
       }
     } else if (resp.status === 404 || resp.status === 410) {
-      missingFiles.push(asset.localPath);
+      if (!optionalProbePaths.has(asset.localPath) && !/\.terrain-v1\.bin$/i.test(asset.localPath)) {
+        missingFiles.push(asset.localPath);
+      }
       return;
     } else if (!resp.ok) {
       throw new HttpError(resp.status);
@@ -307,6 +332,10 @@ export async function installOrUpdateMod(opts: InstallModOptions): Promise<Insta
       enqueueDeps(planGltfDependencies(await blob.text(), asset.url, asset.localPath));
     } else if (/\.meta\.json$/i.test(asset.localPath)) {
       enqueueDeps(planSceneMetaDependencies(await blob.text(), asset.url, asset.localPath));
+    } else if (/(?:^|\/)vfx-catalog\.json$/i.test(asset.localPath)) {
+      enqueueDeps(planVfxCatalogDependencies(await blob.text(), asset.url, asset.localPath));
+    } else if (/(?:^|\/)weapon-catalog\.json$/i.test(asset.localPath)) {
+      enqueueDeps(planWeaponCatalogDependencies(await blob.text(), asset.url, asset.localPath));
     } else if (/\.glb$/i.test(asset.localPath)) {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       enqueueDeps(planGlbDependencies(bytes, asset.url, asset.localPath));

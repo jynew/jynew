@@ -1,4 +1,4 @@
-import { resolveRemoteModAsset } from '../assets/remoteModAssets';
+import { resolveRemoteModAsset, resolveRemoteModAssetAsync } from '../assets/remoteModAssets';
 import { splitBundledAssets } from '../core/mod/modBundle';
 import { isProtectedModEnvelope } from '../core/mod/modProtection';
 import {
@@ -2974,7 +2974,7 @@ export async function readLocalProjectAssetBytes(
   if (raw) return raw;
   if (!binding) {
     // Remote / downloaded MODs opened without a local project.
-    const remote = resolveRemoteModAsset(modId, norm);
+    const remote = await resolveRemoteModAssetAsync(modId, norm);
     if (remote) {
       try {
         const resp = await fetch(remote);
@@ -3062,7 +3062,7 @@ export async function resolveLocalProjectAssetUrl(
   }
 
   if (!binding) {
-    const remote = resolveRemoteModAsset(modId, trimmed);
+    const remote = await resolveRemoteModAssetAsync(modId, trimmed);
     if (remote) return remote;
   }
 

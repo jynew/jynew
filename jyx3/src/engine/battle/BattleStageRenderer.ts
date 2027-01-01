@@ -248,6 +248,7 @@ interface BattleUnitEntry {
   deathTimer: number;
   pendingHits: PendingHitReaction[];
   hasPendingGltf: boolean;
+  fallbackRevealed?: boolean;
   skillId?: string;
   sampledAttack?: boolean;
   pendingAttack?: { timer: number; clip: CharacterClipKey; trail?: number; impact: number; color?: string };
@@ -547,14 +548,33 @@ export class BattleStageRenderer {
     const reqName = this.state?.battleName || '战场';
 
     if (!gltfUrl) {
-      this.loadSeq++;
-      this.isLoadingAssets = false;
+      const seq = ++this.loadSeq;
       this.loadedSceneUrl = null;
       this.loadedSessionKey = reqKey;
       this.loadedMeta = null;
       this.clearBackdrop();
       opts.onConfigureLighting?.(null, this.arenaCenter(null));
-      opts.onLoading?.(false, reqKey ?? undefined, reqName);
+      if (this.pendingUnitLoads.size > 0) {
+        this.isLoadingAssets = true;
+        opts.onLoading?.(true, reqKey ?? undefined, reqName);
+        try {
+          await Promise.resolve();
+          await this.awaitPendingUnits(seq, 8000);
+          await waitForPendingTextures(3500);
+          if (this.loadSeq !== seq) return;
+          await opts.onWarmupShaders?.();
+          if (this.loadSeq !== seq) return;
+          await waitAnimationFrames(2);
+        } finally {
+          if (this.loadSeq === seq) {
+            this.isLoadingAssets = false;
+            opts.onLoading?.(false, reqKey ?? undefined, reqName);
+          }
+        }
+      } else {
+        this.isLoadingAssets = false;
+        opts.onLoading?.(false, reqKey ?? undefined, reqName);
+      }
       return;
     }
 
@@ -572,7 +592,7 @@ export class BattleStageRenderer {
       opts.onLoading?.(true, reqKey ?? undefined, reqName);
       try {
         await Promise.resolve();
-        await this.awaitPendingUnits(seq, 6000);
+        await this.awaitPendingUnits(seq, 10000);
         await waitForPendingTextures(3500);
         if (this.loadSeq !== seq) return;
         for (const mesh of this.tiles.values()) {
@@ -808,7 +828,7 @@ export class BattleStageRenderer {
         this.embeddedLights
       );
 
-      await this.awaitPendingUnits(seq, 6000);
+      await this.awaitPendingUnits(seq, 10000);
       if (this.loadSeq !== seq) return;
       await waitForPendingTextures(3500);
       if (this.loadSeq !== seq) return;
@@ -972,7 +992,7 @@ export class BattleStageRenderer {
         for (const learned of u.role.skills) skillIdsInBattle.add(learned.skillId);
       }
       if (skillIdsInBattle.size > 0) {
-        void (async () => {
+        const vfxPreloadPromise = (async () => {
           await Promise.all([loadJyx2VfxCatalog(), loadModVfxCatalog()]);
           const prefabsToWarm = new Map<string, ReturnType<typeof getCachedJyx2VfxPrefab>>();
           for (const sid of skillIdsInBattle) {
@@ -990,9 +1010,14 @@ export class BattleStageRenderer {
           await Promise.allSettled(
             Array.from(prefabsToWarm.values())
               .filter((d): d is NonNullable<typeof d> => Boolean(d))
-              .map((d) => preloadJyx2VfxPrefabAssets(d, 3500))
+              .map((d) => preloadJyx2VfxPrefabAssets(d, 6000))
           );
-        })().catch(() => {});
+        })()
+          .catch(() => {})
+          .finally(() => {
+            this.pendingUnitLoads.delete(vfxPreloadPromise);
+          });
+        this.pendingUnitLoads.add(vfxPreloadPromise);
       }
     }
 
@@ -1069,6 +1094,7 @@ export class BattleStageRenderer {
                     !targetEntry.gltf &&
                     targetEntry.alive
                   ) {
+                    targetEntry.fallbackRevealed = true;
                     targetEntry.rig.group.visible = true;
                   }
                 }, 1200)
@@ -1088,6 +1114,7 @@ export class BattleStageRenderer {
               targetEntry.rig.ringMesh = handle.ringMesh;
               targetEntry.gltf = handle;
               targetEntry.hasPendingGltf = false;
+              targetEntry.fallbackRevealed = false;
               targetEntry.rig.group.visible = targetEntry.alive || targetEntry.deathTimer > 0;
               handle.setTimeScale(1 / this.speedFactor);
               applySceneQuality(handle.group, this.quality, this.maxAnisotropy, this.samples);
@@ -1109,6 +1136,7 @@ export class BattleStageRenderer {
             .catch(() => {
               if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
               targetEntry.hasPendingGltf = false;
+              targetEntry.fallbackRevealed = false;
               if (this.state?.battleId === bId) {
                 targetEntry.rig.group.visible = targetEntry.alive || targetEntry.deathTimer > 0;
               }
@@ -1143,7 +1171,7 @@ export class BattleStageRenderer {
         }
       }
 
-      if (entry.hasPendingGltf) {
+      if (entry.hasPendingGltf && !entry.fallbackRevealed) {
         entry.rig.group.visible = false;
       } else if (entry.alive) {
         entry.rig.group.visible = true;

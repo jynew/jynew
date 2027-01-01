@@ -239,9 +239,11 @@ export class CharacterController {
     this.gltfHandle = null;
     const isEmptyModel = style === 'none' || gltfUrl === 'none';
     const useFigure = () => {
+      if (this.fallbackRig) return;
       const rig = createCharacterRig(isEmptyModel ? 'none' : (style as never), 0xf59e0b);
       rig.group.position.copy(this.pos);
       rig.group.rotation.y = this.rotY;
+      rig.group.scale.setScalar(this.scale);
       rig.group.visible = opts.visible;
       this.worldGroup.add(rig.group);
       this.fallbackRig = rig;
@@ -266,11 +268,27 @@ export class CharacterController {
     this.worldGroup.add(this.destRing);
 
     if (gltfUrl && !isEmptyModel) {
+      // If a slow mobile connection takes >1.2s to deliver the protagonist GLB, show the
+      // procedural placeholder rig immediately and swap it out seamlessly once the GLB arrives.
+      const fallbackTimer =
+        typeof window !== 'undefined'
+          ? window.setTimeout(() => {
+              if (!opts.isCancelled() && !this.gltfHandle && !this.fallbackRig) {
+                useFigure();
+              }
+            }, 1200)
+          : null;
       return loadNativeCharacter(gltfUrl, 0xf59e0b)
         .then((handle) => {
+          if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
           if (opts.isCancelled()) {
             disposeObjectSubtree(handle.group);
             return;
+          }
+          if (this.fallbackRig) {
+            this.worldGroup.remove(this.fallbackRig.group);
+            disposeObjectSubtree(this.fallbackRig.group);
+            this.fallbackRig = null;
           }
           opts.onModelReady?.(handle.group);
           this.gltfHandle = handle;
@@ -292,6 +310,7 @@ export class CharacterController {
           }
         })
         .catch(() => {
+          if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
           if (!opts.isCancelled() && !this.gltfHandle) useFigure();
         });
     }

@@ -283,6 +283,16 @@ export async function installOfflineCopy(opts: InstallOfflineCopyOptions): Promi
   await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, todo.length) }, worker));
   if (failure) {
     // Staged files stay for the next attempt; the old copy is untouched.
+    // On a first-time install (`!prev`), flush already-downloaded files into the main cache
+    // WITHOUT writing `manifestUrl`, so the service worker can serve everything that arrived
+    // and the next install attempt resumes only the remaining files instead of losing all progress.
+    if (!prev && staged.length > 0) {
+      for (const url of staged) {
+        const r = await staging.match(url);
+        if (r) await cache.put(url, r);
+      }
+      await deps.caches.delete(stagingName);
+    }
     const error = errorText(failure);
     if (prev) return keepOld(error);
     throw failure;

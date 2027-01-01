@@ -29,6 +29,11 @@ export const MOD_URL_FIELD_KEYS: ReadonlySet<string> = new Set([
   'loadingImageUrl',
   'iconUrl',
   'uiFontUrl',
+  'videoUrl',
+  'movieUrl',
+  'bgmUrl',
+  'audioUrl',
+  'soundUrl',
 ]);
 
 const ASSET_EXTENSION_RE =
@@ -316,6 +321,80 @@ export function planGlbDependencies(
   }
 
   return out;
+}
+
+/**
+ * External assets referenced by a `assets/vfx/vfx-catalog.json` or `assets/weapons/weapon-catalog.json`
+ * catalog file (textures, meshes, icons, gltf models).
+ */
+function planCatalogUrlDependencies(
+  catalogText: string,
+  catalogUrl: string,
+  catalogLocalPath: string,
+  urlKeys: ReadonlySet<string>
+): PlannedModAsset[] {
+  let json: unknown;
+  try {
+    json = JSON.parse(catalogText);
+  } catch {
+    return [];
+  }
+  const out: PlannedModAsset[] = [];
+  const seen = new Set<string>();
+  const addRef = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed || /^(data:|blob:|\/|builtin:)/i.test(trimmed)) return;
+    const u = tryUrl(trimmed, catalogUrl);
+    if (!u || !/^https?:$/.test(u.protocol)) return;
+    const local = /^[a-z]+:/i.test(trimmed)
+      ? remoteAssetLocalPath(u.href)
+      : resolveRelativeModAssetPath(catalogLocalPath, trimmed);
+    if (!local || seen.has(local)) return;
+    seen.add(local);
+    out.push({ url: u.href, localPath: local });
+  };
+  const walk = (node: unknown, key: string | null) => {
+    if (typeof node === 'string') {
+      if (key !== null && urlKeys.has(key)) addRef(node);
+      else if (normalizeModAssetPath(node)) addRef(node);
+    } else if (Array.isArray(node)) {
+      for (const item of node) walk(item, key);
+    } else if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) walk(v, k);
+    }
+  };
+  walk(json, null);
+  return out;
+}
+
+const VFX_CATALOG_URL_KEYS: ReadonlySet<string> = new Set([
+  'mainTexUrl',
+  'noiseTexUrl',
+  'maskTexUrl',
+  'emissionTexUrl',
+  'meshUrl',
+]);
+
+const WEAPON_CATALOG_URL_KEYS: ReadonlySet<string> = new Set([
+  'gltfUrl',
+  'iconUrl',
+  'meshUrl',
+]);
+
+export function planVfxCatalogDependencies(
+  catalogText: string,
+  catalogUrl: string,
+  catalogLocalPath: string
+): PlannedModAsset[] {
+  return planCatalogUrlDependencies(catalogText, catalogUrl, catalogLocalPath, VFX_CATALOG_URL_KEYS);
+}
+
+export function planWeaponCatalogDependencies(
+  catalogText: string,
+  catalogUrl: string,
+  catalogLocalPath: string
+): PlannedModAsset[] {
+  return planCatalogUrlDependencies(catalogText, catalogUrl, catalogLocalPath, WEAPON_CATALOG_URL_KEYS);
 }
 
 /** Rewrites the relative URIs of a `.gltf` JSON through `mapUri` (used to point them at blob URLs). */

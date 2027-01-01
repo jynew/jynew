@@ -11,19 +11,13 @@ import {
 } from '../core/store/offlineCopy';
 import { getLocale } from '../core/i18n';
 import { getAppBasePath, withBasePath } from './basePath';
-import type { ModLoadMode } from './modLoadMode';
+import { isMobileWebEnvironment, type ModLoadMode } from './modLoadMode';
 import { isTauriRuntime } from './storage';
-
-function isTouchMobileClient(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
-    navigator.userAgent || ''
-  );
-}
 
 /**
  * Skips non-active language bundles (all clients) and heavy desktop-only editor chunks
- * (Monaco / AG Grid / STUDIO showcase shots) on mobile touch clients so offline downloads stay lean.
+ * (Monaco / AG Grid / Web Workers / STUDIO showcase shots / Handbook) on mobile clients
+ * so offline downloads stay lean.
  */
 export function shouldSkipOfflineAssetForDevice(relPath: string): boolean {
   const norm = relPath.replace(/\\/g, '/');
@@ -31,9 +25,9 @@ export function shouldSkipOfflineAssetForDevice(relPath: string): boolean {
   if (localeMatch && localeMatch[1].toLowerCase() !== getLocale().toLowerCase()) {
     return true;
   }
-  if (isTouchMobileClient()) {
+  if (isMobileWebEnvironment()) {
     if (
-      /^assets\/(?:EditorShell|Monaco|ag-grid|DataConfigHubPanel|SceneEditorPanel|EventGraphEditor|StudioShowcaseModal|HandbookModal)[.-]/i.test(
+      /^assets\/(?:EditorShell|Monaco|monacoTsSetup|ag-grid|AgGridSpreadsheet|DataConfigHubPanel|SceneEditorPanel|EventGraphEditor|StudioShowcaseModal|HandbookModal|ts\.worker|css\.worker|html\.worker|json\.worker|editor\.worker|studio-shot|mod-developer-handbook)[.-]/i.test(
         norm
       ) ||
       /^assets\/studio-shots\//i.test(norm)

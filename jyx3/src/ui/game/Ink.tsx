@@ -1,4 +1,4 @@
-import React, { type ReactNode } from 'react';
+import React, { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Coins, Github } from 'lucide-react';
 import { JYX3_GITHUB_REPO_URL } from '../../core/mod/modAgentsDocs';
 import { JYX3_STEAM_STORE_URL } from '../../core/store/steamWorkshop';
@@ -110,21 +110,49 @@ export function Portrait({
   useLocale();
   const prefix = useGameStore((s) => s.activeMod.jyx2Meta?.assetHeadPrefix ?? 'head');
   const { url: resolved, pending } = useResolvedAsset(typeof id === 'string' && id.includes('/') ? id : undefined);
+  const baseSrc = resolved || getPortraitUrl(id, name, prefix);
+  const [retryCount, setRetryCount] = useState(0);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  useEffect(() => {
+    setRetryCount(0);
+    setRetryNonce(0);
+  }, [baseSrc]);
+
+  if (pending) {
+    return <span className={large ? 'ink-figure' : 'ink-avatar'} aria-hidden="true" />;
+  }
+
+  const canCacheBust =
+    retryNonce > 0 &&
+    baseSrc &&
+    !baseSrc.startsWith('data:') &&
+    !baseSrc.startsWith('blob:');
+  const src = canCacheBust
+    ? `${baseSrc}${baseSrc.includes('?') ? '&' : '?'}_pr=${retryNonce}`
+    : baseSrc;
+
   return (
     <img
       className={large ? 'ink-figure' : 'ink-avatar'}
-      src={resolved || getPortraitUrl(id, name, prefix)}
+      src={src}
       alt={name}
       draggable={false}
       onError={(e) => {
-        // A MOD portrait whose URL is still resolving fails on its raw path; it re-renders once resolved.
-        if (pending) return;
+        if (baseSrc.startsWith('data:')) return;
+        // Transient mobile network / IDB hiccups: retry twice before hiding or substituting fallback.
+        if (retryCount < 2) {
+          const next = retryCount + 1;
+          const delayMs = next === 1 ? 350 : 900;
+          setRetryCount(next);
+          window.setTimeout(() => setRetryNonce(next), delayMs);
+          return;
+        }
         if (onMissing) {
           onMissing();
           return;
         }
-        if (!e.currentTarget.src.startsWith('data:'))
-          e.currentTarget.src = getFallbackPortraitUrl(id, name);
+        e.currentTarget.src = getFallbackPortraitUrl(id, name);
       }}
     />
   );

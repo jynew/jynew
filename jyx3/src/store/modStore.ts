@@ -1650,7 +1650,9 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         item.sourceKind === 'builtin' && item.entry.packageUrl
           ? builtinOfflineManifestUrl(item.entry.packageUrl)
           : null;
-      const manifestUrl = builtinManifest ?? (downloadable ? sharedOfflineManifestUrl() : null);
+      // Also preload shared engine assets (motion.bin, head/*, models/*, vfx/*, weapons/*) for
+      // locally imported `.zip`/`.jyx3mod.json` MODs in full mode (Row 351 mobile web preload).
+      const manifestUrl = builtinManifest ?? sharedOfflineManifestUrl();
       if (manifestUrl) {
         const noticeName = builtinManifest ? item.entry.name : tr('游戏公共资源');
         const stage: 'core' | 'mod' = builtinManifest ? 'mod' : 'core';
