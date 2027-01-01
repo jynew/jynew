@@ -312,7 +312,7 @@ export function SceneAtmospherePanel({
         <div className="grid grid-cols-3 gap-0.5 rounded bg-stone-900 p-0.5">
           {tabs.map((name) => (
             <button type="button" key={name} aria-pressed={name === tab} onClick={() => setTab(name)}
-              className={`rounded py-1 ${name === tab ? 'bg-amber-400/15 font-semibold text-amber-200' : 'text-stone-400 hover:text-stone-100'}`}
+              className={`min-w-0 truncate rounded px-1 py-1 text-[10px] ${name === tab ? 'bg-amber-400/15 font-semibold text-amber-200' : 'text-stone-400 hover:text-stone-100'}`}
             >{tr(name)}</button>
           ))}
         </div>

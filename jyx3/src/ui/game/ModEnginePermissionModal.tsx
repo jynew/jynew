@@ -46,7 +46,7 @@ export const ModEnginePermissionModal: React.FC = () => {
       aria-modal="true"
       aria-label={t('MOD 引擎权限申请')}
     >
-      <div className="flex max-h-full w-full max-w-lg flex-col rounded-2xl border border-red-500/55 bg-stone-950/95 p-4 text-stone-100 shadow-2xl sm:p-5">
+      <div className="flex max-h-full min-h-0 w-full max-w-lg flex-col rounded-2xl border border-red-500/55 bg-stone-950/95 p-4 text-stone-100 shadow-2xl sm:p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-red-500/50 bg-red-500/15 text-red-300">
@@ -69,7 +69,7 @@ export const ModEnginePermissionModal: React.FC = () => {
           </button>
         </div>
 
-        <div data-scroll="" className="mt-4 space-y-2.5 overflow-y-auto rounded-xl border border-stone-800 bg-stone-900/75 p-3.5 text-xs leading-relaxed text-stone-300">
+        <div data-scroll="" className="mt-4 min-h-[76px] flex-1 space-y-2.5 overflow-y-auto rounded-xl border border-stone-800 bg-stone-900/75 p-3.5 text-xs leading-relaxed text-stone-300">
           <p>{t('授予后，此 MOD 可以：')}</p>
           <ul className="list-disc space-y-1 pl-5">
             <li>{t('改写战斗、成长、剧情和存档的任何规则')}</li>
@@ -116,7 +116,7 @@ export const ModEnginePermissionModal: React.FC = () => {
           </label>
         )}
 
-        <div className="engine-actions mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+        <div className="engine-actions mt-4 flex flex-col-reverse gap-2">
           <button
             type="button"
             data-command="back"

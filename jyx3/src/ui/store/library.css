@@ -33,11 +33,20 @@
   flex-direction: column;
   gap: 0.18em;
   min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.library > .ink-head .ink-tools {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .library > .ink-head h1 {
   font: 700 clamp(22px, 2.35cqw, 46px) / 1.15 var(--song);
   letter-spacing: 0.08em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
   margin: 0;
 }
 .library-brand-tagline {
@@ -47,6 +56,9 @@
   letter-spacing: 0.16em;
   color: var(--muted-ink);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 .library > .ink-head i {
   border-radius: 50%;
@@ -847,6 +859,29 @@
     background: #ebddc97a;
   }
 }
+@container game (max-width: 1220px) {
+  .library > .ink-head {
+    gap: 0.45em;
+  }
+  .library > .ink-head h1 {
+    font-size: clamp(18px, 1.9cqw, 26px);
+  }
+  .library .ink-tools {
+    gap: clamp(4px, 0.7cqw, 12px);
+  }
+  .library > .ink-head .ink-back {
+    padding-inline: 0.3em;
+    gap: 0.35em;
+    font-size: 0.9em;
+  }
+  :root[lang='en'] .library > .ink-head .ink-tools {
+    gap: clamp(4px, 0.55cqw, 10px);
+    font-size: 0.84em;
+  }
+  :root[lang='en'] .library > .ink-head h1 {
+    font-size: clamp(16px, 1.55cqw, 22px);
+  }
+}
 @container game (max-height: 550px) or (max-width: 960px) {
   .library {
     padding: max(7px, var(--safe-t)) max(2.6cqw, var(--safe-r)) max(8px, var(--safe-b))
@@ -925,6 +960,87 @@
   }
   .library-filters .ink-scroll > div {
     margin-bottom: 0.55em;
+  }
+}
+@container game (max-width: 1080px) {
+  .library-brand-tagline,
+  .library > .ink-head .ink-key,
+  .library > .ink-head .ink-steam svg:last-child {
+    display: none;
+  }
+}
+@container game (max-width: 920px) {
+  .library > .ink-head .library-tool-label {
+    display: none;
+  }
+  .library > .ink-head .ink-tools .ink-back {
+    min-width: 34px;
+    min-height: 36px;
+    padding-inline: 0.42em;
+  }
+}
+@container game (max-width: 680px) {
+  .library-open-seal {
+    height: 30px;
+  }
+  .library > .ink-head {
+    gap: 0.3em;
+  }
+  .library > .ink-head h1 {
+    font-size: 16px;
+    letter-spacing: 0.04em;
+  }
+  .library > .ink-head .ink-tools {
+    gap: 2px;
+  }
+  .library > .ink-head .ink-steam {
+    gap: 0.2em;
+    padding-inline: 0.25em;
+    min-height: 34px;
+    font-size: 0.86em;
+  }
+  .library > .ink-head .ink-lang-trigger {
+    padding: 0.28em 0.5em;
+    min-height: 34px;
+    font-size: 0.85em;
+  }
+}
+@container game (max-height: 430px) {
+  .library {
+    padding-block: max(4px, var(--safe-t)) max(4px, var(--safe-b));
+    gap: 5px;
+  }
+  .library-main {
+    gap: 5px;
+  }
+  .library-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 0.45em;
+  }
+  .library-toolbar::-webkit-scrollbar,
+  .library-footer::-webkit-scrollbar {
+    display: none;
+  }
+  .library-toolbar-left,
+  .library-quick-filters,
+  .library-toolbar-right {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  .library-footer {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+    padding-top: 4px;
+    gap: 0.3em 0.8em;
+  }
+  .library-footer-left,
+  .library-footer-right {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
   }
 }
 @container game (max-width: 710px) or (max-height: 345px) {

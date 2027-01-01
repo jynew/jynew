@@ -96,17 +96,32 @@ html[lang='ko'] .title-type h1 {
   justify-content: center;
   gap: 0.8em;
   color: #533d2b;
-  max-height: 10cqh;
+  max-height: none;
+  max-width: 100%;
   position: relative;
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
+  text-align: center;
 }
 .title-motto::before,
 .title-motto::after {
   content: '';
   height: 1px;
-  flex: 0 1 12%;
-  min-width: 14px;
+  flex: 0 0 clamp(12px, 2cqw, 28px);
   background: linear-gradient(90deg, transparent, #574632);
+}
+html[lang='en'] .title-motto {
+  font-size: clamp(11px, 0.95cqw, 18px);
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+}
+html[lang='en'] .title-menu button {
+  letter-spacing: 0.06em;
+  font-size: clamp(16px, 1.75cqw, 36px);
+}
+html[lang='ja'] .title-menu button,
+html[lang='ko'] .title-menu button {
+  letter-spacing: 0.12em;
 }
 .title-motto::after {
   rotate: 180deg;
@@ -128,7 +143,7 @@ html[lang='ko'] .title-type h1 {
   flex-direction: column;
   align-items: center;
   overflow: auto;
-  padding: 4px 0;
+  padding: 8px 0;
   scrollbar-width: thin;
   gap: 3px;
 }
@@ -357,6 +372,11 @@ html[lang='ko'] .title-type h1 {
   }
   .save-row {
     padding: 0.7em;
+  }
+}
+@container game (max-aspect-ratio: 1 / 1) {
+  .title-menu button {
+    min-height: clamp(44px, 6cqh, 66px);
   }
 }
 @container game (max-width: 750px) {

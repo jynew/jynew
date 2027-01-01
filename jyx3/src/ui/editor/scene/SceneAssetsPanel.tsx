@@ -217,9 +217,9 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
     const shown = filtered.slice(0, 100);
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* Category & Collection sub-filter strip */}
-        <div className="flex flex-wrap items-center gap-1 border-b border-stone-800/70 bg-stone-950/50 px-2.5 py-1 text-[10px]">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-stone-800/70 bg-stone-950/50 px-2.5 py-1 text-[10px] whitespace-nowrap">
           {(
             [
               ['all', t('全部分类')],
@@ -236,7 +236,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
               key={catKey}
               type="button"
               onClick={() => setCatFilter(catKey)}
-              className={`rounded border px-1.5 py-0.5 transition ${
+              className={`shrink-0 rounded border px-1.5 py-0.5 whitespace-nowrap transition ${
                 catFilter === catKey
                   ? 'border-amber-500/60 bg-amber-500/20 font-semibold text-amber-200'
                   : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
@@ -245,11 +245,11 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
               {catLbl}
             </button>
           ))}
-          <span className="mx-1 h-3 w-px bg-stone-800" />
+          <span className="mx-1 h-3 w-px shrink-0 bg-stone-800" />
           <button
             type="button"
             onClick={() => setCollectionFilter('ALL')}
-            className={`rounded-full border px-1.5 py-0.5 ${
+            className={`shrink-0 rounded-full border px-1.5 py-0.5 whitespace-nowrap ${
               collectionFilter === 'ALL'
                 ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
                 : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
@@ -262,7 +262,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
               key={c}
               type="button"
               onClick={() => setCollectionFilter(c)}
-              className={`rounded-full border px-1.5 py-0.5 ${
+              className={`shrink-0 rounded-full border px-1.5 py-0.5 whitespace-nowrap ${
                 collectionFilter === c
                   ? getCollectionBadgeClass(c)
                   : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
@@ -452,20 +452,20 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
       className="flex h-full w-full min-h-0 flex-col bg-stone-950 text-xs text-stone-200"
     >
       {/* Unity Project Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-stone-900/95 px-2.5 py-1 select-none">
-        <div className="flex items-center gap-1.5 text-[11px]">
-          <span className="font-semibold text-stone-400">Assets</span>
-          <span className="text-stone-600">/</span>
-          <span className="font-semibold text-amber-200">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-stone-800 bg-stone-900/95 px-2.5 py-1 select-none">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] whitespace-nowrap">
+          <span className="shrink-0 font-semibold text-stone-400">Assets</span>
+          <span className="shrink-0 text-stone-600">/</span>
+          <span className="truncate font-semibold text-amber-200">
             {activeFolderMeta?.label ?? t('资产库')}
           </span>
-          <span className="hidden text-[10px] text-stone-500 sm:inline">
+          <span className="hidden shrink-0 text-[10px] text-stone-500 2xl:inline">
             {t('· 支持直接拖拽到 3D 视口放置')}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex cursor-pointer items-center gap-1 text-[10px] text-stone-400">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <label className="flex shrink-0 cursor-pointer items-center gap-1 text-[10px] whitespace-nowrap text-stone-400">
             <input
               type="checkbox"
               checked={continuousPlace}
@@ -475,13 +475,13 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
             {t('连续放置')}
           </label>
 
-          <div className="relative">
+          <div className="relative shrink-0">
             <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-stone-500" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t('搜索素材/模型/场景...')}
-              className="w-40 rounded border border-stone-700 bg-stone-950 py-0.5 pr-5 pl-6 text-[11px] text-stone-200 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none"
+              className="w-28 rounded border border-stone-700 bg-stone-950 py-0.5 pr-5 pl-6 text-[11px] text-stone-200 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none lg:w-40"
             />
             {query && (
               <button
@@ -495,7 +495,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
           </div>
 
           {/* Unity Icon Size Slider */}
-          <div className="flex items-center gap-1 text-[10px] text-stone-500" title={t('调整资产缩略图大小（最左切换紧凑列表视图）')}>
+          <div className="flex shrink-0 items-center gap-1 text-[10px] whitespace-nowrap text-stone-500" title={t('调整资产缩略图大小（最左切换紧凑列表视图）')}>
             <span>{t('列表')}</span>
             <input
               type="range"
@@ -504,7 +504,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
               step={10}
               value={tileSize}
               onChange={(e) => setTileSize(Number(e.target.value))}
-              className="w-16 accent-amber-400"
+              className="w-14 accent-amber-400 lg:w-16"
             />
             <span>{t('大图')}</span>
           </div>
@@ -514,7 +514,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
       {/* 2-Column Unity Project Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Folder Tree */}
-        <aside className="w-[34%] min-w-[116px] max-w-[164px] shrink-0 overflow-y-auto border-r border-stone-800 bg-stone-900/75 p-1.5 select-none">
+        <aside className="w-32 shrink-0 overflow-y-auto border-r border-stone-800 bg-stone-900/75 p-1.5 select-none lg:w-44">
           <div className="mb-1 px-1.5 text-[10px] font-semibold tracking-wider text-stone-500 uppercase">
             Project Folders
           </div>

@@ -216,8 +216,8 @@
 .game-loading-trim-top,
 .game-loading-trim-bottom {
   position: absolute;
-  left: clamp(20px, 4vw, 56px);
-  right: clamp(20px, 4vw, 56px);
+  left: clamp(20px, 4cqw, 56px);
+  right: clamp(20px, 4cqw, 56px);
   height: 1px;
   z-index: 2;
   pointer-events: none;
@@ -347,7 +347,7 @@
   }
   100% {
     opacity: 0;
-    transform: translate3d(18px, -42vh, 0) scale(1.15);
+    transform: translate3d(18px, -42cqh, 0) scale(1.15);
   }
 }
 
@@ -357,7 +357,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  height: clamp(28px, 6vh, 58px);
+  height: clamp(28px, 6cqh, 58px);
   background: #080706;
   pointer-events: none;
   z-index: 2;
@@ -424,9 +424,9 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 20px;
-  padding: clamp(20px, 4.5vh, 52px) max(clamp(22px, 4.2vw, 64px), var(--safe-r))
-    max(clamp(24px, 4.2vh, 48px), var(--safe-b))
-    max(clamp(22px, 4.2vw, 64px), var(--safe-l));
+  padding: clamp(20px, 4.5cqh, 52px) max(clamp(22px, 4.2cqw, 64px), var(--safe-r))
+    max(clamp(24px, 4.2cqh, 48px), var(--safe-b))
+    max(clamp(22px, 4.2cqw, 64px), var(--safe-l));
   will-change: transform, opacity;
 }
 
@@ -446,7 +446,7 @@
 }
 
 .game-loading-screen[data-loading-theme='cinematic'] .game-loading-content {
-  padding-bottom: max(clamp(46px, 8.5vh, 84px), var(--safe-b));
+  padding-bottom: max(clamp(46px, 8.5cqh, 84px), var(--safe-b));
 }
 
 .game-loading-screen[data-loading-theme='minimal'] .game-loading-stage {
@@ -469,9 +469,9 @@
 .game-loading-meta {
   display: flex;
   align-items: flex-end;
-  gap: clamp(12px, 1.4vw, 20px);
+  gap: clamp(12px, 1.4cqw, 20px);
   min-width: 0;
-  max-width: min(72vw, 760px);
+  max-width: min(72cqw, 760px);
 }
 
 .game-loading-seal {
@@ -500,8 +500,8 @@
 }
 
 .game-loading-logo {
-  max-height: clamp(46px, 8.5vh, 92px);
-  max-width: min(52vw, 340px);
+  max-height: clamp(46px, 8.5cqh, 92px);
+  max-width: min(52cqw, 340px);
   width: auto;
   object-fit: contain;
   object-position: left bottom;
@@ -519,7 +519,7 @@
 
 .game-loading-screen .game-loading-title {
   margin: 0;
-  font: 700 clamp(22px, 2.4vw, 40px) / 1.22 var(--song);
+  font: 700 clamp(22px, 2.4cqw, 40px) / 1.22 var(--song);
   letter-spacing: 0.2em;
   color: #fff9ec;
   text-shadow:
@@ -528,7 +528,7 @@
 }
 
 .game-loading-subtitle {
-  font: 500 clamp(12px, 1.02vw, 16px) / 1.4 var(--song);
+  font: 500 clamp(12px, 1.02cqw, 16px) / 1.4 var(--song);
   letter-spacing: 0.14em;
   color: rgba(242, 224, 192, 0.84);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
@@ -536,7 +536,7 @@
 
 .game-loading-tip {
   margin: 2px 0 0;
-  font: 500 clamp(12px, 0.96vw, 15px) / 1.55 var(--app-font-sans);
+  font: 500 clamp(12px, 0.96cqw, 15px) / 1.55 var(--app-font-sans);
   color: rgba(235, 225, 206, 0.86);
   padding-left: 10px;
   border-left: 2px solid var(--loading-accent);
@@ -549,7 +549,7 @@
   align-items: center;
   gap: 10px;
   flex: none;
-  font: 600 clamp(13px, 1.05vw, 17px) / 1.2 var(--song);
+  font: 600 clamp(13px, 1.05cqw, 17px) / 1.2 var(--song);
   letter-spacing: 0.22em;
   color: rgba(255, 245, 226, 0.94);
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85);
@@ -666,7 +666,7 @@
   }
 }
 
-@media (max-width: 720px) {
+@container game (max-width: 720px) {
   .game-loading-content {
     flex-direction: column;
     align-items: flex-start;

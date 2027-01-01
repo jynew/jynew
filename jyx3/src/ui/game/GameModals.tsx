@@ -279,7 +279,7 @@ export const SystemModal: React.FC<{
   if (view === 'console')
     return (
       <div className="ink-shade" data-game-scope="console" data-layer="55">
-        <div className="ink-paper ink-dialog" style={{ maxHeight: 'min(86vh, 760px)', overflowY: 'auto' }}>
+        <div className="ink-paper ink-dialog" style={{ maxHeight: 'min(92cqh, 760px, 100%)', overflowY: 'auto' }}>
           <div className="ink-row">
             <h2>{t('控制台')}</h2>
             <button data-command="back" data-key="`" className="ink-btn" onClick={menu}>

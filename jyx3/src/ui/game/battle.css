@@ -45,7 +45,7 @@
   inset: var(--top) var(--pad-right) auto var(--pad-left);
   display: flex;
   align-items: center;
-  gap: 1.1em;
+  gap: clamp(6px, 1.1cqw, 18px);
   justify-content: space-between;
 }
 .battle-heading {
@@ -53,7 +53,9 @@
   align-items: center;
   gap: 0.8em;
   color: var(--rice);
-  max-width: 26%;
+  flex: 0 1 26%;
+  min-width: 0;
+  max-width: 28%;
   text-shadow: 0 2px 4px black;
 }
 .battle-heading > div {
@@ -101,13 +103,16 @@
   background: none;
 }
 .battle-order {
-  position: absolute;
-  left: 46%;
-  transform: translateX(-50%);
+  position: relative;
+  left: auto;
+  transform: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
   display: flex;
   align-items: center;
+  justify-content: safe center;
   gap: 0.8em;
-  max-width: 37%;
   pointer-events: auto;
   padding: 0.35em 0.5em 1.05em;
   overflow: auto;
@@ -223,16 +228,20 @@
   gap: 4px;
   max-height: calc(100% - var(--start) - var(--bottom) - 1em);
   overflow: auto;
-  width: clamp(136px, 12.5cqw, 244px);
+  width: clamp(146px, 13.5cqw, 250px);
   scroll-padding: 0.35em;
 }
 .battle-actions button {
   font: 600 1.24em/1.35 var(--song);
   height: clamp(43px, 6.6cqh, 82px);
-  gap: 0.82em;
+  gap: 0.55em;
   justify-content: flex-start;
-  padding: 0 0 0 1.1em;
+  padding: 0 0.7em;
   letter-spacing: 0.12em;
+}
+html[lang='en'] .battle-actions button {
+  letter-spacing: 0.02em;
+  font-size: 1.04em;
 }
 .battle-actions button > span:not(.ink-art) {
   margin-left: -0.82em;
@@ -742,13 +751,24 @@ html[data-nav='keys'] .forecast-list {
 .inspect-card {
   left: var(--pad-left);
   right: auto;
+  z-index: 8;
+  top: calc((100% + var(--start) - var(--bottom)) * 0.5);
+  max-height: calc(100% - var(--start) - var(--bottom) - 104px);
   pointer-events: auto;
   overflow: auto;
 }
+.inspect-card > .ink-row:first-child h3 {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .inspect-card .inspect-close {
+  flex: none;
   margin-left: auto;
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
 }
 .inspect-card .battle-tags {
   color: var(--cinnabar);
@@ -842,8 +862,6 @@ html[data-nav='keys'] .forecast-list {
   }
   .battle-order {
     gap: 0.55em;
-    left: 44%;
-    max-width: 32%;
   }
   .battle-order button {
     width: 2.7em;
@@ -916,8 +934,6 @@ html[data-nav='keys'] .forecast-list {
   }
   .battle-order {
     gap: 0.35em;
-    left: 43.5%;
-    max-width: 34%;
     padding: 0.23em 0.26em 0.86em;
   }
   .battle-order button {
@@ -949,7 +965,7 @@ html[data-nav='keys'] .forecast-list {
     display: none;
   }
   .battle-heading {
-    max-width: 24%;
+    max-width: 30%;
   }
   .battle-heading h2 {
     font-size: 16px;
@@ -1148,20 +1164,41 @@ html[data-nav='keys'] .forecast-list {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: 3px;
-    width: clamp(150px, 22cqw, 185px);
+    width: clamp(176px, 33cqw, 240px);
   }
   .battle-actions:has(button:nth-child(5)) button {
-    height: clamp(41px, 11.5cqh, 46px);
-    padding: 0;
-    font-size: 15px;
+    height: clamp(38px, 11cqh, 46px);
+    padding: 0 6px;
+    font-size: 13.5px;
+    letter-spacing: 0.02em;
     justify-content: center;
-    gap: 0.4em;
+    gap: 0.3em;
+    min-width: 0;
+    overflow: hidden;
   }
+  html[lang='en'] .battle-actions:has(button:nth-child(5)) button {
+    font-size: 12px;
+    gap: 0.22em;
+  }
+  .battle-actions:has(button:nth-child(5)) .ink-key,
   .battle-actions button > span:not(.ink-art) {
     display: none;
   }
   .battle-actions:has(button:nth-child(5)) button:last-child:nth-child(odd) {
     grid-column: 1/-1;
+  }
+}
+@container game (max-height: 389px) {
+  .inspect-card {
+    top: var(--start);
+    bottom: calc(var(--bottom) + 4px);
+    transform: none;
+    max-height: calc(100% - var(--start) - var(--bottom) - 4px);
+    z-index: 12;
+  }
+  .tactical-hud:has(.inspect-card) :is(.battle-edge, .battle-journal) {
+    visibility: hidden;
+    pointer-events: none;
   }
 }
 @container game (max-height: 353px) {

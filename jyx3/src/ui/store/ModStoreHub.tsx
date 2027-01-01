@@ -464,9 +464,9 @@ export const ModStoreHub: React.FC = () => {
         </div>
         <div className="ink-tools">
           {!isDesktopRuntime && <SteamLink />}
-          <button data-command="view" className="ink-back" onClick={() => setOpen('studio')}>
+          <button data-command="view" className="ink-back" title={t('制作工具')} aria-label={t('制作工具')} onClick={() => setOpen('studio')}>
             <Wrench />
-            {t('制作工具')}
+            <span className="library-tool-label">{t('制作工具')}</span>
           </button>
           <button
             type="button"
@@ -477,7 +477,7 @@ export const ModStoreHub: React.FC = () => {
             onClick={() => setOpen('saves')}
           >
             <HardDriveDownload />
-            {t('存档管理')}
+            <span className="library-tool-label">{t('存档管理')}</span>
           </button>
           <button
             type="button"
@@ -488,17 +488,19 @@ export const ModStoreHub: React.FC = () => {
             onClick={() => setSourceModalMode('list')}
           >
             <Database />
-            {t('数据源设置')}
+            <span className="library-tool-label">{t('数据源设置')}</span>
             {hasSourceError && <i />}
           </button>
           <button
             data-command="start"
             data-key="o"
             className="ink-back"
+            title={t('游戏设置')}
+            aria-label={t('游戏设置')}
             onClick={() => setOpen('settings')}
           >
             <Settings />
-            {t('游戏设置')}
+            <span className="library-tool-label">{t('游戏设置')}</span>
             <KeyHint keyName="O" action="start" />
           </button>
           <LanguageSwitcher variant="ink" compact />
@@ -519,7 +521,7 @@ export const ModStoreHub: React.FC = () => {
               onClick={() => setConfirmQuitApp(true)}
             >
               <LogOut />
-              {t('退出')}
+              <span className="library-tool-label">{t('退出')}</span>
             </button>
           )}
         </div>

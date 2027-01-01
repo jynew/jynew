@@ -2491,7 +2491,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                   <option value="battle">{tr('3D 战斗场景（供战场编辑与战斗调用）')}</option>
                 </select>
               </Field>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(84px,1fr))] gap-2">
                 <Field label={tr('地面边长(m)')}>
                   <input
                     type="number"

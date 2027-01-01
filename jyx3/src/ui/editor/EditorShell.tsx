@@ -704,7 +704,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             disabled={saving}
             onClick={() => void handleSave()}
             title={tr('保存当前工程 (Ctrl+S)')}
-            className={`flex items-center gap-1 rounded-md border px-2.5 py-1 font-medium transition disabled:opacity-50 ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 py-1 font-medium transition disabled:opacity-50 ${
               dirty
                 ? 'border-amber-500/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
                 : 'border-stone-700/90 bg-stone-900/90 text-stone-300 hover:border-stone-500 hover:text-stone-100'
@@ -830,14 +830,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
               data-testid="editor-play-btn"
               onClick={handlePlayInEditor}
               title={tr('从当前场景「{activeSceneName}」进入实时试玩', { activeSceneName })}
-              className="flex items-center gap-1.5 rounded-md bg-emerald-500/90 px-3.5 py-1 text-xs font-bold text-stone-950 shadow-sm transition hover:bg-emerald-400"
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-emerald-500/90 px-3.5 py-1 text-xs font-bold text-stone-950 shadow-sm transition hover:bg-emerald-400"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               <span>{tr('试玩')}</span>
             </button>
             {activeSceneName && (
               <span
-                className="hidden max-w-[140px] truncate px-2 text-[10px] text-stone-400 sm:inline"
+                className="hidden max-w-[140px] truncate px-2 text-[10px] text-stone-400 md:inline"
                 title={tr('当前调试场景：{activeSceneName}', { activeSceneName })}
               >
                 {activeSceneName}
@@ -847,7 +847,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
         </div>
 
         {/* Right Zone: Validation Status + Unity Layout Preset Dropdown */}
-        <div className="flex items-center justify-end gap-1.5">
+        <div className="flex min-w-0 items-center justify-end gap-1.5">
           <button
             type="button"
             onClick={() => setActiveTab('meta')}
@@ -856,7 +856,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                 ? tr('MOD Schema 校验通过（点击查看工程设置与诊断详情）')
                 : tr('存在 {errorsCount} 处 Schema 错误（点击查看详情）', { errorsCount: validation.errors.length })
             }
-            className={`flex items-center gap-1 rounded-md border px-2 py-1 transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 transition ${
               validation.valid
                 ? 'border-emerald-700/50 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/40'
                 : 'border-rose-700/70 bg-rose-950/60 text-rose-200 hover:bg-rose-900/60'
@@ -867,7 +867,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             ) : (
               <AlertTriangle className="h-3.5 w-3.5" />
             )}
-            <span className="hidden sm:inline">
+            <span className="hidden lg:inline">
               {validation.valid ? tr('Schema 通过') : tr('{errorsCount} 处错误', { errorsCount: validation.errors.length })}
             </span>
           </button>
@@ -877,18 +877,18 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
             data-testid="toolbar-ai-assistant-btn"
             onClick={toggleAiAssistant}
             title={tr('打开 / 关闭 AI 助手（填入自己的 API Key，在编辑器里对话完成任务）')}
-            className={`flex items-center gap-1 rounded-md border px-2 py-1 transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 transition ${
               aiAssistantOpen
                 ? 'border-amber-500/80 bg-amber-500/25 text-amber-100'
                 : 'border-stone-700/90 bg-stone-900/90 text-stone-200 hover:border-amber-500/70 hover:text-amber-200'
             }`}
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            <span className="hidden sm:inline">{tr('AI 助手')}</span>
+            <span className="hidden lg:inline">{tr('AI 助手')}</span>
           </button>
 
           {/* Unity Top-Right Layout Switcher Dropdown */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               type="button"
               data-testid="toolbar-layout-btn"
@@ -897,10 +897,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
                 setLayoutMenuOpen((v) => !v);
               }}
               title={tr('切换或重置工作区窗口布局')}
-              className="flex items-center gap-1 rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-200 transition hover:border-amber-500/70 hover:text-amber-200"
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-stone-700/90 bg-stone-900/90 px-2 py-1 text-stone-200 transition hover:border-amber-500/70 hover:text-amber-200"
             >
               <LayoutGrid className="h-3.5 w-3.5 text-amber-400/90" />
-              <span className="hidden sm:inline">{activePresetLabel}</span>
+              <span className="hidden lg:inline">{activePresetLabel}</span>
               <ChevronDown className="h-3 w-3 text-stone-400" />
             </button>
 

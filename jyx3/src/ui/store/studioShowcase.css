@@ -2,13 +2,13 @@
 
 .studio-showcase-shade {
   background: radial-gradient(circle at 50% 35%, rgba(24, 19, 14, 0.84), rgba(8, 7, 6, 0.94));
-  padding: clamp(10px, 2.2vh, 26px) clamp(10px, 2.2vw, 26px);
+  padding: clamp(6px, 2cqh, 24px) clamp(8px, 2cqw, 24px);
 }
 
 .studio-showcase-modal {
   position: relative;
   width: min(100%, 1140px);
-  max-height: 92vh;
+  max-height: min(94cqh, 100%);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -59,6 +59,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 16px;
   padding: 20px 26px 24px;
   overflow: hidden;
@@ -93,8 +95,9 @@
 .studio-poster-watermark {
   position: absolute;
   left: 20px;
-  bottom: -14px;
-  font: 900 clamp(110px, 13vw, 172px) / 0.88 var(--app-font-sans);
+  bottom: 0;
+  overflow: hidden;
+  font: 900 clamp(110px, 13cqw, 172px) / 1 var(--app-font-sans);
   letter-spacing: -0.04em;
   color: rgba(245, 198, 114, 0.055);
   pointer-events: none;
@@ -145,7 +148,7 @@
 }
 
 .studio-brand-copy strong {
-  font: 800 clamp(22px, 2.2vw, 28px) / 1.1 var(--song);
+  font: 800 clamp(22px, 2.2cqw, 28px) / 1.1 var(--song);
   letter-spacing: 0.06em;
   color: #fae1a2;
 }
@@ -217,7 +220,9 @@
   position: relative;
   z-index: 3;
   display: grid;
-  grid-template-columns: minmax(270px, 32%) minmax(0, 68%);
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: minmax(220px, 32%) minmax(0, 68%);
   gap: 24px;
   align-items: center;
 }
@@ -261,7 +266,7 @@
   gap: 6px;
   font-family: var(--app-font-sans);
   font-weight: 900;
-  font-size: clamp(40px, 4.1vw, 56px);
+  font-size: clamp(32px, 4.1cqw, 56px);
   line-height: 1.14;
   letter-spacing: 0.04em;
   background: linear-gradient(125deg, #fffdf8 8%, #fce3a2 48%, #e49b34 84%, #fff3d2 100%);
@@ -282,7 +287,7 @@
 .studio-showcase-modal .studio-slide-subtitle {
   margin: 0;
   font-family: var(--app-font-sans);
-  font-size: clamp(18px, 1.75vw, 22px);
+  font-size: clamp(16px, 1.75cqw, 22px);
   font-weight: 700;
   letter-spacing: 0.07em;
   color: #f4ece0;
@@ -293,13 +298,19 @@
 .studio-shot-carousel {
   position: relative;
   min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .studio-shot-viewport {
   position: relative;
   width: 100%;
   aspect-ratio: 1280 / 764;
-  max-height: calc(92vh - 208px);
+  max-height: min(100%, calc(94cqh - 210px));
+  max-width: 100%;
   border-radius: 12px;
   overflow: hidden;
   background: #0b0a09;
@@ -482,7 +493,7 @@
   transform: translateX(3px);
 }
 
-@media (max-width: 860px) {
+@container game (max-width: 700px) and (min-height: 460px) {
   .studio-poster-stage {
     padding: 14px 16px 16px;
     gap: 12px;
@@ -514,5 +525,85 @@
   }
   .studio-action-bar {
     padding: 10px 12px;
+  }
+}
+
+@container game (max-height: 540px) {
+  .studio-poster-stage {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .studio-poster-watermark {
+    font-size: clamp(64px, 16cqh, 110px);
+  }
+  .studio-seal {
+    width: 24px;
+    height: 34px;
+    font-size: 11px;
+  }
+  .studio-brand-copy strong {
+    font-size: 17px;
+  }
+  .studio-brand-copy small {
+    font-size: 10.5px;
+  }
+  .studio-poster-body {
+    grid-template-columns: minmax(170px, 34%) minmax(0, 66%);
+    gap: 12px;
+  }
+  .studio-slide-counter {
+    margin-bottom: 6px;
+    font-size: 10.5px;
+    padding: 2px 8px;
+  }
+  .studio-showcase-modal .studio-slide-headline {
+    font-size: clamp(20px, 3.2cqw, 30px);
+    gap: 2px;
+  }
+  .studio-accent-bar {
+    width: 56px;
+    height: 2.5px;
+    margin: 8px 0 6px;
+  }
+  .studio-showcase-modal .studio-slide-subtitle {
+    font-size: clamp(11px, 2cqw, 13px);
+    letter-spacing: 0.03em;
+  }
+  .studio-shot-viewport {
+    width: min(100%, calc(42cqh * 1280 / 764));
+    height: auto;
+    aspect-ratio: 1280 / 764;
+    max-width: 100%;
+    max-height: clamp(96px, 42cqh, 240px);
+    margin-inline: auto;
+  }
+  .studio-carousel-nav {
+    width: 28px;
+    height: 28px;
+  }
+  .studio-carousel-dots {
+    flex-wrap: nowrap;
+    justify-content: safe center;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 5px;
+    padding: 5px 10px;
+  }
+  .studio-carousel-dots::-webkit-scrollbar {
+    display: none;
+  }
+  .studio-carousel-pill {
+    flex: none;
+    white-space: nowrap;
+    padding: 3px 9px;
+    font-size: 11px;
+  }
+  .studio-action-bar {
+    padding: 7px 12px;
+  }
+  .studio-cta-launch {
+    min-width: 190px;
+    padding: 6px 18px;
+    font-size: 13px;
   }
 }

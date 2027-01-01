@@ -373,11 +373,11 @@ export const SceneHierarchyPanel: React.FC<SceneHierarchyPanelProps> = ({
     >
       {/* Scene Switcher Header */}
       <div className="space-y-1.5 border-b border-stone-800 bg-stone-950/60 p-2">
-        <div className="flex items-center justify-between gap-1">
-          <span className="text-[11px] font-semibold text-stone-400">
+        <div className="flex flex-wrap items-center justify-between gap-1 gap-y-1">
+          <span className="shrink-0 text-[11px] font-semibold whitespace-nowrap text-stone-400">
             {t('场景 (')}{mod.scenes.length})
           </span>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() => {

@@ -176,19 +176,19 @@ export const SaveManagerModal: React.FC<SaveManagerModalProps> = ({ modNameById,
       data-layer="62"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <section className="ink-paper detail-modal" style={{ maxWidth: 'min(92vw, 760px)' }}>
+      <section className="ink-paper ink-dialog library-detail">
         <header className="ink-head">
           <HardDriveDownload />
-          <div>
+          <div className="min-w-0 flex-1">
             <h2>{t('存档管理')}</h2>
-            <p>{t('按作品查看、打开目录、打包分享与导入存档（支持 .jyx3save.json 与 .save.json）')}</p>
+            <p className="text-xs opacity-75">{t('按作品查看、打开目录、打包分享与导入存档（支持 .jyx3save.json 与 .save.json）')}</p>
           </div>
-          <button type="button" className="ink-back" aria-label={t('关闭')} onClick={onClose}>
+          <button type="button" className="ink-back shrink-0" aria-label={t('关闭')} onClick={onClose}>
             <X />
           </button>
         </header>
 
-        <div className="ink-actions" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', padding: '12px 24px 0' }}>
+        <div className="ink-actions" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
           {isDesktop && (
             <button
               type="button"
@@ -240,7 +240,7 @@ export const SaveManagerModal: React.FC<SaveManagerModalProps> = ({ modNameById,
           />
         </div>
 
-        <div className="detail-body ink-scroll" data-scroll="">
+        <div className="min-h-0 flex-1 ink-scroll" data-scroll="">
           {groups.length === 0 ? (
             <p className="py-8 text-center opacity-70">
               {t('当前暂无任何存档。你可以将存档文件复制到存档目录，或点击「导入存档」。')}

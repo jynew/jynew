@@ -142,41 +142,41 @@ export const GlobalAssetCenterView: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0c0d12] text-stone-100">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-[#0c0d12] text-stone-100">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-[#0c0d12]/95 px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-[#0c0d12]/95 px-3 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setAppMode('store')}
-            className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-3 py-1.5 text-xs font-medium text-stone-200 hover:border-amber-500"
+            className="flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-stone-200 hover:border-amber-500"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> {t('返回 MOD 商城')}
           </button>
 
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-sky-500/40 bg-sky-500/15 text-sky-300">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-500/40 bg-sky-500/15 text-sky-300">
               <Layers className="h-4 w-4" />
             </div>
             <div>
-              <div className="flex items-center gap-2 text-sm font-bold text-amber-200">
+              <div className="flex items-center gap-2 text-sm font-bold whitespace-nowrap text-amber-200">
                 <span>{t('全量资产中心')}</span>
                 {dirty && <span className="text-[11px] text-amber-400">{t('● 未保存')}</span>}
               </div>
-              <div className="text-[10px] text-stone-400">
+              <div className="hidden text-[10px] text-stone-400 lg:block">
                 {t('一站式预览与管理全部内置资产及本地导入资产（3D 角色 / 3D 场景模型 / 战斗特效 / 立绘 / 图标 / 音频）')}
               </div>
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {/* Active Local MOD Project Selector */}
-          <div className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-2.5 py-1">
-            <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
-            <span className="text-[11px] text-stone-400">{t('本地资产工程:')}</span>
+          <div className="flex items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900 px-2 py-1">
+            <HardDrive className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <span className="text-[11px] whitespace-nowrap text-stone-400">{t('本地资产工程:')}</span>
             {loadingProject ? (
-              <span className="flex items-center gap-1 text-[11px] text-amber-300">
+              <span className="flex items-center gap-1 text-[11px] whitespace-nowrap text-amber-300">
                 <Loader2 className="h-3 w-3 animate-spin" /> {t('载入中...')}
               </span>
             ) : localProjects.length > 0 ? (
@@ -184,7 +184,7 @@ export const GlobalAssetCenterView: React.FC = () => {
                 aria-label={t('切换本地资产工程')}
                 value={selectedLocalKey}
                 onChange={(e) => void handleSelectProjectKey(e.target.value)}
-                className="max-w-[220px] bg-transparent text-xs font-medium text-stone-100 focus:outline-none"
+                className="max-w-[160px] bg-transparent text-xs font-medium text-stone-100 focus:outline-none xl:max-w-[220px]"
               >
                 {!selectedLocalKey && (
                   <option value="" className="bg-stone-900">
@@ -207,7 +207,7 @@ export const GlobalAssetCenterView: React.FC = () => {
           <button
             type="button"
             onClick={() => setProjectModalMode('open')}
-            className="flex items-center gap-1 rounded-xl border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-stone-200 hover:border-amber-500"
+            className="flex shrink-0 items-center gap-1 rounded-xl border border-stone-700 bg-stone-900 px-2.5 py-1.5 whitespace-nowrap text-stone-200 hover:border-amber-500"
           >
             <FolderOpen className="h-3.5 w-3.5 text-amber-400" /> {t('工程管理')}
           </button>
@@ -217,7 +217,7 @@ export const GlobalAssetCenterView: React.FC = () => {
               type="button"
               disabled={saving}
               onClick={() => void handleSave()}
-              className="flex items-center gap-1 rounded-xl border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+              className="flex shrink-0 items-center gap-1 rounded-xl border border-amber-500/60 bg-amber-500/15 px-2.5 py-1.5 font-semibold whitespace-nowrap text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" /> {t('保存工程')}
             </button>
@@ -233,7 +233,7 @@ export const GlobalAssetCenterView: React.FC = () => {
                 setProjectModalMode('open');
               }
             }}
-            className="flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-1.5 font-bold text-stone-950 hover:bg-amber-400"
+            className="flex shrink-0 items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-1.5 font-bold whitespace-nowrap text-stone-950 hover:bg-amber-400"
           >
             <Wrench className="h-3.5 w-3.5" /> {t('打开 侠启Studio')}
           </button>

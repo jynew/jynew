@@ -517,7 +517,7 @@ export const LocalProjectModal: React.FC<LocalProjectModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#12141b] shadow-2xl"
+        className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#12141b] shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-stone-800 bg-[#171a23] px-5 py-3.5">
           <div className="flex items-center gap-2">

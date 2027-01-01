@@ -75,7 +75,7 @@ export const HandbookModal: React.FC<{ onClose: () => void; anchor?: string }> =
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex h-full max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl">
+      <div className="flex h-full max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl">
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-stone-800 px-4 py-2.5">
           <div className="flex items-center gap-2 text-sm font-bold text-amber-100">
             <BookOpen className="h-4 w-4 text-amber-400" /> {t('MOD 开发者手册')}

@@ -596,7 +596,7 @@ export const SourceManagerModal: React.FC<SourceManagerModalProps> = ({
           e.stopPropagation();
           setMoreOpen(false);
         }}
-        className="smm-shell flex max-h-[min(88vh,720px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#121318] shadow-2xl"
+        className="smm-shell flex max-h-[min(100%,720px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#121318] shadow-2xl"
       >
         <header className="smm-header flex items-center gap-2 border-b border-stone-800 px-5 py-3">
           {view === 'list' ? (

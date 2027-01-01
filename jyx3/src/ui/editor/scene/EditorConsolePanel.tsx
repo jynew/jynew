@@ -129,12 +129,12 @@ export const EditorConsolePanel: React.FC<EditorConsolePanelProps> = ({
       className="flex h-full w-full min-h-0 flex-col bg-stone-950 text-xs text-stone-200"
     >
       {/* Unity Console Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-stone-800 bg-stone-900/95 px-2 py-1 select-none">
-        <div className="flex flex-wrap items-center gap-1">
+      <div className="flex shrink-0 flex-nowrap items-center justify-between gap-1.5 overflow-x-auto border-b border-stone-800 bg-stone-900/95 px-2 py-1 whitespace-nowrap select-none">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1">
           <button
             type="button"
             onClick={clear}
-            className="flex items-center gap-1 rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[11px] text-stone-300 hover:border-amber-500 hover:text-amber-200"
+            className="flex shrink-0 items-center gap-1 rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[11px] whitespace-nowrap text-stone-300 hover:border-amber-500 hover:text-amber-200"
             title={t('清空控制台日志')}
           >
             <Trash2 className="h-3 w-3" /> Clear
@@ -142,7 +142,7 @@ export const EditorConsolePanel: React.FC<EditorConsolePanelProps> = ({
           <button
             type="button"
             onClick={() => setCollapse(!collapse)}
-            className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] ${
+            className={`flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] whitespace-nowrap ${
               collapse
                 ? 'border-amber-500/60 bg-amber-500/20 font-semibold text-amber-200'
                 : 'border-stone-700 bg-stone-950 text-stone-400 hover:text-stone-200'
@@ -154,7 +154,7 @@ export const EditorConsolePanel: React.FC<EditorConsolePanelProps> = ({
           <button
             type="button"
             onClick={() => setClearOnSceneChange(!clearOnSceneChange)}
-            className={`rounded border px-2 py-0.5 text-[11px] ${
+            className={`shrink-0 rounded border px-2 py-0.5 text-[11px] whitespace-nowrap ${
               clearOnSceneChange
                 ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
                 : 'border-stone-700 bg-stone-950 text-stone-400 hover:text-stone-200'
@@ -166,7 +166,7 @@ export const EditorConsolePanel: React.FC<EditorConsolePanelProps> = ({
           <button
             type="button"
             onClick={() => setAutoScroll(!autoScroll)}
-            className={`rounded border px-2 py-0.5 text-[11px] ${
+            className={`shrink-0 rounded border px-2 py-0.5 text-[11px] whitespace-nowrap ${
               autoScroll
                 ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
                 : 'border-stone-700 bg-stone-950 text-stone-400 hover:text-stone-200'
@@ -178,7 +178,7 @@ export const EditorConsolePanel: React.FC<EditorConsolePanelProps> = ({
           <button
             type="button"
             onClick={() => setCaptureBrowserConsole(!captureBrowserConsole)}
-            className={`rounded border px-2 py-0.5 text-[11px] ${
+            className={`shrink-0 rounded border px-2 py-0.5 text-[11px] whitespace-nowrap ${
               captureBrowserConsole
                 ? 'border-purple-500/50 bg-purple-500/15 text-purple-200'
                 : 'border-stone-700 bg-stone-950 text-stone-400 hover:text-stone-200'
@@ -190,14 +190,14 @@ export const EditorConsolePanel: React.FC<EditorConsolePanelProps> = ({
           <button
             type="button"
             onClick={dumpValidationToConsole}
-            className="flex items-center gap-1 rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[11px] text-stone-300 hover:border-emerald-500 hover:text-emerald-200"
+            className="flex shrink-0 items-center gap-1 rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[11px] whitespace-nowrap text-stone-300 hover:border-emerald-500 hover:text-emerald-200"
             title={t('将当前 MOD Schema 校验结果输出到日志')}
           >
             <ShieldCheck className="h-3 w-3" /> {t('校验输出')}
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
           <select
             value={sourceFilter}
             onChange={(e) => setSourceFilter(e.target.value as EditorLogSource | 'ALL')}

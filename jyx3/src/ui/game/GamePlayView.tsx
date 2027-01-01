@@ -222,7 +222,7 @@ const EventTraceHudBadge: React.FC = () => {
   return (
     <div
       data-testid="event-trace-hud"
-      className="pointer-events-none fixed left-3 top-3 z-[75] max-w-[min(92vw,540px)] rounded-md border border-amber-400/50 bg-stone-950/85 px-2.5 py-1 font-mono text-[11px] leading-snug text-amber-100 shadow-lg backdrop-blur-sm"
+      className="pointer-events-none fixed left-3 top-3 z-[75] max-w-[min(92cqw,540px)] rounded-md border border-amber-400/50 bg-stone-950/85 px-2.5 py-1 font-mono text-[11px] leading-snug text-amber-100 shadow-lg backdrop-blur-sm"
     >
       {active ? (
         <span>

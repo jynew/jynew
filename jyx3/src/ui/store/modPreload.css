@@ -110,7 +110,7 @@
 
 .mod-preload-title {
   margin: 0;
-  font-size: clamp(1.15rem, 2.6vw, 1.65rem);
+  font-size: clamp(1.15rem, 2.6cqw, 1.65rem);
   font-weight: 700;
   letter-spacing: 0.04em;
   color: #f8ecd3;
@@ -317,7 +317,7 @@
   color: rgba(218, 198, 164, 0.62);
 }
 
-@media (max-width: 640px) {
+@container game (max-width: 640px) {
   .mod-preload-header {
     padding: max(0.95rem, env(safe-area-inset-top)) 1rem 0;
   }
@@ -333,5 +333,23 @@
   .mod-preload-arrow {
     width: 2rem;
     height: 2rem;
+  }
+}
+
+@container game (max-height: 440px) {
+  .mod-preload-header {
+    padding: max(0.6rem, env(safe-area-inset-top)) 1rem 0;
+  }
+  .mod-preload-footer {
+    padding: 0 0.9rem max(0.6rem, env(safe-area-inset-bottom));
+  }
+  .mod-preload-panel {
+    padding: 0.6rem 0.9rem 0.65rem;
+  }
+  .mod-preload-dots-row {
+    margin-bottom: 0.35rem;
+  }
+  .mod-preload-note {
+    display: none;
   }
 }
