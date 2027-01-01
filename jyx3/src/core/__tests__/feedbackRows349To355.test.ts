@@ -6,7 +6,7 @@ import {
   computeBestAIAction,
   createBattleState,
 } from '../presets/classicWuxia/battleEngine';
-import type { CharacterDef, SkillDef } from '../schema/modSchema';
+import { CharacterDefSchema, type CharacterDef, type SkillDef } from '../schema/modSchema';
 
 function makeChar(overrides: Partial<CharacterDef> & { id: string; name: string }): CharacterDef {
   return {
@@ -357,6 +357,63 @@ describe('Feedback Rows 352 & 354 regressions', () => {
     const names = new Set(stone.children.map((i: number) => gltf.nodes[i]?.name));
     for (const reqName of ['stone (66)', 'stone (232)', 'stone (235)', 'stone (236)']) {
       expect(names.has(reqName)).toBe(true);
+    }
+  });
+
+  it('Row 356: jy_ry-v2 characters.json matches v1cfg_character weapon stats without 9999 truncation', () => {
+    const charsPath = path.resolve(process.cwd(), 'local-mods/jy_ry-v2/data/characters.json');
+    const ctPath = path.resolve(process.cwd(), 'local-mods/jy_ry-v2/data/custom-tables.json');
+    if (!fs.existsSync(charsPath) || !fs.existsSync(ctPath)) return;
+
+    const chars = JSON.parse(fs.readFileSync(charsPath, 'utf8')) as Array<Record<string, unknown>>;
+    const tables = JSON.parse(fs.readFileSync(ctPath, 'utf8')) as Array<{
+      id?: string;
+      rows?: Array<Record<string, unknown>>;
+    }>;
+    const roleTable = tables.find((t) => t.id === 'v1cfg_character');
+    expect(roleTable?.rows).toBeDefined();
+    const byId = new Map((roleTable!.rows ?? []).map((r) => [String(r.id ?? r.Id), r]));
+
+    // Every character across all 801 entries matches v1cfg_character on weapon stats.
+    const statPairs: Array<[string, string]> = [
+      ['quanzhang', 'Quanzhang'],
+      ['yujian', 'Yujian'],
+      ['shuadao', 'Shuadao'],
+      ['qimen', 'Qimen'],
+      ['anqi', 'Anqi'],
+    ];
+    for (const ch of chars) {
+      const v1 = byId.get(String(ch.id));
+      if (!v1) continue;
+      for (const [ck, vk] of statPairs) {
+        expect(Number(ch[ck] ?? 0)).toBe(Number(v1[vk] ?? 0));
+      }
+    }
+
+    // All 6 previously truncated characters parse cleanly via CharacterDefSchema.
+    const expected: Record<string, Record<string, number>> = {
+      '456': { yujian: 99999 },
+      '457': { shuadao: 99999 },
+      '459': { quanzhang: 99999 },
+      '460': { qimen: 99999 },
+      '98765': { quanzhang: 35000, yujian: 35000, shuadao: 35000, qimen: 35000 },
+      '98766': { quanzhang: 15000, yujian: 15000, shuadao: 15000, qimen: 15000 },
+    };
+    for (const [id, want] of Object.entries(expected)) {
+      const raw = chars.find((c) => String(c.id) === id);
+      expect(raw).toBeDefined();
+      const parsed = CharacterDefSchema.parse(raw);
+      for (const [k, v] of Object.entries(want)) {
+        expect((parsed as Record<string, unknown>)[k]).toBe(v);
+      }
+    }
+
+    // 创世神·金 (98765) at 590周目 (GLOBAL_ZHOU_MU=589, zmAdd=580) yields 238000 instead of 67993.
+    const creator = chars.find((c) => String(c.id) === '98765')!;
+    const zmAdd = Math.max(0, 589 - 9);
+    for (const k of ['quanzhang', 'yujian', 'shuadao', 'qimen']) {
+      const base = Number(creator[k]);
+      expect(base + Math.floor((base * zmAdd) / 100)).toBe(238000);
     }
   });
 });
