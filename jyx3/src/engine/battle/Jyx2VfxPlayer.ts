@@ -361,7 +361,16 @@ interface CachedDragonScene {
   morphOrderByMeshName: Map<string, number[]>;
 }
 
-const vfxFbxLoader = new FBXLoader();
+// These FBXs provide geometry, transform and morph data only. The effect
+// catalog supplies every material, including the dragon's animated shader.
+// Keep the manager local to a single request so concurrent FBXs and real
+// catalog textures cannot intercept one another's URLs.
+function loadEffectFbx(url: string): Promise<THREE.Group> {
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier(path => path === url ? url
+    : 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
+  return new FBXLoader(manager).loadAsync(url);
+}
 const vfxGeoCache = new Map<string, Promise<THREE.BufferGeometry>>();
 const vfxDragonSceneCache = new Map<string, Promise<CachedDragonScene>>();
 
@@ -464,7 +473,7 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
   const isGlb = /\.(glb|gltf)(?:[?#]|$)/i.test(meshUrl.trim());
   const loadGroupPromise = isGlb
     ? loadNativeModelAsset(meshUrl).then((res) => res.root)
-    : resolveVfxAssetUrlAsync(meshUrl).then((url) => vfxFbxLoader.loadAsync(url));
+    : resolveVfxAssetUrlAsync(meshUrl).then(loadEffectFbx);
   const p = loadGroupPromise
     .then((group) => {
       group.updateMatrixWorld(true);
@@ -505,9 +514,12 @@ function loadVfxMeshGeometry(meshUrl: string): Promise<THREE.BufferGeometry> {
       merged.userData._sharedCachedAsset = true;
       return merged;
     })
-    .catch(() => {
-      vfxGeoCache.delete(cacheKey);
-      return createBuiltinGeometry('builtin:quad');
+    .catch((error: unknown) => {
+      // A legacy FBX cannot become readable between preload and spawn. Keep
+      // its normal quad fallback, but let transient fetch errors retry.
+      const unsupported = error instanceof Error && error.message.includes('FBX version not supported');
+      if (!unsupported) vfxGeoCache.delete(cacheKey);
+      return getBillboardGeometry();
     });
   vfxGeoCache.set(cacheKey, p);
   return p;
@@ -518,7 +530,7 @@ function loadDragonScene(meshUrl: string): Promise<CachedDragonScene> {
   const existing = vfxDragonSceneCache.get(cacheKey);
   if (existing) return existing;
   const p = resolveVfxAssetUrlAsync(meshUrl)
-    .then((url) => vfxFbxLoader.loadAsync(url))
+    .then(loadEffectFbx)
     .then((root) => {
     // Protect shared morph-target BufferGeometries & GPU DataArrayTextures from per-cast disposal.
     markSharedModelSubtree(root);
@@ -894,7 +906,7 @@ function createVfxShaderMaterial(
 
 /**
  * Builds a tiny hidden warmup group covering every VFX & GhostShadow shader permutation
- * so `renderer.compileAsync` pre-compiles them during battle load instead of stalling the first cast.
+ * so the battle loading pass can prepare them before the first cast.
  */
 export function createVfxShaderWarmupGroup(): THREE.Group {
   const group = new THREE.Group();

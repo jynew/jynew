@@ -5,10 +5,10 @@ import { stripModelVariant } from '../../assets/modelProfiles';
 import type { MaterialSlotOverride, SceneDef, SceneLight } from '../../core/schema/modSchema';
 import {
   disposeObjectSubtree,
-  fetchSceneMeta,
+  getGltfTextureReport,
   loadNativeModelAsset,
-  loadSceneGlb,
   registerLivePrefabSourceScene,
+  type SceneTextureReport,
 } from '../core/AssetCache';
 import { extractPunctualLightsFromObject } from '../core/glbLights';
 import { createGlbPathMatcher, indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
@@ -21,6 +21,7 @@ import {
   applyNativeWuxiaMaterials,
   applyPropMaterialOverrides,
   collectGroundFoliageMaterials,
+  separateInstancedMaterials,
   createMaterialAnimationContext,
   isTerrainMeshNode,
   patchStylizedWuxiaLambert,
@@ -32,6 +33,7 @@ import {
   attachEditableTerrainOverlay,
   buildSeamlessTerrainSkirt,
   disposeEditableTerrainOverlay,
+  loadSceneWithTerrain,
   upgradeTerrainMaterial,
 } from './NativeTerrainSystem';
 import {
@@ -40,17 +42,17 @@ import {
   findOceanSurface,
   NativeWaterSystem,
 } from './NativeWaterSystem';
-import { isYilinInn, readYilinTiles, yilinDetailUrl } from './YilinInn';
 import { addLandscapeDetails } from './LandscapeDetails';
 import { finishCaveCutaway } from './CaveCutaway';
 import { addTerrainBorder } from './TerrainBorder';
 import { attachShoreline } from './Shoreline';
-import { detailedWorldTerrain, loadWorldTerrain, tileWorldTerrain } from './WorldTerrain';
+import { detailedWorldTerrain, loadWorldTerrain, prepareTerrainCulling } from './WorldTerrain';
 import { addWorldLandmarks, worldPlaces } from './WorldLandmarks';
 import { createPropMesh } from './WuxiaPrefabs';
 import {
   buildSceneSurfaceHeightField,
   terrainGrid,
+  type SceneSurfaceCache,
   type TerrainHeightField,
 } from './TerrainGrid';
 import { FoliageScatterSystem } from './FoliageScatterSystem';
@@ -128,6 +130,9 @@ export interface ComposedSceneHandle {
   waterSystem: NativeWaterSystem;
   matAnims: ReturnType<typeof createMaterialAnimationContext>;
   meta: Jyx2SceneMeta | null;
+  metaError?: string | null;
+  textureReport?: SceneTextureReport;
+  setPrefabSourceActive?: (active: boolean) => void;
   dispose: () => void;
 }
 
@@ -512,6 +517,22 @@ export function markHiddenSelfSubtrees(
   return markedCount;
 }
 
+// Three's sphere test is intentionally coarse for long rows of columns, walls
+// and gates. Reject a whole static batch with a tighter box in the colour pass.
+// Restore count immediately for shadow passes, raycasts and other cameras.
+function cullStaticInstances(mesh: THREE.InstancedMesh, bounds: THREE.Box3): void {
+  const matrix = new THREE.Matrix4();
+  const frustum = new THREE.Frustum();
+  let count = mesh.count;
+  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+    matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+    frustum.setFromProjectionMatrix(matrix);
+    count = mesh.count;
+    if (!frustum.intersectsBox(bounds)) mesh.count = 0;
+  };
+  mesh.onAfterRender = () => { mesh.count = count; };
+}
+
 /**
  * Spatially batches and instances identical static GLB meshes so Draw Calls drop sharply
  * for mobile 60fps+ performance while leaving protected/interactive/outlined nodes untouched.
@@ -525,11 +546,10 @@ export function optimizeStaticSceneBatches(
 ): { batchedDrawGroups: number; instancedCount: number; mergedCount: number } {
   glbRoot.updateMatrixWorld(true);
   const candidates: THREE.Mesh[] = [];
-  const meshParents = new Set<THREE.Mesh>();
   const hideSource = (mesh: THREE.Mesh) => {
     // A visibility flag would also hide the children (wall trim, shutters).
     // Layer masks only affect the source draw, not child traversal.
-    if (meshParents.has(mesh)) {
+    if (batchParents && mesh.children.length > 0) {
       mesh.userData._jyx3BatchedParentMask = mesh.layers.mask;
       mesh.layers.disableAll();
     } else {
@@ -542,20 +562,11 @@ export function optimizeStaticSceneBatches(
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh || !isVisibleInHierarchy(mesh, glbRoot) || !mesh.geometry || Array.isArray(mesh.material)) return;
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) return;
-    // Keep structural parents intact unless the scene opts into per-mesh layer masking.
-    // Setting visible=false here would hide windows in a different spatial chunk.
-    if (mesh.children.length > 0) {
-      let hasChildMesh = false;
-      mesh.traverse((child) => {
-        if (child !== mesh && (child as THREE.Mesh).isMesh && !child.userData?.isJyx2Outline && !child.userData?.isJyx2GhostDepth) {
-          hasChildMesh = true;
-        }
-      });
-      if (hasChildMesh) {
-        if (!batchParents) return;
-        meshParents.add(mesh);
-      }
-    }
+    // Editor callers keep the full transform hierarchy for direct selection.
+    // During play we can hide just the parent's draw, even with live children.
+    if (!batchParents && mesh.children.some(child =>
+      !child.userData.isJyx2Outline && !child.userData.isJyx2GhostDepth)) return;
+    if (mesh.morphTargetInfluences || mesh.layers.mask === 0) return;
     if (mesh.matrixWorld.determinant() <= 0) return;
     if (
       mesh.userData?.isJyx2Outline ||
@@ -608,7 +619,7 @@ export function optimizeStaticSceneBatches(
     if (outline && (!outline.visible || protectedSet.has(outline) || vertices > 1800)) continue;
     const ink = outline ? `${outline.material.color.getHex()}:${outline.material.userData._baseOutlineNDC}` : '';
     const nonWalk = m.userData?.isNonWalkableSurface ? 1 : 0;
-    const key = `${spatialKey(m, chunkSize)}:${m.geometry.uuid}:${(m.material as THREE.Material).uuid}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}:${nonWalk}:${ink}`;
+    const key = `${spatialKey(m, chunkSize)}:${m.geometry.uuid}:${(m.material as THREE.Material).uuid}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}:${nonWalk}:${ink}:${m.layers.mask}:${m.renderOrder}`;
     let b = instBuckets.get(key);
     if (!b) {
       b = { geom: m.geometry, mat: m.material as THREE.Material, meshes: [] };
@@ -621,6 +632,8 @@ export function optimizeStaticSceneBatches(
     if (b.meshes.length < 4) continue;
     const inst = new THREE.InstancedMesh(b.geom, b.mat, b.meshes.length);
     inst.name = `StaticInst_${batchedDrawGroups++}`;
+    inst.layers.mask = b.meshes[0].layers.mask;
+    inst.renderOrder = b.meshes[0].renderOrder;
     inst.castShadow = b.meshes[0].castShadow;
     inst.receiveShadow = b.meshes[0].receiveShadow;
     if (b.meshes[0].userData?.isNonWalkableSurface) inst.userData.isNonWalkableSurface = true;
@@ -650,6 +663,16 @@ export function optimizeStaticSceneBatches(
     if (inkMesh && inst.boundingSphere) {
       inkMesh.boundingSphere = inst.boundingSphere.clone();
     }
+    if (batchParents && !b.mat.userData.jyx2WindSway && !(b.mat instanceof THREE.ShaderMaterial) &&
+        !(b.mat as THREE.MeshStandardMaterial).displacementMap) {
+      inst.computeBoundingBox();
+      if (inst.boundingBox) {
+        // Leave room for the outline and quantized GLB vertex positions.
+        const bounds = inst.boundingBox.clone().expandByScalar(inkMesh ? 0.5 : 0.02);
+        cullStaticInstances(inst, bounds);
+        if (inkMesh) cullStaticInstances(inkMesh, bounds);
+      }
+    }
     batchGroup.add(inst);
     instancedCount += b.meshes.length;
   }
@@ -669,7 +692,7 @@ export function optimizeStaticSceneBatches(
     const cz = Math.floor(wp.z / chunkSize);
     const attrNames = Object.keys(m.geometry.attributes).sort().join(',');
     const nonWalk = m.userData?.isNonWalkableSurface ? 1 : 0;
-    const key = `${cx},${cz}:${(m.material as THREE.Material).uuid}:${attrNames}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}:${nonWalk}`;
+    const key = `${cx},${cz}:${(m.material as THREE.Material).uuid}:${attrNames}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}:${nonWalk}:${m.layers.mask}:${m.renderOrder}`;
     let arr = mergeBuckets.get(key);
     if (!arr) {
       arr = [];
@@ -698,6 +721,8 @@ export function optimizeStaticSceneBatches(
         merged.computeBoundingSphere();
         const mesh = new THREE.Mesh(merged, sourceMeshes[0].material);
         mesh.name = `StaticMerged_${batchedDrawGroups++}`;
+        mesh.layers.mask = sourceMeshes[0].layers.mask;
+        mesh.renderOrder = sourceMeshes[0].renderOrder;
         mesh.castShadow = sourceMeshes[0].castShadow;
         mesh.receiveShadow = sourceMeshes[0].receiveShadow;
         if (sourceMeshes[0].userData?.isNonWalkableSurface) mesh.userData.isNonWalkableSurface = true;
@@ -1446,7 +1471,13 @@ function bindSceneAnimationsFast(
 export async function composeNativeScene(
   sceneDef: SceneDef,
   quality: GraphicsQuality,
-  opts: { isCancelled: () => boolean; maxAnisotropy?: number; isEditor?: boolean }
+  opts: {
+    isCancelled: () => boolean;
+    maxAnisotropy?: number;
+    isEditor?: boolean;
+    staticTerrainRange?: boolean;
+    surfaces?: { cache: SceneSurfaceCache; revision: number };
+  }
 ): Promise<ComposedSceneHandle | null> {
   const root = new THREE.Group();
   root.name = `NativeScene_${sceneDef.id}`;
@@ -1465,30 +1496,47 @@ export async function composeNativeScene(
   let baseTerrainGrid: ReturnType<typeof terrainGrid> = null;
   let sceneMixer: THREE.AnimationMixer | null = null;
   let meta: Jyx2SceneMeta | null = null;
+  let metaError: string | null = null;
+  let textureReport: SceneTextureReport | undefined;
+  const seenTerrainErrors = new Set<string>();
+  const recordTerrainTextureFailure = (info: { url: string; resolvedUrl: string; reason: string }) => {
+    const key = info.url || info.resolvedUrl;
+    if (!key || seenTerrainErrors.has(key)) return;
+    seenTerrainErrors.add(key);
+    if (!textureReport) {
+      textureReport = { total: 0, failed: 0, terrainFailed: 0, failedSamples: [] };
+    }
+    textureReport.terrainFailed++;
+    if (textureReport.failedSamples.length < 6) {
+      textureReport.failedSamples.push({
+        uri: info.url,
+        url: info.resolvedUrl || info.url,
+        reason: info.reason,
+      });
+    }
+  };
   let unregisterLiveSource: (() => void) | null = null;
 
   const preset = THEME_PRESETS[sceneDef.theme] ?? THEME_PRESETS.village;
-  const originalInn = !opts.isEditor && isYilinInn(sceneDef);
+  let enableTerrainCulling: (() => void) | undefined;
 
   if (sceneDef.sceneGltfUrl) {
     const naturalWorld = sceneDef.isWorldMap;
-    const baseUrl = sceneDef.sceneGltfUrl;
-    const detailUrl = yilinDetailUrl(sceneDef, quality, opts.isEditor);
-    const [gltf, loadedMeta, heights] = await Promise.all([
-      detailUrl
-        ? loadSceneGlb(detailUrl, { optional: true }).catch(() => loadSceneGlb(baseUrl))
-        : loadSceneGlb(baseUrl),
-      sceneDef.sceneMetaUrl ? fetchSceneMeta(sceneDef.sceneMetaUrl).catch(() => null) : Promise.resolve(null),
+    const [{ gltf, meta: loadedMeta, metaError: loadedMetaError, terrainTextureFailures }, heights] = await Promise.all([
+      loadSceneWithTerrain(sceneDef.sceneGltfUrl, sceneDef.sceneMetaUrl),
       naturalWorld ? loadWorldTerrain(sceneDef.sceneGltfUrl) : null,
     ]);
-    const detailTiles = detailUrl && loadedMeta?.terrainSplat && !opts.isCancelled()
-      ? await readYilinTiles(gltf, loadedMeta.terrainSplat).catch(() => undefined) : undefined;
     if (opts.isCancelled()) {
       disposeObjectSubtree(gltf.scene);
       return null;
     }
 
     meta = loadedMeta;
+    metaError = loadedMetaError;
+    textureReport = getGltfTextureReport(gltf);
+    for (const f of terrainTextureFailures) {
+      recordTerrainTextureFailure({ url: f.uri, resolvedUrl: f.url, reason: f.reason });
+    }
     glbRoot = gltf.scene;
     embeddedLights = extractPunctualLightsFromObject(glbRoot, {
       strip: true,
@@ -1526,7 +1574,8 @@ export async function composeNativeScene(
     markShadowOnlySubtrees(glbRoot, nodesByPath, sceneDef.shadowOnlyNodePaths);
 
     applyNativeWuxiaMaterials(glbRoot, {
-      surfaceDetail: originalInn,
+      sceneUrl: sceneDef.sceneGltfUrl,
+      filterSurfaces: !opts.isEditor,
       defaultShader: 'static',
       viewTarget: opts.isEditor ? undefined : matAnims.viewTarget,
       cutoutWeight: opts.isEditor ? undefined : matAnims.cutoutWeight,
@@ -1621,7 +1670,8 @@ export async function composeNativeScene(
     const places = naturalWorld && useOriginalTerrain && meta ? worldPlaces(glbRoot, meta) : null;
     if (terrainMesh && terrainMeshes.length === 1 && meta?.terrainSplat) {
       upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, sceneDef.isWorldMap,
-        useOriginalTerrain && (!sceneDef.isWorldMap || places) ? glbRoot : undefined, protectedSet, detailTiles);
+        useOriginalTerrain && (!sceneDef.isWorldMap || places) ? glbRoot : undefined, protectedSet,
+        recordTerrainTextureFailure);
     }
     if (terrainMesh && sceneDef.isWorldMap) {
       const ocean = findOceanSurface(glbRoot, terrainMesh);
@@ -1656,6 +1706,9 @@ export async function composeNativeScene(
     if (!opts.isEditor) {
       elevateBuriedExitLights(glbRoot, meta);
       if (!terrainMesh) finishCaveCutaway(glbRoot);
+      if (!hasAnyTerrainEdits(sceneDef.terrainEdits)) {
+        enableTerrainCulling = prepareTerrainCulling(glbRoot, terrainMeshes, protectedSet, opts.staticTerrainRange);
+      }
       for (const tm of terrainMeshes) protectedSet.add(tm);
       if (sceneDef.isWorldMap) {
         batchBillboardTrees(glbRoot, protectedSet, root);
@@ -1666,7 +1719,7 @@ export async function composeNativeScene(
         addLandscapeDetails(glbRoot, root, protectedSet, originalTerrain, matAnims);
       }
       worldTreeColliders = markTreeMeshesAndCollectColliders(glbRoot, Boolean(sceneDef.isWorldMap));
-      optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24, originalInn);
+      optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24, true);
     } else {
       worldTreeColliders = markTreeMeshesAndCollectColliders(glbRoot, Boolean(sceneDef.isWorldMap));
       // In editor mode, batch billboard trees (parented under TerrainTrees so toggling TerrainTrees
@@ -1756,12 +1809,14 @@ export async function composeNativeScene(
   const needsSurfaceHeightField =
     !opts.isEditor || Boolean(sceneDef.atmosphere?.particleMode && sceneDef.atmosphere.particleMode !== 'none');
   if (needsSurfaceHeightField) {
-    terrainHeightField = buildSceneSurfaceHeightField(root, {
-      terrainMesh,
-      baseTerrainGrid,
-      isWorldMap: sceneDef.isWorldMap,
-      weatherBlockers: meta?.weatherBlockers,
-    });
+    const options = { terrainMesh, baseTerrainGrid, isWorldMap: sceneDef.isWorldMap, weatherBlockers: meta?.weatherBlockers };
+    const { surfaces } = opts;
+    if (surfaces && !opts.isEditor && meta) {
+      const variant = [surfaces.revision, quality, !!terrainMesh?.userData.isWorldRelief].join('/');
+      terrainHeightField = surfaces.cache.getOrBuild(sceneDef, variant, meta, root, options);
+    } else {
+      terrainHeightField = buildSceneSurfaceHeightField(root, options);
+    }
   }
 
   // The node index is complete once the scene is composed, so lookups can be cached. Each one
@@ -1803,9 +1858,8 @@ export async function composeNativeScene(
 
   // Bake the complete surface first. Culling changes only the submitted
   // terrain indices. Picking continues to see the entire original grid.
-  if (originalInn && terrainMesh && baseTerrainGrid) {
-    tileWorldTerrain(terrainMesh, null);
-  }
+  enableTerrainCulling?.();
+  if (!opts.isEditor && glbRoot) separateInstancedMaterials(root);
   const groundFoliageMaterials = collectGroundFoliageMaterials(root);
 
   return {
@@ -1828,6 +1882,18 @@ export async function composeNativeScene(
     waterSystem,
     matAnims,
     meta,
+    metaError,
+    textureReport,
+    setPrefabSourceActive(active) {
+      if (!active) {
+        unregisterLiveSource?.();
+        unregisterLiveSource = null;
+      } else if (!unregisterLiveSource && sceneDef.sceneGltfUrl && glbRoot) {
+        unregisterLiveSource = registerLivePrefabSourceScene(sceneDef.sceneGltfUrl, {
+          root: glbRoot, nodeByPath, nodesByPath,
+        });
+      }
+    },
     dispose() {
       unregisterLiveSource?.();
       unregisterLiveSource = null;

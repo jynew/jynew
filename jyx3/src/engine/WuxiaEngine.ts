@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { AdaptiveQuality, limitedGpu } from './core/graphicsQuality';
+import { AdaptiveQuality, deviceQuality, graphicsBackend } from './core/graphicsQuality';
 import {
   getRuntimeAssetContextVersion,
   isLocalModAssetPath,
 } from '../assets/assetResolver';
-import { readModLoadMode } from '../platform/modLoadMode';
+import { canPreloadScene, readModLoadMode } from '../platform/modLoadMode';
 import { setModI18nPlayerName, t } from '../core/i18n';
 import { canvasFraction, gameDelta, viewportTurn } from './core/gameViewport';
 import type { BattleState, GridCoord } from '../core/battle/battleEngine';
@@ -74,13 +74,15 @@ import {
   disposeObjectSubtree,
   fetchChestClips,
   loadNativeModelAsset,
+  primeSceneRequests,
   waitAnimationFrames,
   waitForPendingTextures,
   trackPendingAsset,
 } from './core/AssetCache';
 import { EngineCore } from './core/EngineCore';
 import { matchesGlbPath, resolveIndexedGlbNode } from './core/glbNodeIndex';
-import { PostProcessingPipeline } from './core/PostProcessingPipeline';
+import { finishPendingShaderLinks, PostProcessingPipeline } from './core/PostProcessingPipeline';
+import { canReuseStaticScene, returnSceneBudget, SceneReturnCache } from './pipeline/SceneReturnCache';
 import { SceneVfxSystem } from './pipeline/SceneVfxSystem';
 import type {
   AnimatedCharacterHandle,
@@ -134,8 +136,7 @@ import {
   applyTerrainEditsToMesh,
   getTerrainWorldBounds,
 } from './pipeline/NativeTerrainSystem';
-import { terrainGrid } from './pipeline/TerrainGrid';
-import { isYilinInn } from './pipeline/YilinInn';
+import { SceneSurfaceCache, terrainGrid } from './pipeline/TerrainGrid';
 import {
   createBedMesh,
   createCharacterRig,
@@ -205,18 +206,34 @@ export function resolveSceneObjectStateMap(
 export class WuxiaEngine {
   private adaptiveQuality?: { monitor: AdaptiveQuality; paused: boolean; changed: (level: GraphicsQuality) => void };
 
-  private constrainedGpu?: boolean;
+  private backend?: ReturnType<typeof graphicsBackend>;
+  private staticTerrainRange = false;
 
-  public automaticGraphicsLevel(requested: GraphicsQuality): GraphicsQuality {
-    if (this.constrainedGpu === undefined) {
+  public configureGraphicsBudget(requested: GraphicsQuality, automatic: boolean): GraphicsQuality {
+    if (!this.backend) {
       const { renderer } = this.core;
       const gl = renderer.getContext();
       const info = gl.getExtension('WEBGL_debug_renderer_info');
-      this.constrainedGpu = limitedGpu(renderer.capabilities.maxTextureSize,
-        info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '');
+      const adapter = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+      this.backend = graphicsBackend(renderer.capabilities.maxTextureSize, adapter);
+      this.staticTerrainRange = !this.core.isMobile() && /AMD Radeon\(TM\) Graphics.*Direct3D11/i.test(adapter);
     }
-    if (this.constrainedGpu) return 'low';
-    if (this.core.isMobile() && (requested === 'high' || requested === 'extreme')) return 'medium';
+    this.core.setAutomaticBudget(automatic, this.backend === 'software');
+    return automatic ? this.automaticGraphicsLevel(requested) : requested;
+  }
+
+  public graphicsAdvice(quality: GraphicsQuality) {
+    return {
+      recommended: this.automaticGraphicsLevel(deviceQuality()),
+      height: this.core.getResolutionLimit(quality).height,
+    };
+  }
+
+  private automaticGraphicsLevel(requested: GraphicsQuality): GraphicsQuality {
+    if (this.backend === 'software' || this.backend === 'limited') return 'low';
+    if ((this.backend === 'integrated' || this.core.isMobile()) && (requested === 'high' || requested === 'extreme')) {
+      return 'medium';
+    }
     return requested;
   }
 
@@ -230,6 +247,7 @@ export class WuxiaEngine {
   private readonly cameraRig: CameraRig;
   private readonly player: CharacterController;
   private readonly battleStage: BattleStageRenderer;
+  private battleShaderWarmup?: THREE.Group;
   private readonly editor: SceneEditorController;
   private readonly callbacks: WuxiaEngineCallbacks;
 
@@ -243,6 +261,17 @@ export class WuxiaEngine {
   private currentSceneDef: SceneDef | null = null;
   private pendingMovePlayer: { targetName: string; parentPath?: string; targetObj?: string } | null = null;
   private loadSeq = 0;
+  private readonly sceneReturns = new SceneReturnCache();
+  private readonly sceneSurfaces = new SceneSurfaceCache();
+  private sceneReady = false;
+  private composingWorld = false;
+  private worldNavigation?: {
+    def: SceneDef;
+    revision: number;
+    meta: ComposedSceneHandle['meta'];
+    trees: ComposedSceneHandle['worldTreeColliders'];
+    nav: NavMeshPathfinder;
+  };
   private entitySyncSeq = 0;
   private mode: EngineMode = 'explore';
   /** Runtime weather layered over exploration scenes (and optionally outdoor battle stages). */
@@ -407,6 +436,7 @@ export class WuxiaEngine {
     this.callbacks = callbacks;
     this.core = new EngineCore(container, initialQuality);
     this.post = new PostProcessingPipeline(this.core, initialQuality);
+    this.post.setEdgeResolve(true);
     this.env = new EnvironmentRig(this.core, this.post);
     this.cameraRig = new CameraRig(this.core.camera, this.core.renderer.domElement);
 
@@ -464,6 +494,7 @@ export class WuxiaEngine {
 
   public setGraphicsQuality(quality: GraphicsQuality, adaptive = false): void {
     if (quality === this.core.getQuality()) return;
+    this.sceneReturns.clear();
     this.core.setQuality(quality);
     this.post.setQuality(quality);
     this.env.setQuality(quality);
@@ -472,35 +503,31 @@ export class WuxiaEngine {
     applySceneQuality(this.worldGroup, quality, adaptive ? null : aniso, this.post.samples);
   }
 
-  /** Prime only variants reachable by auto mode, synchronously behind the
-   * loading curtain. Leave the canvas dimensions and user preference alone. */
-  private warmAdaptiveShaders(): void {
+  /** Link visible scene programs behind the loading curtain, including those
+   * reachable on an automatic downshift. Lower tiers share the offscreen colour
+   * space, so they need no temporary framebuffers, draw calls or texture uploads. */
+  private warmSceneShaders(root: THREE.Group): void {
     const level = this.core.getQuality();
-    if (!this.adaptiveQuality || level === 'low') {
-      this.post.compileVisible();
-      this.post.render();
-      return;
-    }
-    const { renderer } = this.core;
-    const shadows = renderer.shadowMap.enabled;
-    const prepare = (q: GraphicsQuality) => {
-      renderer.shadowMap.enabled = q !== 'low' && shadows;
-      this.env.setQuality(q);
-      this.post.setQuality(q);
-      applySceneQuality(this.worldGroup, q, null, this.post.samples);
-    };
-    try {
-      prepare('low');
-      this.post.compileVisible();
-      this.post.render();
-      if (level === 'high' || level === 'extreme') {
-        prepare('medium');
-        this.post.compileVisible();
-        this.post.render();
+    // Prioritise the first playable frame over programs for possible
+    // downshifts. The driver can finish the latter during the curtain fade.
+    this.post.compileVisible();
+    this.post.render();
+    if (this.adaptiveQuality && level !== 'low') {
+      const { renderer } = this.core;
+      const shadows = renderer.shadowMap.enabled;
+      try {
+        for (const q of ['low', 'medium'] as const) {
+          if (q === level) break;
+          renderer.shadowMap.enabled = q !== 'low' && shadows;
+          this.env.setShaderLightBudget(q);
+          applySceneQuality(root, q, null, 0);
+          this.post.compileVisible();
+        }
+      } finally {
+        renderer.shadowMap.enabled = shadows;
+        this.env.setShaderLightBudget(level);
+        applySceneQuality(root, level, null, this.post.samples);
       }
-    } finally {
-      prepare(level);
-      this.post.render();
     }
   }
 
@@ -530,7 +557,7 @@ export class WuxiaEngine {
       meta ? this.player.pos.clone() : new THREE.Vector3().copy(scene.spawnPoint);
     this.env.applySceneAtmosphere(scene.theme, {
       overrides: this.atmosphereFor(scene),
-      fitGroundShadows: this.mode === 'explore' && isYilinInn(scene),
+      fitGroundShadows: this.mode !== 'editor',
       isWorldMap: scene.isWorldMap,
       hasPointLight: scene.hasPointLight,
       sceneMeta: meta,
@@ -591,6 +618,15 @@ export class WuxiaEngine {
     for (const c of chars) this.characterCatalog.set(c.id, c);
   }
 
+  /** Start I/O only once the destination is actually offered at a portal.
+   * Never assemble, upload or evict the active world while the player moves. */
+  public primePortal(scene: SceneDef): void {
+    if (this.disposed || this.mode !== 'explore' || !this.sceneReady ||
+        this.sceneReturns.contains(scene) || scene === this.currentSceneDef ||
+        scene.variants || !canPreloadScene()) return;
+    primeSceneRequests(scene.sceneGltfUrl, scene.sceneMetaUrl);
+  }
+
   /** True when the requested exploration scene (and its GLB composition if any) is already loaded in memory. */
   public hasLoadedExploreScene(sceneId: string, sceneGltfUrl?: string): boolean {
     if (!this.currentSceneDef || this.currentSceneDef.id !== sceneId) return false;
@@ -600,11 +636,17 @@ export class WuxiaEngine {
   }
 
   public setMode(mode: EngineMode): void {
+    // The UI also syncs the battle state on each move. Do not rebuild lights,
+    // weather bindings and the exploration visibility map for every move.
+    if (mode === 'battle' && this.mode === 'battle') return;
+    const returningToMap = this.mode === 'battle' && mode === 'explore';
     this.mode = mode;
-    this.post.setEdgeResolve(mode === 'explore' && !!this.currentSceneDef && isYilinInn(this.currentSceneDef));
+    this.post.setEdgeResolve(mode !== 'editor');
     const isEditor = mode === 'editor';
     const isBattle = mode === 'battle';
+    if (isEditor) this.sceneReturns.clear();
     if (isBattle) {
+      this.composingWorld = false;
       this.loadSeq++;
       this.callbacks.onSceneLoading?.(false);
     } else {
@@ -627,7 +669,12 @@ export class WuxiaEngine {
     for (const lbl of this.bigMapLabelSprites) {
       lbl.sprite.visible = mode === 'explore';
     }
-    if (mode === 'explore' && this.currentSceneDef) {
+    if (returningToMap && this.currentSceneDef) {
+      // A cached map has no loadScene call to reset the battle projection,
+      // sky, light anchors or weather field. Restore them before the first draw.
+      this.cameraRig.resumeExplore(this.player.pos, this.player.rotY);
+      this.configureSceneLighting(this.currentSceneDef, this.composedScene ?? undefined);
+    } else if (mode === 'explore' && this.currentSceneDef) {
       const composed = this.composedScene;
       const terrainMeshes =
         composed?.terrainMeshes ?? (composed?.terrainMesh ? [composed.terrainMesh] : []);
@@ -2149,11 +2196,32 @@ export class WuxiaEngine {
       this.callbacks.onSceneLoading?.(true, sceneDef.name);
     }
 
-    this.clearWorld();
+    const quality = this.core.getQuality();
+    const revision = getRuntimeAssetContextVersion();
+    const reusable = this.mode === 'explore' && canReuseStaticScene(sceneDef);
+    const budget = this.mode === 'explore' && hasRealGlb
+      ? returnSceneBudget(this.core.isMobile(), quality,
+          (navigator as Navigator & { deviceMemory?: number }).deviceMemory, this.backend === 'software')
+      : 0;
+    const returning = budget ? this.sceneReturns.take(sceneDef, quality, revision) : undefined;
+    if (!budget) this.sceneReturns.clear();
+    this.clearWorld(this.sceneReady && !isSameScene ? budget : 0);
+    this.sceneReady = false;
+    this.composingWorld = hasRealGlb && this.mode === 'explore';
     this.currentSceneDef = sceneDef;
-    this.post.setEdgeResolve(this.mode === 'explore' && isYilinInn(sceneDef));
 
     if (!hasRealGlb) this.configureSceneLighting(sceneDef);
+
+    // Give the map and its metadata a fetch slot before the actor/prop queue.
+    const compose = () => composeNativeScene(sceneDef, quality, {
+      isCancelled: () => this.disposed || this.loadSeq !== mySeq,
+      maxAnisotropy: this.core.getMaxAnisotropy(),
+      isEditor: this.mode === 'editor',
+      staticTerrainRange: this.staticTerrainRange,
+      surfaces: reusable ? { cache: this.sceneSurfaces, revision } : undefined,
+    });
+
+    const composition = returning ?? compose();
 
     const size = sceneDef.groundSize || 64;
     const gridHelper = new THREE.GridHelper(size, Math.floor(size / 2), 0x78716c, 0x44403c);
@@ -2186,17 +2254,17 @@ export class WuxiaEngine {
 
     void (async () => {
       try {
-        const composed = await composeNativeScene(sceneDef, this.core.getQuality(), {
-          isCancelled: () => this.disposed || this.loadSeq !== mySeq,
-          maxAnisotropy: this.core.getMaxAnisotropy(),
-          isEditor: this.mode === 'editor',
-        });
+        const prepared = await composition;
+        const restored = !!returning && !!prepared;
+        const composed = prepared ?? (returning && !this.disposed && this.loadSeq === mySeq ? await compose() : null);
         if (!composed) return;
         if (this.disposed || this.loadSeq !== mySeq) {
           composed.dispose();
           return;
         }
+        if (restored) composed.setPrefabSourceActive?.(true);
         this.composedScene = composed;
+        if (budget) this.sceneReturns.capture(sceneDef, composed, quality, revision);
         this.worldGroup.add(composed.root);
         if (composed.terrainMesh?.userData.isWorldRelief) {
           void playerReady.then(() => {
@@ -2231,7 +2299,18 @@ export class WuxiaEngine {
             composed.meta.playerSpeed
           );
           if (composed.meta.navMesh) {
-            const nav = new NavMeshPathfinder(composed.meta.navMesh, 8, composed.meta.navObstacles);
+            const reuseNavigation = sceneDef.isWorldMap && reusable;
+            const saved = reuseNavigation ? this.worldNavigation : undefined;
+            const trees = composed.worldTreeColliders;
+            const sameMap = saved && saved.def === sceneDef && saved.meta === composed.meta &&
+              saved.revision === revision && saved.trees?.length === trees?.length &&
+              (!trees || trees.every((tree, i) => {
+                const prev = saved.trees![i];
+                return prev.x === tree.x && prev.z === tree.z && prev.y === tree.y && prev.radius === tree.radius;
+              }));
+            const nav = sameMap
+              ? new NavMeshPathfinder(saved.nav)
+              : new NavMeshPathfinder(composed.meta.navMesh, 8, composed.meta.navObstacles);
             if (sceneDef.isWorldMap) {
               let initMask = NAV_AREA_NORMAL;
               if (composed.meta.secretNavs?.length) {
@@ -2257,7 +2336,7 @@ export class WuxiaEngine {
                 this.player.setAreaMask(initMask);
               }
             }
-            if (sceneDef.isWorldMap && composed.worldTreeColliders?.length) {
+            if (!sameMap && sceneDef.isWorldMap && composed.worldTreeColliders?.length) {
               const exclusions: Array<{ x: number; z: number }> = [
                 { x: sceneDef.spawnPoint.x, z: sceneDef.spawnPoint.z },
               ];
@@ -2302,6 +2381,9 @@ export class WuxiaEngine {
               if (treeObs.length > 0) {
                 nav.addStaticObstacles(treeObs);
               }
+            }
+            if (reuseNavigation && !sameMap) {
+              this.worldNavigation = { def: sceneDef, revision, meta: composed.meta, trees, nav: new NavMeshPathfinder(nav) };
             }
             this.player.setNavMesh(nav);
             this.syncNavObstacles();
@@ -2520,37 +2602,16 @@ export class WuxiaEngine {
           if (this.disposed || this.loadSeq !== mySeq) return;
           await waitForPendingTextures(isFullMode ? 10000 : 2500);
           if (this.disposed || this.loadSeq !== mySeq) return;
-          // Warm GPU textures & shader programs behind the loading curtain.
+          const texReport = composed.textureReport;
+          if (texReport && (texReport.failed > 0 || texReport.terrainFailed > 0)) {
+            this.sceneReturns.clear();
+          }
+          // A restored scene keeps its linked shaders. Still render a real
+          // frame for the new camera, lighting, actors and visibility flags.
+          this.composingWorld = false;
           try {
-            if (this.mode === 'explore' && isYilinInn(sceneDef)) {
-              // This renders the exact frame targets and visible materials. A second
-              // compile on the default canvas would also build unused sRGB variants.
-              this.warmAdaptiveShaders();
-            } else {
-              const r = this.core.renderer;
-              const seenTex = new Set<THREE.Texture>();
-              this.worldGroup.traverse((obj) => {
-                const mat = (obj as THREE.Mesh).material;
-                if (!mat) return;
-                const mats = Array.isArray(mat) ? mat : [mat];
-                for (const m of mats) {
-                  if (!m) continue;
-                  for (const val of Object.values(m)) {
-                    const tex = val as THREE.Texture | undefined;
-                    if (tex && tex.isTexture && tex.image && !seenTex.has(tex)) {
-                      seenTex.add(tex);
-                      r.initTexture?.(tex);
-                    }
-                  }
-                }
-              });
-              if (typeof r.compileAsync === 'function') {
-                await Promise.race([
-                  r.compileAsync(this.core.scene, this.core.camera).catch(() => {}),
-                  new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-                ]);
-              }
-            }
+            if (restored) this.post.render();
+            else this.warmSceneShaders(this.worldGroup);
           } catch {
             // Safe fallback on mocked/headless WebGL contexts
           }
@@ -2560,6 +2621,7 @@ export class WuxiaEngine {
             this.checkEnterTriggers(true);
           }
           await waitAnimationFrames(2);
+          if (!this.disposed && this.loadSeq === mySeq) this.sceneReady = true;
         } else if (hasPlayerGlb) {
           await Promise.race([playerReady, new Promise<void>((r) => setTimeout(r, 8000))]);
           if (this.disposed || this.loadSeq !== mySeq) return;
@@ -2574,6 +2636,7 @@ export class WuxiaEngine {
         }
       } finally {
         if (!this.disposed && this.loadSeq === mySeq) {
+          this.composingWorld = false;
           this.callbacks.onSceneLoading?.(false);
         }
       }
@@ -3131,7 +3194,8 @@ export class WuxiaEngine {
     return { sprite, tex, mat };
   }
 
-  private clearWorld(): void {
+  private clearWorld(returnBudget = 0): void {
+    if (this.composedScene) finishPendingShaderLinks(this.core.renderer);
     this.story.clear();
     this.player.clearCutsceneAnim();
     this.fallbackTimeline = undefined;
@@ -3217,7 +3281,7 @@ export class WuxiaEngine {
       this.env.setActiveTerrain([]);
       this.env.setActiveGroundFoliage([]);
       this.composedScene.root.removeFromParent();
-      this.composedScene.dispose();
+      this.sceneReturns.release(this.currentSceneDef, this.composedScene, returnBudget);
       this.composedScene = null;
     }
     while (this.worldGroup.children.length > 0) {
@@ -3235,6 +3299,7 @@ export class WuxiaEngine {
     shadowOnlyNodePaths?: string[],
     lightingScene?: SceneDef
   ): Promise<void> {
+    if (this.battleShaderWarmup) finishPendingShaderLinks(this.core.renderer);
     this.currentBattleLightingScene = lightingScene ?? null;
     if (!gltfUrl) {
       this.env.setOverrides(this.atmosphereFor(lightingScene, true));
@@ -3242,7 +3307,13 @@ export class WuxiaEngine {
     return this.battleStage.setBattleSceneAssets(gltfUrl, metaUrl, {
       battleSessionKey,
       shadowOnlyNodePaths,
+      staticTerrainRange: this.staticTerrainRange,
       onLoading: (loading, key, name) => {
+        if (loading && this.mode === 'battle') {
+          // The previous backdrop may already have released its height texture.
+          this.env.setActiveTerrain([]);
+          this.env.setActiveGroundFoliage([]);
+        }
         if (this.callbacks.onBattleLoading) {
           this.callbacks.onBattleLoading(loading, key, name);
         } else {
@@ -3251,6 +3322,7 @@ export class WuxiaEngine {
       },
       onConfigureLighting: (meta, center, fixtures, terrainMeshes, surfaceHeightField, groundFoliageMaterials, embeddedLights) => {
         this.env.applySceneAtmosphere(lightingScene?.theme ?? 'village', {
+          fitGroundShadows: true,
           sceneMeta: meta,
           center,
           fixtures,
@@ -3266,25 +3338,16 @@ export class WuxiaEngine {
       },
       onWarmupShaders: async () => {
         if (this.disposed) return;
-        const vfxWarmup = createVfxShaderWarmupGroup();
+        // Keep program references through the battle. Disposing the last
+        // material right after compile evicts the just-linked WebGL program.
+        const vfxWarmup = this.battleShaderWarmup ??= createVfxShaderWarmupGroup();
         this.core.scene.add(vfxWarmup);
         try {
-          const renderer = this.core.renderer as THREE.WebGLRenderer & {
-            compileAsync?: (scene: THREE.Object3D, camera: THREE.Camera) => Promise<THREE.Object3D>;
-          };
-          if (typeof renderer.compileAsync === 'function') {
-            await Promise.race([
-              renderer.compileAsync(this.core.scene, this.core.camera),
-              new Promise<void>((r) => setTimeout(r, 2500)),
-            ]);
-          } else if (typeof renderer.compile === 'function') {
-            renderer.compile(this.core.scene, this.core.camera);
-          }
+          this.warmSceneShaders(this.battleStage.battleGroup);
         } catch {
           // Safe fallback on headless or mock WebGL contexts
         } finally {
           this.core.scene.remove(vfxWarmup);
-          disposeObjectSubtree(vfxWarmup);
         }
       },
     });
@@ -3315,7 +3378,14 @@ export class WuxiaEngine {
   }
 
   public syncBattle(state: BattleState | null, overlay?: BattleGridOverlayState): void {
-    if (!state) this.currentBattleLightingScene = null;
+    if (!state) {
+      this.currentBattleLightingScene = null;
+      if (this.battleShaderWarmup) {
+        finishPendingShaderLinks(this.core.renderer);
+        disposeObjectSubtree(this.battleShaderWarmup);
+        this.battleShaderWarmup = undefined;
+      }
+    }
     this.battleStage.syncBattle(state, overlay, this.characterCatalog);
   }
 
@@ -5954,6 +6024,13 @@ export class WuxiaEngine {
       if (this.core.isContextLost()) return;
       const nowMs = performance.now();
       const resizedBeforeTick = this.core.flushPendingResize();
+      // Avoid compiling, uploading and drawing an incomplete world behind
+      // the opaque curtain. Asset promises and animation-frame waits still run.
+      if (this.composingWorld && this.mode === 'explore') {
+        this.lastFrameTimeMs = nowMs;
+        this.core.clock.getDelta();
+        return;
+      }
       if (this.mode !== 'editor' && !resizedBeforeTick) {
         if (this.overlayRenderMode === 'paused') {
           this.lastFrameTimeMs = nowMs;
@@ -5972,7 +6049,9 @@ export class WuxiaEngine {
         this.core.recordFrameTime(rawFrameMs);
         if (this.adaptiveQuality && !this.adaptiveQuality.paused && !resizedBeforeTick && !document.hidden && this.mode !== 'editor') {
           const level = this.core.getQuality();
-          const next = this.adaptiveQuality.monitor.sample(rawFrameMs, level, this.core.isMobile());
+          const next = this.adaptiveQuality.monitor.sample(
+            rawFrameMs, level, this.core.isMobile(), this.core.getResolutionScale(),
+          );
           if (next !== level) {
             this.setGraphicsQuality(next, true);
             this.adaptiveQuality.changed(next);
@@ -7300,7 +7379,10 @@ export class WuxiaEngine {
     window.removeEventListener(viewportTurn, this.onWindowBlur);
 
     this.clearWorld();
-    this.battleStage.syncBattle(null, undefined, this.characterCatalog);
+    this.sceneReturns.clear();
+    this.worldNavigation = undefined;
+    this.sceneSurfaces.clear();
+    this.syncBattle(null);
     this.editor.dispose();
     this.cameraRig.dispose();
     this.env.dispose();

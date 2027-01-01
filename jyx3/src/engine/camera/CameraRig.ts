@@ -142,13 +142,18 @@ export class CameraRig {
     this.targetFollowDist = 4.9;
     this.followYawOffset = (opts.playerRotY ?? 0) + Math.PI;
 
-    this.camera.fov = !this.isWorldMap && this.viewportMode === 'follow' ? 50 : this.exploreFov;
+    this.resumeExplore(opts.targetPos, opts.playerRotY);
+  }
+
+  /** A battle borrows the same camera. Keep exploration's orbit and zoom. */
+  public resumeExplore(target: THREE.Vector3, rotY = 0): void {
+    this.camera.fov = this.isFollowMode() ? 50 : this.exploreFov;
     // Tighten near/far ratio on normal scenes to improve depth-buffer precision on mobile GPUs
     // (reducing foliage/decal Z-fighting); world map keeps wide horizon clip planes.
     this.camera.near = this.isWorldMap ? 0.35 : 0.6;
     this.camera.far = this.isWorldMap ? 2400 : 480;
     this.camera.updateProjectionMatrix();
-    this.snapExplore(opts.targetPos, opts.playerRotY ?? 0);
+    this.snapExplore(target, rotY);
   }
 
   public configureBattle(

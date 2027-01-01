@@ -54,6 +54,28 @@ function buildGridNavMesh(
 }
 
 describe('NavMeshPathfinder', () => {
+  it('reuses the static grid while isolating doors, moving actors and chests on a return trip', () => {
+    const obstacle = (name: string, x: number): Jyx2NavObstacleMeta => ({
+      nodePath: name, shape: 'box', carve: true, activeByDefault: true, center: [x, 0, 3],
+      halfExtents: [0.6, 1.5, 0.6], axisX: [1, 0], axisZ: [0, 1],
+    });
+    const grid = buildGridNavMesh(10, 2);
+    const original = new NavMeshPathfinder(grid, 3, [obstacle('door', 2)]);
+    original.addStaticObstacles([obstacle('tree', 6)]);
+    original.syncObstacleStates(() => false);
+    original.setDynamicObstacles([obstacle('chest', 10)]);
+    original.setCharacterObstacles([obstacle('actor', 14)]);
+    const next = new NavMeshPathfinder(original);
+    expect(next.tris).toBe(original.tris);
+    expect(next.cellSize).toBe(3);
+    expect([2, 6, 10, 14].map(x => original.isBlockedByObstacle(x, 3))).toEqual([false, false, true, true]);
+    expect([2, 6, 10, 14].map(x => next.isBlockedByObstacle(x, 3))).toEqual([true, true, false, false]);
+    next.syncObstacleStates(name => name === 'tree');
+    expect(next.isBlockedByObstacle(6, 3)).toBe(true);
+    expect(original.isBlockedByObstacle(6, 3)).toBe(false);
+    expect(next.samplePosition({ x: 4, y: 0, z: 4 })).toEqual(original.samplePosition({ x: 4, y: 0, z: 4 }));
+  });
+
   it('samples barycentric height cleanly inside walkable triangles and rejects holes', () => {
     const nav = buildGridNavMesh(8, 2, { minGx: 3, maxGx: 4, minGz: 3, maxGz: 4 });
     const pf = new NavMeshPathfinder(nav, 8);

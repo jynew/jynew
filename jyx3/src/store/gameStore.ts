@@ -351,6 +351,7 @@ export interface BattleResultSummary {
 }
 
 import type { GraphicsQuality, ViewportMode } from '../engine/core/types';
+import { loadSavedQuality, saveQuality } from '../platform/graphicsPreferences';
 import { deviceQuality } from '../engine/core/graphicsQuality';
 import { setActiveModI18nContext, t as tr, tMod } from '../core/i18n';
 import { applySaveTransform, transformSaveForWrite, transformSaveOnLoad } from '../core/save/saveTransforms';
@@ -384,16 +385,6 @@ import { isBattleVfxEnabledForMod, setBattleVfxEnabledForMod } from '../engine/b
 
 /** Waiters of `await sdk.ui.openPanel(...)` / `ctx.openPanel(...)`, settled when the panel leaves. */
 const customPanelResults = createPanelResultBroker();
-
-function loadSavedQuality(): GraphicsQuality | undefined {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('jyx3_graphics_quality') : null;
-    if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'extreme') return raw;
-  } catch {
-    // Ignore storage restriction
-  }
-  return undefined;
-}
 
 const savedGraphicsQuality = loadSavedQuality();
 
@@ -2882,14 +2873,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   setGraphicsQuality: (quality) => {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        if (quality === 'auto') localStorage.removeItem('jyx3_graphics_quality');
-        else localStorage.setItem('jyx3_graphics_quality', quality);
-      }
-    } catch {
-      // Ignore storage restriction
-    }
+    saveQuality(quality);
     set({
       graphicsQuality: quality === 'auto' ? deviceQuality() : quality,
       automaticGraphics: quality === 'auto',

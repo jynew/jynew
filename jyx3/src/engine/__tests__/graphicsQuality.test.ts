@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { disposeObjectSubtree, markSharedModelSubtree, retainSceneTextures } from '../core/AssetCache';
 import { capPixelRatioToMaxResolution } from '../core/EngineCore';
-import { AdaptiveQuality, GRAPHICS_LEVELS, GRAPHICS_PROFILES, limitedGpu, recommendedQuality } from '../core/graphicsQuality';
+import { initialQuality, mobileGraphicsDevice } from '../../core/store/graphicsQuality';
+import { AdaptiveQuality, GRAPHICS_LEVELS, GRAPHICS_PROFILES, graphicsBackend, recommendedQuality } from '../core/graphicsQuality';
 import {
   applyNativeWuxiaMaterials,
   applySceneQuality,
@@ -24,6 +25,15 @@ function heightfield() {
 }
 
 describe('visual settings', () => {
+  it('uses mobile cache and graphics hints on iPadOS, HarmonyOS and compact touch webviews', () => {
+    const touch = { userAgent: 'Desktop', maxTouchPoints: 5, hardwareConcurrency: 8, deviceMemory: 4 };
+    expect(mobileGraphicsDevice({ ...touch, userAgent: 'Macintosh' })).toBe(true);
+    expect(mobileGraphicsDevice({ userAgent: 'HarmonyOS' })).toBe(true);
+    expect(initialQuality(touch, 390)).toBe('low');
+    expect(initialQuality(touch, 900)).toBe('medium');
+    expect(mobileGraphicsDevice({ ...touch, maxTouchPoints: 0 }, 390)).toBe(false);
+  });
+
   it('uses conservative tiers on small phones and entry level PCs', () => {
     expect(recommendedQuality(true, 8, 4)).toBe('low');
     expect(recommendedQuality(true, 4)).toBe('low');
@@ -34,11 +44,16 @@ describe('visual settings', () => {
   });
 
   it('detects small or software WebGL devices even when CPU hints are optimistic', () => {
-    expect(limitedGpu(4096)).toBe(true);
-    expect(limitedGpu(16384, 'ANGLE (Google, Vulkan 1.3 SwiftShader Device)')).toBe(true);
-    expect(limitedGpu(16384, 'llvmpipe (LLVM)')).toBe(true);
-    expect(limitedGpu(16384, 'NVIDIA Direct3D11')).toBe(false);
-    expect(limitedGpu(8192)).toBe(false);
+    expect(graphicsBackend(4096)).toBe('limited');
+    expect(graphicsBackend(16384, 'ANGLE (Google, Vulkan 1.3 SwiftShader Device)')).toBe('software');
+    expect(graphicsBackend(16384, 'llvmpipe (LLVM)')).toBe('software');
+    expect(graphicsBackend(16384, 'NVIDIA Direct3D11')).toBe('hardware');
+    expect(graphicsBackend(8192)).toBe('hardware');
+    expect(graphicsBackend(16384, 'ANGLE (AMD, AMD Radeon(TM) Graphics (0x000013C0))')).toBe('integrated');
+    expect(graphicsBackend(8192, 'ANGLE (Intel, Intel(R) UHD Graphics 630)')).toBe('integrated');
+    expect(graphicsBackend(4096, 'Intel HD Graphics')).toBe('limited');
+    expect(graphicsBackend(16384, 'AMD Radeon RX 6800 XT')).toBe('hardware');
+    expect(graphicsBackend(16384, 'Intel(R) Arc Graphics')).toBe('hardware');
   });
 
   it('allows a slower mobile cadence and falls back on sustained overload', () => {
@@ -46,6 +61,18 @@ describe('visual settings', () => {
     for (let i = 0; i < 252; i++) expect(monitor.sample(25, 'medium', true)).toBe('medium');
     for (let i = 0; i < 75; i++) expect(monitor.sample(40, 'medium', true)).toBe('medium');
     expect(monitor.sample(40, 'medium', true)).toBe('low');
+  });
+
+  it('prefers lower effects to sustained low resolution on a phone, but ignores a transient dip', () => {
+    const monitor = new AdaptiveQuality();
+    const feed = (scale: number, frames: number) => {
+      for (let i = 0; i < frames; i++) expect(monitor.sample(25, 'medium', true, scale)).toBe('medium');
+    };
+    feed(1, 72); // startup
+    feed(.84, 60);
+    feed(.92, 60);
+    feed(.84, 119);
+    expect(monitor.sample(25, 'medium', true, .84)).toBe('low');
   });
 
   it('does not get stuck on a GPU delivering fewer than four frames per second', () => {

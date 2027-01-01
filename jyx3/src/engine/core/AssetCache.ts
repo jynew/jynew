@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { detectMobileBrowser } from './graphicsQuality';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { TGALoader } from 'three/examples/jsm/loaders/TGALoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { SharedSceneResources } from './SharedSceneResources';
 import type { ChestClipCatalog, Jyx2SceneMeta } from './types';
 import {
   indexGlbNodePaths,
@@ -21,14 +23,8 @@ import {
   resolveModAssetUrlSync,
 } from '../../assets/assetResolver';
 
-function isMobileAssetEnv(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
-    navigator.userAgent || ''
-  );
-}
-
-const MAX_CONCURRENT_MODEL_FETCHES = isMobileAssetEnv() ? 6 : 12;
+const MOBILE_ASSETS = detectMobileBrowser();
+const MAX_CONCURRENT_MODEL_FETCHES = MOBILE_ASSETS ? 6 : 12;
 let activeModelFetches = 0;
 const modelFetchWaiters: Array<() => void> = [];
 
@@ -46,10 +42,197 @@ async function withModelFetchSlot<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+export interface SceneTextureFailure {
+  uri: string;
+  url: string;
+  reason: string;
+}
+
+export interface SceneTextureReport {
+  total: number;
+  failed: number;
+  terrainFailed: number;
+  failedSamples: SceneTextureFailure[];
+}
+
+export function normalizeAssetUrl(rawUrl: string): string {
+  if (!rawUrl || /^(blob:|data:)/i.test(rawUrl)) return rawUrl;
+  const collapsePath = (pathname: string): string => {
+    const isAbs = pathname.startsWith('/');
+    const trailing = pathname.endsWith('/') && pathname.length > 1;
+    const out: string[] = [];
+    for (const seg of pathname.split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') {
+        if (out.length > 0 && out[out.length - 1] !== '..') out.pop();
+        else if (!isAbs) out.push(seg);
+        continue;
+      }
+      out.push(seg);
+    }
+    return `${isAbs ? '/' : ''}${out.join('/')}${trailing ? '/' : ''}` || (isAbs ? '/' : '');
+  };
+  if (/^https?:\/\//i.test(rawUrl)) {
+    try {
+      const u = new URL(rawUrl);
+      u.pathname = collapsePath(u.pathname);
+      return u.href;
+    } catch {
+      return rawUrl;
+    }
+  }
+  const match = rawUrl.match(/^([^?#]*)([?#].*)?$/);
+  const pathPart = match?.[1] ?? rawUrl;
+  const suffix = match?.[2] ?? '';
+  if (pathPart.startsWith('/')) {
+    return `${collapsePath(pathPart)}${suffix}`;
+  }
+  return rawUrl;
+}
+
+const parserTextureReports = new WeakMap<object, SceneTextureReport>();
+
+export function getGltfTextureReport(gltf: GLTF | null | undefined): SceneTextureReport | undefined {
+  if (!gltf) return undefined;
+  const direct = gltf.userData?._jyx3TextureReport as SceneTextureReport | undefined;
+  if (direct) return direct;
+  if (gltf.parser) return parserTextureReports.get(gltf.parser as object);
+  return undefined;
+}
+
+async function probeAssetFailureReason(url: string, fallbackErr: unknown): Promise<string> {
+  const errMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr ?? 'Load failed');
+  if (!url || /^(blob:|data:)/i.test(url) || typeof fetch !== 'function') {
+    return errMsg;
+  }
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
+    try {
+      const resp = await fetch(url, { method: 'HEAD', cache: 'no-store', signal: ctrl?.signal });
+      const errHeader = resp.headers.get('X-Jyx3-Error');
+      if (!resp.ok) {
+        return errHeader ? `HTTP ${resp.status} (${errHeader})` : `HTTP ${resp.status}`;
+      }
+      return errMsg || 'Image decode failed';
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch {
+    return errMsg;
+  }
+}
+
+function appendBustParam(url: string): string {
+  if (!url || /^(blob:|data:)/i.test(url)) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}_jyx3_r=1`;
+}
+
+/**
+ * Wraps `parser.loadImageSource` on a GLTFLoader (registered AFTER `SharedSceneResources` so
+ * shared mesh/texture URI matching stays intact):
+ * - Counts total unique image sources and failures per parsed GLTF.
+ * - Retries failed images via `TextureLoader` (HTMLImageElement decode path), bypassing
+ *   WebView2/GPU `createImageBitmap` bugs and transient disk/network hiccups.
+ * - Probes HTTP status / `X-Jyx3-Error` for the first few unrecoverable failures.
+ */
+export function attachResilientTexturePlugin(loader: GLTFLoader): void {
+  loader.register((parser) => {
+    const report: SceneTextureReport = {
+      total: 0,
+      failed: 0,
+      terrainFailed: 0,
+      failedSamples: [],
+    };
+    const countedSources = new Set<number>();
+    parserTextureReports.set(parser as object, report);
+
+    const innerLoad = parser.loadImageSource.bind(parser);
+    parser.loadImageSource = (sourceIndex: number, imgLoader: THREE.Loader) => {
+      if (!countedSources.has(sourceIndex)) {
+        countedSources.add(sourceIndex);
+        report.total++;
+      }
+      return Promise.resolve().then(() => innerLoad(sourceIndex, imgLoader)).catch(async (firstErr: unknown) => {
+        const sourceDef = parser.json.images?.[sourceIndex] as
+          | { uri?: string; bufferView?: number; mimeType?: string }
+          | undefined;
+        const manager = parser.options.manager ?? loadingManager;
+        const fallbackLoader = new THREE.TextureLoader(manager);
+        const logicalUri = sourceDef?.uri ?? `bufferView:${sourceDef?.bufferView ?? sourceIndex}`;
+        let resolvedUrl = '';
+        let retryErr: unknown = firstErr;
+
+        if (sourceDef?.bufferView !== undefined) {
+          let objectUrl = '';
+          try {
+            const bufferView = (await parser.getDependency('bufferView', sourceDef.bufferView)) as ArrayBuffer;
+            const blob = new Blob([bufferView], { type: sourceDef.mimeType || 'image/webp' });
+            objectUrl = URL.createObjectURL(blob);
+            resolvedUrl = objectUrl;
+            const tex = await fallbackLoader.loadAsync(objectUrl);
+            tex.userData.mimeType = sourceDef.mimeType;
+            return tex;
+          } catch (err) {
+            retryErr = err;
+          } finally {
+            if (objectUrl) {
+              try {
+                URL.revokeObjectURL(objectUrl);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        } else if (sourceDef?.uri) {
+          const rawResolved = THREE.LoaderUtils.resolveURL(sourceDef.uri, parser.options.path);
+          const modified = manager.resolveURL ? manager.resolveURL(rawResolved) : rawResolved;
+          resolvedUrl = normalizeAssetUrl(modified);
+          const retryTarget =
+            imgLoader instanceof THREE.TextureLoader && !/^(blob:|data:)/i.test(resolvedUrl)
+              ? appendBustParam(resolvedUrl)
+              : resolvedUrl;
+          try {
+            const tex = await fallbackLoader.loadAsync(retryTarget);
+            tex.userData.mimeType = sourceDef.mimeType;
+            return tex;
+          } catch (err) {
+            retryErr = err;
+          }
+        }
+
+        report.failed++;
+        if (report.failedSamples.length < 6) {
+          const reason =
+            report.failedSamples.length < 4
+              ? await probeAssetFailureReason(resolvedUrl, retryErr)
+              : retryErr instanceof Error
+                ? retryErr.message
+                : String(retryErr ?? 'Load failed');
+          report.failedSamples.push({
+            uri: logicalUri,
+            url: resolvedUrl || logicalUri,
+            reason,
+          });
+        }
+        throw retryErr;
+      });
+    };
+
+    return { name: 'ResilientTexturePlugin' };
+  });
+}
+
 const loadingManager = new THREE.LoadingManager();
 loadingManager.addHandler(/\.tga$/i, new TGALoader(loadingManager));
 
+const sharedSceneResources = new SharedSceneResources(MOBILE_ASSETS);
 const gltfLoader = new GLTFLoader(loadingManager);
+gltfLoader.register(parser => {
+  sharedSceneResources.bind(parser);
+  return { name: 'SharedSceneResources' };
+});
+attachResilientTexturePlugin(gltfLoader);
 gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 const fbxLoader = new FBXLoader(loadingManager);
 const objLoader = new OBJLoader(loadingManager);
@@ -135,6 +318,7 @@ function keyMatchesAssetUrl(
 }
 
 export function invalidateModelAssetCache(url?: string): void {
+  if (!url || url.includes('/shared/')) sharedSceneResources.clear();
   if (!url) {
     modelCache.clear();
     sceneBufferCache.clear();
@@ -206,6 +390,14 @@ const prefabSourceSceneCache = new Map<
   string,
   Promise<{ root: THREE.Object3D } & IndexedGlbNodes>
 >();
+// A live terrain's draw range can contain only the camera-visible triangles.
+// A prefab from that scene needs the original full topology in its own view.
+const prefabIndices = new WeakMap<THREE.BufferGeometry, THREE.BufferAttribute>();
+
+export function registerPrefabIndices(draw: THREE.BufferGeometry, indices: THREE.BufferAttribute): void {
+  prefabIndices.set(draw, indices);
+}
+
 const liveSceneSourceCache = new Map<
   string,
   { root: THREE.Object3D } & IndexedGlbNodes
@@ -227,7 +419,12 @@ export function registerLivePrefabSourceScene(
     }
   };
 }
-const modelCache = new Map<string, Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[] }>>();
+interface ModelSource {
+  root: THREE.Object3D;
+  animations: THREE.AnimationClip[];
+  missingTextures?: boolean;
+}
+const modelCache = new Map<string, Promise<ModelSource>>();
 const skyboxCache = new Map<string, THREE.CubeTexture>();
 const texCache = new Map<string, THREE.Texture>();
 // Bounded LRU keeping shared reusable scene textures (`terrain-tiles/`, `shared/tex/`, lightbeam)
@@ -236,12 +433,14 @@ const reusableTextureLru = new Map<string, THREE.Texture>();
 const REUSABLE_TEXTURE_KEY_RE = /terrain-tiles\/|shared\/tex\/|Lightbeam_Cloud_Alpha/i;
 // Scene GLBs are parsed per load. Track their textures before shader conversion
 // drops maps or moves them to uniforms. Cached actors and weapons own their maps separately.
+// Prefabs cloned from a live root can still need its exact material and texture.
+const borrowedSceneRoots = new WeakSet<THREE.Object3D>();
 const sceneTextures = new WeakMap<THREE.Object3D, Set<THREE.Texture>>();
 const textureOwners = new WeakMap<THREE.Texture, number>();
 const textureKeys = new WeakMap<THREE.Texture, string>();
 
 function retainInReusableLru(key: string, tex: THREE.Texture): void {
-  const maxEntries = isMobileAssetEnv() ? 48 : 120;
+  const maxEntries = MOBILE_ASSETS ? 48 : 120;
   reusableTextureLru.delete(key);
   reusableTextureLru.set(key, tex);
   while (reusableTextureLru.size > maxEntries) {
@@ -266,7 +465,69 @@ export function retainSceneTextures(owner: THREE.Object3D, textures: Iterable<TH
   sceneTextures.set(owner, retained);
 }
 
-function releaseSceneTextures(owner: THREE.Object3D): void {
+// Estimate the retained map's mipmapped colour and control textures, geometry
+// and node graph. Count shared resources once and reject unresolved images.
+function measureScene(root: THREE.Object3D) {
+  let borrowed = false;
+  const textures = new Set<THREE.Texture>();
+  const buffers = new Set<ArrayBufferLike>();
+  let bytes = 0;
+  root.traverse(node => {
+    bytes += 2048;
+    if (borrowedSceneRoots.has(node)) borrowed = true;
+    for (const texture of sceneTextures.get(node) ?? []) textures.add(texture);
+    const mesh = node as THREE.Mesh;
+    if (!mesh.geometry) return;
+    const g = mesh.geometry;
+    for (const attribute of Object.values(g.attributes)) buffers.add(attribute.array.buffer);
+    if (g.index) buffers.add(g.index.array.buffer);
+  });
+  for (const buf of buffers) bytes += buf.byteLength * 2;
+  const sizes = new Map<THREE.Texture, number>();
+  for (const texture of textures) {
+    const image = texture.image as { width?: number; height?: number } | undefined;
+    // Count a decoded CPU copy as well as the GPU upload and mip chain.
+    const size = image?.width && image.height
+      ? image.width * image.height * (texture.generateMipmaps ? 4 + 16 / 3 : 8) : Infinity;
+    sizes.set(texture, size);
+    bytes += size;
+  }
+  return { bytes, sizes, borrowed };
+}
+
+export function estimateSceneBytes(root: THREE.Object3D): number {
+  return measureScene(root).bytes;
+}
+
+/** A small device can retain the assembled geometry without retaining all
+ * decoded images. Only detach private, reloadable standard-pack textures.
+ * The scene remains detached until every requested source is ready again. */
+export function retainWithinBudget(root: THREE.Object3D, budget: number): { restore?: () => Promise<void> } | null {
+  const { bytes, sizes, borrowed } = measureScene(root);
+  if (!Number.isFinite(bytes)) return null;
+  if (bytes <= budget) return {};
+  if (borrowed) return null;
+  let remaining = bytes;
+  const pending: Array<() => Promise<void>> = [];
+  const release: THREE.Texture[] = [];
+  for (const [texture, size] of [...sizes].sort((a, b) => b[1] - a[1])) {
+    if (textureOwners.get(texture) !== 1) continue;
+    const request = sharedSceneResources.requestFor(texture);
+    if (!request) continue;
+    pending.push(() => sharedSceneResources.restore(texture, request));
+    release.push(texture);
+    remaining -= size;
+    if (remaining <= budget) break;
+  }
+  if (remaining > budget) return null;
+  for (const texture of release) {
+    texture.dispose();
+    texture.source = new THREE.Source(null);
+  }
+  return { restore: async () => { await Promise.all(pending.map(load => load())); } };
+}
+
+export function releaseSceneTextures(owner: THREE.Object3D): void {
   const textures = sceneTextures.get(owner);
   if (!textures) return;
   sceneTextures.delete(owner);
@@ -319,19 +580,10 @@ export function applyOriginalGlbNodeNames(
   });
 }
 
-function registerSceneAssets(gltf: GLTF): GLTF {
-  const parser = (
-    gltf as unknown as {
-      parser?: {
-        associations?: Map<THREE.Object3D, { nodes?: number } | undefined>;
-        json?: { nodes?: Array<{ name?: string }> };
-      };
-    }
-  ).parser;
-  applyOriginalGlbNodeNames(gltf.scene, parser?.associations, parser?.json?.nodes);
+function retainMaterialTextures(root: THREE.Object3D): void {
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
-  gltf.scene.traverse((obj) => {
+  root.traverse((obj) => {
     const mat = (obj as THREE.Mesh).material;
     if (!mat) return;
     if (Array.isArray(mat)) mat.forEach((m) => materials.add(m));
@@ -342,7 +594,24 @@ function registerSceneAssets(gltf: GLTF): GLTF {
       if (field?.isTexture) textures.add(field);
     }
   }
-  retainSceneTextures(gltf.scene, textures);
+  retainSceneTextures(root, textures);
+}
+
+function registerSceneAssets(gltf: GLTF): GLTF {
+  const parser = (
+    gltf as unknown as {
+      parser?: {
+        associations?: Map<THREE.Object3D, { nodes?: number } | undefined>;
+        json?: { nodes?: Array<{ name?: string }> };
+      };
+    }
+  ).parser;
+  applyOriginalGlbNodeNames(gltf.scene, parser?.associations, parser?.json?.nodes);
+  retainMaterialTextures(gltf.scene);
+  const report = gltf.parser ? parserTextureReports.get(gltf.parser as object) : undefined;
+  if (report) {
+    gltf.userData = { ...(gltf.userData ?? {}), _jyx3TextureReport: report };
+  }
   return gltf;
 }
 
@@ -392,9 +661,23 @@ export async function waitAnimationFrames(count = 2): Promise<void> {
   }
 }
 
+// Start the selected stock map's requests before synchronous WebGL setup.
+// Local workspaces and URL overrides still go through their own resolver.
+export function primeSceneRequests(gltfUrl?: string, metaUrl?: string): boolean {
+  if (!gltfUrl?.startsWith('/assets/jyx2-3d/scenes/') || !gltfUrl.endsWith('.glb')) return false;
+  void fetchGlbBuffer(withBasePath(gltfUrl)).catch(() => {});
+  if (metaUrl?.startsWith('/assets/jyx2-3d/scenes/')) {
+    void fetchResolvedSceneMeta(withBasePath(metaUrl)).catch(() => {});
+  }
+  return true;
+}
+
 export async function fetchSceneMeta(metaUrl: string): Promise<Jyx2SceneMeta> {
   const resolved = await resolveAssetUrl(metaUrl);
-  const url = withBasePath(resolved);
+  return fetchResolvedSceneMeta(withBasePath(resolved));
+}
+
+function fetchResolvedSceneMeta(url: string): Promise<Jyx2SceneMeta> {
   let cached = metaCache.get(url);
   if (!cached) {
     cached = fetchWithRetry(url, undefined, { retries: 3, timeoutMs: 20_000 })
@@ -432,10 +715,10 @@ export async function fetchChestClips(): Promise<ChestClipCatalog> {
   return chestClipsPromise;
 }
 
-async function fetchGlbBuffer(gltfUrl: string, optional = false): Promise<ArrayBuffer> {
+async function fetchGlbBuffer(gltfUrl: string): Promise<ArrayBuffer> {
   let cached = sceneBufferCache.get(gltfUrl);
   if (!cached) {
-    const maxBuffers = isMobileAssetEnv() ? 2 : 8;
+    const maxBuffers = MOBILE_ASSETS ? 2 : 8;
     if (sceneBufferCache.size >= maxBuffers) {
       const oldestKey = sceneBufferCache.keys().next().value;
       if (oldestKey) sceneBufferCache.delete(oldestKey);
@@ -449,7 +732,7 @@ async function fetchGlbBuffer(gltfUrl: string, optional = false): Promise<ArrayB
       fetchWithRetry(
         gltfUrl,
         isLocalDynamic ? { cache: 'no-store' } : undefined,
-        optional ? { retries: 0, timeoutMs: 4_000 } : { retries: 3, timeoutMs: 45_000 }
+        { retries: 3, timeoutMs: 45_000 }
       ).then((r) => {
         if (!r.ok) throw new Error(`Failed to fetch scene GLB ${gltfUrl}: ${r.status}`);
         return r.arrayBuffer();
@@ -527,6 +810,7 @@ async function parseGlbWithModRelativeUris(
   manager.addHandler(/\.tga$/i, new TGALoader(manager));
   manager.setURLModifier((url) => mapped.get(url) ?? url);
   const loader = new GLTFLoader(manager);
+  attachResilientTexturePlugin(loader);
   loader.setMeshoptDecoder(MeshoptDecoder);
   return loader.parseAsync(buf, '');
 }
@@ -535,7 +819,7 @@ function needsModRelativeUriMapping(logicalUrl: string, resolved: string): boole
   return isLocalModAssetPath(logicalUrl) && /^(blob:|data:)/i.test(resolved);
 }
 
-export async function loadSceneGlb(gltfUrl: string, options?: { optional?: boolean }): Promise<GLTF> {
+export async function loadSceneGlb(gltfUrl: string): Promise<GLTF> {
   const resolved = withBasePath(await resolveAssetUrl(gltfUrl));
   const fmt = detectModelFormat(gltfUrl, resolved);
   if (fmt === 'fbx' || fmt === 'obj') {
@@ -555,7 +839,7 @@ export async function loadSceneGlb(gltfUrl: string, options?: { optional?: boole
   if (fmt === 'gltf') {
     return registerSceneAssets(await gltfLoader.loadAsync(resolved));
   }
-  const buf = await fetchGlbBuffer(resolved, options?.optional);
+  const buf = await fetchGlbBuffer(resolved);
   const basePath = THREE.LoaderUtils.extractUrlBase(resolved);
   if (needsModRelativeUriMapping(gltfUrl, resolved)) {
     return registerSceneAssets(await parseGlbWithModRelativeUris(buf, gltfUrl, basePath));
@@ -595,12 +879,13 @@ async function getIndexedPrefabSourceScene(
 ): Promise<{ root: THREE.Object3D } & IndexedGlbNodes> {
   const live = liveSceneSourceCache.get(baseUrl);
   if (live) {
+    borrowedSceneRoots.add(live.root);
     live.root.updateMatrixWorld(true);
     return live;
   }
   let cached = prefabSourceSceneCache.get(baseUrl);
   if (!cached) {
-    const maxPrefabScenes = isMobileAssetEnv() ? 2 : 6;
+    const maxPrefabScenes = MOBILE_ASSETS ? 2 : 6;
     if (prefabSourceSceneCache.size >= maxPrefabScenes) {
       const oldestKey = prefabSourceSceneCache.keys().next().value;
       if (oldestKey) prefabSourceSceneCache.delete(oldestKey);
@@ -647,6 +932,12 @@ function buildNormalizedPrefabFromSourceNode(sourceNode: THREE.Object3D): THREE.
   clone.visible = true;
   clone.traverse((child) => {
     child.visible = true;
+    const mesh = child as THREE.Mesh;
+    const indices = mesh.isMesh && prefabIndices.get(mesh.geometry);
+    if (indices) {
+      mesh.geometry = mesh.geometry.clone().setIndex(indices.clone());
+      mesh.geometry.setDrawRange(0, indices.count);
+    }
     if (child.userData) {
       // Live scene sources may have just their parent draw suppressed by batching.
       if (typeof child.userData._jyx3BatchedParentMask === 'number') {
@@ -766,15 +1057,32 @@ export async function loadNativeModelAsset(
         .then((gltf) => ({
           root: gltf.scene,
           animations: gltf.animations ?? [],
+          missingTextures: !!getGltfTextureReport(gltf)?.failed,
         }))
         .catch((err) => {
-          modelCache.delete(cacheKey);
+          if (modelCache.get(cacheKey) === cached) modelCache.delete(cacheKey);
           throw err;
         });
     }
     modelCache.set(cacheKey, cached);
   }
   const loaded = await cached;
+  // GLTFLoader can resolve a model even after every retry for an image failed.
+  // Let the current frame use the fallback, but let the next load try again.
+  if (loaded.missingTextures) {
+    if (modelCache.get(cacheKey) === cached) modelCache.delete(cacheKey);
+    const root = SkeletonUtils.clone(loaded.root);
+    // Concurrent callers share the parse, so give each a disposable fallback.
+    // Keep successful maps alive until the last fallback instance leaves.
+    root.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry = mesh.geometry.clone();
+      if (mesh.material) mesh.material = Array.isArray(mesh.material)
+        ? mesh.material.map(material => material.clone()) : mesh.material.clone();
+    });
+    retainMaterialTextures(root);
+    return { root, animations: loaded.animations };
+  }
   markSharedModelSubtree(loaded.root);
   return {
     root: SkeletonUtils.clone(loaded.root),
@@ -842,7 +1150,11 @@ export function loadSkyboxCubemap(baseUrl: string): THREE.CubeTexture {
 
 export function loadCachedTexture(
   url: string,
-  opts: { isControlMap?: boolean; repeat?: boolean } = {}
+  opts: {
+    isControlMap?: boolean;
+    repeat?: boolean;
+    onError?: (info: { url: string; resolvedUrl: string; reason: string }) => void;
+  } = {}
 ): THREE.Texture {
   const isLocal = isLocalModAssetPath(url);
   const resolvedUrl = withBasePath(isLocal ? resolveModAssetUrlSync(url) : url);
@@ -871,7 +1183,7 @@ export function loadCachedTexture(
       t.colorSpace = THREE.SRGBColorSpace;
       t.wrapS = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
       t.wrapT = opts.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-      t.anisotropy = isMobileAssetEnv() ? 4 : 16;
+      t.anisotropy = MOBILE_ASSETS ? 4 : 16;
     }
   };
 
@@ -894,6 +1206,11 @@ export function loadCachedTexture(
         const asyncUrl = withBasePath(await resolveModAssetUrlAsync(url));
         if (!asyncUrl || isLocalModAssetPath(asyncUrl)) {
           if (texCache.get(key) === tex) texCache.delete(key);
+          opts.onError?.({
+            url,
+            resolvedUrl: asyncUrl || url,
+            reason: 'Unresolved local MOD asset path',
+          });
           done();
           return;
         }
@@ -907,11 +1224,19 @@ export function loadCachedTexture(
           undefined,
           () => {
             if (texCache.get(key) === tex) texCache.delete(key);
+            void probeAssetFailureReason(asyncUrl, 'Texture load failed').then((reason) => {
+              opts.onError?.({ url, resolvedUrl: asyncUrl, reason });
+            });
             done();
           }
         );
-      } catch {
+      } catch (err) {
         if (texCache.get(key) === tex) texCache.delete(key);
+        opts.onError?.({
+          url,
+          resolvedUrl,
+          reason: err instanceof Error ? err.message : String(err ?? 'Texture resolve failed'),
+        });
         done();
       }
     })();
@@ -934,12 +1259,18 @@ export function loadCachedTexture(
         undefined,
         () => {
           if (texCache.get(key) === tex) texCache.delete(key);
+          void probeAssetFailureReason(resolvedUrl, 'Texture load failed').then((reason) => {
+            opts.onError?.({ url, resolvedUrl, reason });
+          });
           done();
         }
       );
       return;
     }
     if (texCache.get(key) === tex) texCache.delete(key);
+    void probeAssetFailureReason(resolvedUrl, 'Texture load failed').then((reason) => {
+      opts.onError?.({ url, resolvedUrl, reason });
+    });
     done();
   };
   const tex = textureLoader.load(resolvedUrl, done, undefined, onError);
@@ -960,6 +1291,12 @@ export function disposeObjectSubtree(root: THREE.Object3D): void {
     if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
     if (mesh instanceof THREE.SkinnedMesh && mesh.skeleton) resources.add(mesh.skeleton);
     if (mesh.geometry && !mesh.geometry.userData?._sharedCachedAsset) resources.add(mesh.geometry);
+    if (mesh.customDepthMaterial && !mesh.customDepthMaterial.userData?._sharedCachedMaterial) {
+      resources.add(mesh.customDepthMaterial);
+    }
+    if (mesh.customDistanceMaterial && !mesh.customDistanceMaterial.userData?._sharedCachedMaterial) {
+      resources.add(mesh.customDistanceMaterial);
+    }
     if (!mesh.material) return;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const mat of mats) {

@@ -4,12 +4,39 @@ import {
   computeBasePixelRatio,
   computeNextDrsScale,
   DRS_MAX_SCALE,
+  EngineCore,
   DRS_MIN_SCALE,
   MAX_RENDER_HEIGHT,
   MAX_RENDER_WIDTH,
 } from '../core/EngineCore';
 
 describe('Adaptive DRS & Mobile Pixel Ratio Budgets', () => {
+  it('preserves automatic phone detail while leaving headroom to rescue very slow frames', () => {
+    // Exercise the real rolling window and cooldowns without creating a WebGL context.
+    const state = {
+      quality: 'low', mobileFlag: true, drsEnabled: true, drsScale: 1,
+      automaticBudget: true, frameRateMode: 'steady60', frameTimeWindow: [],
+      frameWindowSum: 0, lowLoadStreak: 0, cooldownFrames: 0,
+      applyPixelRatioAndResize: () => {},
+    };
+    const feed = (ms: number, frames: number) => {
+      for (let i = 0; i < frames; i++) EngineCore.prototype.recordFrameTime.call(state as unknown as EngineCore, ms);
+      return state.drsScale;
+    };
+    expect(feed(21, 600)).toBe(0.84);
+    expect(feed(40, 220)).toBe(0.6);
+    expect(feed(21, 540)).toBe(0.84);
+    expect(feed(16.6, 1800)).toBe(1);
+    state.quality = 'medium';
+    expect(feed(22, 600)).toBe(.84);
+    expect(feed(16.6, 1800)).toBe(1);
+    state.automaticBudget = false;
+    expect(feed(21, 600)).toBe(0.6);
+    state.automaticBudget = true;
+    state.frameRateMode = 'high_refresh';
+    expect(feed(17, 600)).toBe(0.6);
+  });
+
   it('steps down DRS scale under budget overrun and clamps at DRS_MIN_SCALE', () => {
     let scale = 1.0;
     scale = computeNextDrsScale(scale, 16.2, 'steady60');

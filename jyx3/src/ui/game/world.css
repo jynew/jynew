@@ -98,6 +98,8 @@
     rgba(16, 13, 10, 0.42) 52%,
     transparent 82%
   );
+  /* Keep the entrance on the compositor while the first 3D frames are drawn. */
+  will-change: opacity, transform;
   animation: world-scene-toast 3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .world-scene-banner-inner {
@@ -159,22 +161,18 @@
   0% {
     opacity: 0;
     transform: translate(-50%, -10px) scale(0.97);
-    filter: blur(2px);
   }
   16% {
     opacity: 1;
     transform: translate(-50%, 0) scale(1);
-    filter: blur(0);
   }
   76% {
     opacity: 1;
     transform: translate(-50%, 0) scale(1);
-    filter: blur(0);
   }
   100% {
     opacity: 0;
     transform: translate(-50%, -6px) scale(0.99);
-    filter: blur(2px);
   }
 }
 @keyframes world-scene-rule-expand {
@@ -621,16 +619,13 @@
   content: '';
   border: 2px solid #f8f6ef66;
   border-radius: 50%;
-  mask: conic-gradient(
-    black 5deg,
-    transparent 5deg 85deg,
-    black 85deg 95deg,
-    transparent 95deg 175deg,
-    black 175deg 185deg,
-    transparent 185deg 265deg,
-    black 265deg 275deg,
-    transparent 275deg 355deg,
-    black 355deg
+  /* The same four 10-degree arcs. Clip the ring directly instead of
+     allocating a gradient mask. Each wedge spans ±50% × tan(5deg). */
+  clip-path: polygon(
+    50% 50%, 45.6256% 0%, 54.3744% 0%,
+    50% 50%, 100% 45.6256%, 100% 54.3744%,
+    50% 50%, 54.3744% 100%, 45.6256% 100%,
+    50% 50%, 0% 54.3744%, 0% 45.6256%
   );
 }
 .ink-stick span {

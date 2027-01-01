@@ -89,7 +89,9 @@ export interface NativeMaterialOptions {
   cutoutWeight?: { value: number };
   actorScale?: { value: number };
   maxAnisotropy?: number;
-  surfaceDetail?: boolean;
+  /** Source of a complete scene, excluding standalone models and props. */
+  sceneUrl?: string;
+  filterSurfaces?: boolean;
   onShaderCreated?: (mat: THREE.Material, refs: NativeShaderUniformRef) => void;
 }
 
@@ -1512,44 +1514,73 @@ export function applyOutlineQuality(mat: THREE.Material, quality: GraphicsQualit
   mat.visible = quality !== 'low' || mat.userData.isCharacterOutline === true;
 }
 
-// Keep the originating texture owned by the GLB, even when a lower tier
-// temporarily removes its normal sampler. Do not put textures in userData:
-// Three.js deep-copies it when making a prefab clone.
-const detailedSurfaces = new WeakMap<THREE.MeshLambertMaterial, THREE.Texture | null>();
+/**
+ * Three caches the last instancing flag on each material. Alternating a wall
+ * and its instanced copies otherwise rebuilds program parameters every frame.
+ * Split only mixed, opaque stock materials. Images, UVs and uniforms stay shared.
+ */
+export function separateInstancedMaterials(root: THREE.Object3D): void {
+  const regular = new Set<THREE.MeshLambertMaterial>();
+  const batches: THREE.InstancedMesh[] = [];
+  const collect = (obj: THREE.Object3D) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.layers.mask) return;
+    const mat = obj.material;
+    if (!(mat instanceof THREE.MeshLambertMaterial) || !mat.defines?.JYX_SCENE_PALETTE ||
+        mat.transparent || !mat.depthWrite || mat.userData._sharedCachedMaterial) return;
+    if (obj instanceof THREE.InstancedMesh) batches.push(obj);
+    else regular.add(mat);
+  };
+  // The battle container may still be hidden while its backdrop is being built.
+  for (const child of root.children) child.traverseVisible(collect);
 
-export function setDetailNormal(mat: THREE.MeshLambertMaterial, normal: THREE.Texture | null): void {
-  detailedSurfaces.set(mat, normal);
+  const variants = new Map<THREE.MeshLambertMaterial, THREE.MeshLambertMaterial>();
+  let depth: THREE.MeshDepthMaterial | undefined;
+  for (const batch of batches) {
+    const source = batch.material as THREE.MeshLambertMaterial;
+    // Keep wind, cutouts, displacement and clipping on their own depth paths.
+    if (batch.castShadow && !batch.customDepthMaterial && !source.alphaTest && !source.alphaHash &&
+        !source.clipShadows && !source.displacementMap) {
+      depth ??= new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      batch.customDepthMaterial = depth;
+    }
+    if (!regular.has(source)) continue;
+    let variant = variants.get(source);
+    if (!variant) {
+      variant = source.clone();
+      // Material.clone() does not carry the native shading hooks.
+      variant.defines = { ...source.defines };
+      variant.onBeforeCompile = source.onBeforeCompile;
+      variant.customProgramCacheKey = source.customProgramCacheKey;
+      variant.userData = { ...source.userData };
+      variants.set(source, variant);
+    }
+    batch.material = variant;
+  }
 }
 
-function preserveSurfaceDetail(mat: THREE.MeshLambertMaterial, source: THREE.MeshStandardMaterial): void {
-  setDetailNormal(mat, source.normalMap ?? null);
-  if (source.normalMap) {
-    mat.normalMap = source.normalMap;
-    mat.normalScale.copy(source.normalScale);
-  }
+// Sample only the material's existing colour texture. The marker survives
+// module reloads and does not retain a second copy of the map on prefab clones.
+function filterSurface(mat: THREE.MeshLambertMaterial): void {
+  mat.userData.jyx3SurfaceFilter = true;
   const compile = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();
   mat.customProgramCacheKey = () => key + ':surface-detail';
   mat.onBeforeCompile = (shader, renderer) => {
     compile.call(mat, shader, renderer);
     if (!mat.defines?.JYX_SURFACE_DETAIL) return;
-    // Recover a narrow band of detail between two filtered mip levels.
-    // Apply the same bounded gain to RGB. Preserve cutout alpha and flat colours.
-    const sample = THREE.ShaderChunk.map_fragment.replace(
-      'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
-      /* glsl */ `
-      vec4 sampledDiffuseColor = texture2D(map, vMapUv, -0.55);
-      #ifdef USE_ALPHATEST
-        sampledDiffuseColor.a = texture2D(map, vMapUv).a;
+    // Retain the standard include and alpha. Cave cutaways and other material
+    // hooks append their own coverage tests there. Reuse its albedo sample and
+    // limit the additional mip contrast to keep colours stable in motion.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', /* glsl */ `
+      #include <map_fragment>
+      #if defined(USE_MAP) && !defined(DECODE_VIDEO_TEXTURE)
+        vec3 coarse = texture2D(map, vMapUv, 1.0).rgb;
+        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+        float fineY = dot(sampledDiffuseColor.rgb, luma);
+        float detail = (fineY - dot(coarse, luma)) / max(0.04, fineY);
+        diffuseColor.rgb *= 1.0 + clamp(detail * 0.4, -0.09, 0.09);
       #endif
-      vec3 coarse = texture2D(map, vMapUv, 0.85).rgb;
-      const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
-      float fineY = dot(sampledDiffuseColor.rgb, luma);
-      float detail = (fineY - dot(coarse, luma)) / max(0.04, fineY);
-      sampledDiffuseColor.rgb *= 1.0 + clamp(detail * 0.36, -0.09, 0.09);
-      `
-    );
-    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', sample);
+    `);
   };
 }
 
@@ -1583,7 +1614,7 @@ export function applySceneQuality(
           mat.needsUpdate = true;
         }
       }
-      if (mat instanceof THREE.MeshLambertMaterial && detailedSurfaces.has(mat)) {
+      if (mat instanceof THREE.MeshLambertMaterial && mat.userData.jyx3SurfaceFilter) {
         const enabled = quality === 'high' || quality === 'extreme';
         if (enabled !== !!mat.defines?.JYX_SURFACE_DETAIL) {
           mat.defines ??= {};
@@ -1591,8 +1622,6 @@ export function applySceneQuality(
           else delete mat.defines.JYX_SURFACE_DETAIL;
           mat.needsUpdate = true;
         }
-        mat.normalMap = enabled ? detailedSurfaces.get(mat) ?? null : null;
-        if (aniso !== null) applyTextureAnisotropy(mat.normalMap, aniso);
       }
       // An automatic step down must not invalidate every resident WebGL texture.
       // New textures will get the new profile when they are loaded.
@@ -1622,6 +1651,7 @@ export function applyNativeWuxiaMaterials(
   options: NativeMaterialOptions = {}
 ): void {
   const defaultShader = options.defaultShader ?? 'static';
+  const stockScene = /(?:^|\/)assets\/jyx2-3d\/scenes\//i.test(options.sceneUrl ?? '');
   const enableOutlines = options.enableOutlines ?? true;
   const maxAnisotropy = Math.max(1, options.maxAnisotropy ?? 16);
   const convertedMap = new Map<THREE.Material, THREE.Material>();
@@ -2240,10 +2270,18 @@ export function applyNativeWuxiaMaterials(
       if (willProtectView && options.viewTarget) {
         protectActorView(replacement, options.viewTarget, options.cutoutWeight, options.actorScale);
       }
-      if (options.surfaceDetail && map && replacement instanceof THREE.MeshLambertMaterial &&
+      // The shipped maps classify autumn leaves and masonry after applying the
+      // GLB base colour. Preserve that order without changing editable MOD tints.
+      if (stockScene && !isCustomPrepared && replacement instanceof THREE.MeshLambertMaterial &&
+          kind !== 'character' && kind !== 'billboard' && kind !== 'terrain') {
+        replacement.defines ??= {};
+        replacement.defines.JYX_SCENE_PALETTE = 1;
+      }
+      if (options.filterSurfaces && map?.generateMipmaps && !isCustomPrepared &&
+          replacement instanceof THREE.MeshLambertMaterial && !replacement.transparent &&
           (kind === 'standard' || kind === 'mktoon' || kind === 'static' ||
             (kind === 'leaf' && !isFoliageLeafMaterial(std.name)))) {
-        preserveSurfaceDetail(replacement, std);
+        filterSurface(replacement);
       }
       if (foot) blendRockFooting(replacement, foot);
       if (!portrait && kind === rawKind && !customWindEnabled && !isCustomPrepared) {

@@ -13,7 +13,7 @@ import type {
 
 export type EngineMode = 'explore' | 'battle' | 'editor';
 export type RendererMode = EngineMode;
-export type GraphicsQuality = 'low' | 'medium' | 'high' | 'extreme';
+export type { GraphicsQuality } from '../../core/store/graphicsQuality';
 export type FrameRateMode = 'steady60' | 'high_refresh';
 export type ViewportMode = 'topdown' | 'topdown_close' | 'follow';
 export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'light' | 'spawn' | 'sceneNode';

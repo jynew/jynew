@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { setActiveGameRenderer } from '../../platform/activeGameRenderer';
 import {
   Hammer,
@@ -32,6 +33,9 @@ import {
 import { useResolvedAsset } from '../../assets/assetResolver';
 import { expNeededForLevel } from '../../core/rpg/roleLogic';
 import { SceneRenderer } from '../../engine/SceneRenderer';
+import { primeSceneRequests } from '../../engine/core/AssetCache';
+import { loadJyx2MotionBank } from '../../engine/character/Jyx2MotionBank';
+import { canPreloadScene } from '../../platform/modLoadMode';
 import { setActiveModAssetContext } from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
@@ -243,6 +247,26 @@ const EventTraceHudBadge: React.FC = () => {
   );
 };
 
+// World-map movement can update the store every frame. Only the compass needs integer steps.
+function PlayerCoordinates() {
+  const x = useGameStore((s) => Math.floor(s.runtime?.playerPos.x ?? 0));
+  const z = useGameStore((s) => Math.floor(s.runtime?.playerPos.z ?? 0));
+  return <>{z}, {x}</>;
+}
+
+// This module is already preloaded by the title. Leave WebGL and world creation
+// until the role is confirmed, and share these requests with the normal loader.
+export function primeStartingScene(): void {
+  const { activeMod, activeModOrigin, appMode, returnToEditorAfterTest } = useGameStore.getState();
+  if (appMode !== 'title' || returnToEditorAfterTest || !canPreloadScene()) return;
+  const scene = activeMod.scenes.find(s => s.id === activeMod.startSceneId);
+  if (!scene || scene.variants) return;
+  // Direct launches can reach the title before a store binding has been set.
+  // Match the gameplay context now so mounting it won't flush the primed map.
+  setActiveModAssetContext(activeModOrigin?.binding ?? null, activeMod.meta.id);
+  if (primeSceneRequests(scene.sceneGltfUrl, scene.sceneMetaUrl)) void loadJyx2MotionBank();
+}
+
 export const GamePlayView: React.FC = () => {
   useLocale();
   useModHotkeys();
@@ -254,7 +278,6 @@ export const GamePlayView: React.FC = () => {
   const {
     activeMod,
     activeModOrigin,
-    runtime,
     battle,
     activeBattleDef,
     dialogue,
@@ -303,7 +326,15 @@ export const GamePlayView: React.FC = () => {
     teleportToScene,
     notifyBattleVisualReady,
     returnToEditor,
-  } = useGameStore();
+  } = useGameStore(useShallow(({ runtime: _runtime, ...state }) => state));
+
+  // Movement still publishes every precise position to saves, scripts and interaction checks.
+  // Keep the rest of the HUD stable when only that position changes.
+  const runtime = useGameStore(useShallow((s) => {
+    if (!s.runtime) return null;
+    const { playerPos: _playerPos, ...state } = s.runtime;
+    return state;
+  }));
 
   // Per-frame label updates go to their own layer instead of re-rendering this whole view.
   const [labelFeed] = useState(createScreenLabelFeed);
@@ -399,6 +430,8 @@ export const GamePlayView: React.FC = () => {
     const el = containerRef.current;
     if (!el) return;
 
+    primeSceneRequests(effectiveScene?.sceneGltfUrl, effectiveScene?.sceneMetaUrl);
+    void loadJyx2MotionBank();
     const renderer = new SceneRenderer(
       el,
       {
@@ -490,7 +523,7 @@ export const GamePlayView: React.FC = () => {
   useEffect(() => {
     const engine = rendererRef.current;
     if (!engine) return;
-    const level = automaticGraphics ? engine.automaticGraphicsLevel(graphicsQuality) : graphicsQuality;
+    const level = engine.configureGraphicsBudget(graphicsQuality, automaticGraphics);
     engine.setGraphicsQuality(level);
     if (level !== graphicsQuality) useGameStore.setState({ graphicsQuality: level });
   }, [graphicsQuality, automaticGraphics]);
@@ -614,6 +647,11 @@ export const GamePlayView: React.FC = () => {
     ? battleLoading || needsBattleCurtain
     : sceneLoading || needsSceneCurtain;
 
+  const needsPosition = showLoadingCurtain ||
+    (!battle && modExtensionRuntime?.hasHook('ui.getMainHudExtra')) ||
+    modExtensionRuntime?.hasHook('ui.getLoadingScreen');
+  const liveRuntime = useGameStore((s) => needsPosition ? s.runtime : null);
+
   const handleToggleBoat = () => {
     const renderer = rendererRef.current;
     if (!renderer) return;
@@ -691,6 +729,21 @@ export const GamePlayView: React.FC = () => {
     !showLoadingCurtain &&
     !screenDark &&
     modal === 'none';
+
+  const nearbyPortal = canExplore && nearTarget?.kind === 'portal' ? nearTarget.id : undefined;
+  useEffect(() => {
+    if (!nearbyPortal || !currentScene) return;
+    const portal = currentScene.portals.find(p => p.id === nearbyPortal);
+    const destination = portal && activeMod.scenes.find(s => s.id === portal.targetSceneId);
+    if (!portal || !destination) return;
+    // Passing through a trigger briefly must not start speculative downloads.
+    const timer = window.setTimeout(() => {
+      const current = useGameStore.getState().runtime;
+      if (current?.sceneId !== currentScene.id || sceneEntryBlock(destination, portal.enterCondition, current)) return;
+      rendererRef.current?.primePortal(destination);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [nearbyPortal, currentScene, activeMod]);
 
   useEffect(() => {
     if (!canExplore || lastInput === 'touch' || lastInput === 'mouse') setBrowse(false);
@@ -988,7 +1041,8 @@ export const GamePlayView: React.FC = () => {
     if (runtime) {
       renderer.setPlayerName(getPartyLeader(runtime.party, activeMod.protagonistId)?.name || '小虾米');
       if (!isSameSceneVariantSwap) {
-        renderer.setPlayerPosition(runtime.playerPos);
+        const position = useGameStore.getState().runtime?.playerPos;
+        if (position) renderer.setPlayerPosition(position);
       }
       renderer.setRuntimeFlags({
         openedChests: runtime.openedChests,
@@ -1043,7 +1097,8 @@ export const GamePlayView: React.FC = () => {
           renderer.loadScene(effectiveScene, protStyle, protCharDef?.gltfUrl);
         }
         if (runtime) {
-          renderer.setPlayerPosition(runtime.playerPos);
+          const position = useGameStore.getState().runtime?.playerPos;
+          if (position) renderer.setPlayerPosition(position);
           renderer.setRuntimeFlags({
             openedChests: runtime.openedChests,
             openedChestIds: runtime.openedChestIds,
@@ -1267,13 +1322,13 @@ export const GamePlayView: React.FC = () => {
   const lead = getPartyLeader(runtime.party, activeMod.protagonistId);
   const expNeed = lead ? expNeededForLevel(lead.level, lead, modExtensionRuntime) : 100;
   // Exploration HUD only: skip the MOD hook while a battle re-renders this view.
-  const mainHudExtra: MainHudExtraData | null = !battle && modExtensionRuntime?.hasHook('ui.getMainHudExtra')
+  const mainHudExtra: MainHudExtraData | null = !battle && liveRuntime && modExtensionRuntime?.hasHook('ui.getMainHudExtra')
     ? (modExtensionRuntime.invokeHookSync(
         'ui.getMainHudExtra',
         {
           sceneId: currentScene.id,
-          playerPos: runtime.playerPos ? { ...runtime.playerPos } : null,
-          runtime,
+          playerPos: liveRuntime.playerPos ? { ...liveRuntime.playerPos } : null,
+          runtime: liveRuntime,
           scene: currentScene,
         },
         () => null
@@ -1319,7 +1374,7 @@ export const GamePlayView: React.FC = () => {
         }
         battleId={battle?.battleId}
         battleName={battleDefForCurtain?.name}
-        runtime={runtime as unknown as Record<string, unknown>}
+        runtime={(liveRuntime ?? runtime) as unknown as Record<string, unknown>}
         hooks={modExtensionRuntime}
         transitionKey={
           battle
@@ -1523,8 +1578,7 @@ export const GamePlayView: React.FC = () => {
               <div className="world-compass">
                 <Compass size={22} />
                 <span>
-                  {runtime.worldBoat?.onBoat ? tr('船') : tr('人')} ({Math.floor(runtime.playerPos.z)},{' '}
-                  {Math.floor(runtime.playerPos.x)})
+                  {runtime.worldBoat?.onBoat ? tr('船') : tr('人')} (<PlayerCoordinates />)
                 </span>
                 {runtime.worldBoat && !runtime.worldBoat.onBoat && (
                   <span>

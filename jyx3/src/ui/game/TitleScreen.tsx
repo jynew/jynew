@@ -82,6 +82,17 @@ export const TitleScreen: React.FC = () => {
   const newGameRequest = useTitleFlowStore((s) => s.newGameRequest);
   const v1Saves = useNewV1Saves();
 
+  // Only after the new-game hook and any confirmation have allowed character setup.
+  const creatingRole = subView === 'name' || subView === 'stats';
+  useEffect(() => {
+    if (!creatingRole || returnToEditorAfterTest) return;
+    let active = true;
+    void import('./GamePlayView').then(({ primeStartingScene }) => {
+      if (active) primeStartingScene();
+    }).catch(() => {}); // Ordinary entry retries the game module and reports errors.
+    return () => { active = false; };
+  }, [activeMod, creatingRole, returnToEditorAfterTest]);
+
   const protDef =
     activeMod.characters.find((c) => c.id === activeMod.protagonistId) ?? activeMod.characters[0];
   const useJyx2Roller = Boolean(activeMod.jyx2Meta?.useJyx2Roller);

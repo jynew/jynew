@@ -51,6 +51,15 @@ export function readModLoadMode(): ModLoadMode {
   return getDefaultModLoadMode();
 }
 
+/** Optional reads only. The active map must still load in stream or data-saving mode. */
+export function canPreloadScene(): boolean {
+  if (readModLoadMode() !== 'full' || typeof navigator === 'undefined' || navigator.onLine === false) return false;
+  const network = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string; type?: string };
+  }).connection;
+  return !network?.saveData && network?.type !== 'cellular' && !/2g|3g/.test(network?.effectiveType ?? '');
+}
+
 export function writeModLoadMode(mode: ModLoadMode): ModLoadMode {
   if (!canChooseModLoadMode()) return 'full';
   try {

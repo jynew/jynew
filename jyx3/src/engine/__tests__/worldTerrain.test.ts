@@ -90,13 +90,34 @@ describe('adaptive world surface', () => {
     render(52);
     expect(geo.drawRange.count).toBe(0);
     render(-65);
-    const version = geo.index!.version;
+    const viewIndices = () => geo.index!.array.slice(
+      geo.drawRange.start, geo.drawRange.start + geo.drawRange.count,
+    );
+    const left = viewIndices();
+    const buffer = geo.index!;
+    const version = buffer.version;
     expect(geo.drawRange.count).toBeGreaterThan(0);
     expect(geo.drawRange.count).toBeLessThan(geo.index!.count / 2);
     render(-65);
     expect(geo.index!.version).toBe(version);
     render(-15);
     expect(geo.index!.version).toBeGreaterThan(version);
+    expect(geo.drawRange.start).toBe(left.length);
+    const right = viewIndices();
+    let wraps = 0;
+    for (let i = 0; i < 100; ++i) {
+      const oldEnd = geo.drawRange.start + geo.drawRange.count;
+      render(i % 2 ? -15 : -65);
+      const expected = i % 2 ? right : left;
+      const { start, count } = geo.drawRange;
+      if (start === 0) wraps++;
+      expect(geo.index).toBe(buffer);
+      expect(start).toBe(oldEnd + count <= buffer.count ? oldEnd : 0);
+      expect(buffer.updateRanges).toEqual([{ start, count }]);
+      expect(count).toBe(expected.length);
+      expect(viewIndices().every((v, j) => v === expected[j])).toBe(true);
+    }
+    expect(wraps).toBeGreaterThan(0);
     for (const x of [-15.32, -43.74, -59.97, -88.12, -127.71]) {
       const cast = down(x, 62.36);
       const hit = cast.intersectObject(mesh)[0];
@@ -272,8 +293,8 @@ describe('world landmarks', () => {
       const vertices = g.getAttribute('position');
       const keys = Array.from({ length: vertices.count }, (_, i) =>
         point.fromBufferAttribute(vertices, i).add(mesh.position).toArray().map(v => Math.round(v * 1e5)).join(','));
-      const count = Math.min(indices.length, g.drawRange.count);
-      for (let i = 0; i < count; i++) {
+      const end = Math.min(indices.length, g.drawRange.start + g.drawRange.count);
+      for (let i = g.drawRange.start; i < end; i++) {
         const a = keys[indices[i]], b = keys[indices[i % 3 === 2 ? i - 2 : i + 1]];
         const key = a < b ? a + ':' + b : b + ':' + a;
         edges.set(key, (edges.get(key) ?? 0) + 1);

@@ -25,6 +25,25 @@ function createStubDomElement(): HTMLElement {
 }
 
 describe('CameraRig 1:1 JYX2 behavior', () => {
+  it.each([true, false])('restores the cached map projection and orbit after battle (world %s)', isWorldMap => {
+    const cam = new THREE.PerspectiveCamera(52, 16 / 9, .25, 2400);
+    const rig = new CameraRig(cam, createStubDomElement());
+    const target = new THREE.Vector3(-5, 1, 6);
+    rig.configureExplore({ isWorldMap, fov: 64, targetPos: target });
+    rig.orbitDrag('explore', 51, 0);
+    rig.zoom('explore', -1);
+    rig.updateExplore(.3, target, 0);
+    const projection = cam.projectionMatrix.clone(), pos = cam.position.clone();
+    const rotation = cam.quaternion.clone();
+    rig.configureBattle(new THREE.Vector3(), { fov: 35 });
+    expect(cam.projectionMatrix.equals(projection)).toBe(false);
+    rig.resumeExplore(target);
+    expect(cam.projectionMatrix.equals(projection)).toBe(true);
+    expect(cam.position.distanceTo(pos)).toBeLessThan(1e-6);
+    expect(cam.quaternion.angleTo(rotation)).toBeLessThan(1e-6);
+    rig.dispose();
+  });
+
   it('locks BigMap camera against orbitDrag, zoom, and viewportMode changes', () => {
     const cam = new THREE.PerspectiveCamera(65, 16 / 9, 0.25, 2400);
     const rig = new CameraRig(cam, createStubDomElement());

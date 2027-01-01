@@ -178,7 +178,9 @@ function isEligibleSurfaceMesh(
   skipTerrain: THREE.Mesh | null
 ): obj is THREE.Mesh {
   const m = obj as THREE.Mesh & { isSkinnedMesh?: boolean };
-  if (!m.isMesh || m.isSkinnedMesh) return false;
+  // The static batch already contains this surface. Its source parent must
+  // stay visible for live children but must not enter the height bake twice.
+  if (!m.isMesh || m.isSkinnedMesh || m.userData._jyx3BatchedParentMask !== undefined) return false;
   if (skipTerrain && m === skipTerrain) return false;
   if (EXCLUDED_SURFACE_NAME_RE.test(m.name) || EXCLUDED_VEG_NAME_RE.test(m.name)) return false;
   if (hasExcludedAncestor(m)) return false;
@@ -216,11 +218,18 @@ function rasterizeTriangleMaxY(
   const area = (gx1 - gx0) * (gz2 - gz0) - (gx2 - gx0) * (gz1 - gz0);
   if (Math.abs(area) < 1e-6) return;
 
-  const iMinX = Math.max(0, Math.floor(Math.min(gx0, gx1, gx2)));
-  const iMaxX = Math.min(side - 1, Math.ceil(Math.max(gx0, gx1, gx2)));
-  const iMinZ = Math.max(0, Math.floor(Math.min(gz0, gz1, gz2)));
-  const iMaxZ = Math.min(side - 1, Math.ceil(Math.max(gz0, gz1, gz2)));
-  if (iMinX > iMaxX || iMinZ > iMaxZ) return;
+  // Only texel centres are sampled. Keep the barycentric tolerance below
+  // (two weights may be -1e-4) while rejecting subpixel triangles up front.
+  const left = Math.min(gx0, gx1, gx2), right = Math.max(gx0, gx1, gx2);
+  const padX = (right - left) * 0.0002 + 1e-7;
+  const iMinX = Math.max(0, Math.ceil(left - 0.5 - padX));
+  const iMaxX = Math.min(side - 1, Math.floor(right - 0.5 + padX));
+  if (iMinX > iMaxX) return;
+  const top = Math.min(gz0, gz1, gz2), bottom = Math.max(gz0, gz1, gz2);
+  const padZ = (bottom - top) * 0.0002 + 1e-7;
+  const iMinZ = Math.max(0, Math.ceil(top - 0.5 - padZ));
+  const iMaxZ = Math.min(side - 1, Math.floor(bottom - 0.5 + padZ));
+  if (iMinZ > iMaxZ) return;
 
   const invArea = 1 / area;
   const e1x = gx2 - gx0;
@@ -254,10 +263,7 @@ function rasterizeTriangleMaxY(
  * + buildings + roofs + static batches) into a HalfFloat DataTexture matching GLSL `uGroundHeights`.
  * Runs once per scene load in ~5–20ms with zero runtime frame cost and no WebGL dependency.
  */
-export function buildSceneSurfaceHeightField(
-  root: THREE.Object3D,
-  opts: SceneSurfaceHeightFieldOptions = {}
-): TerrainHeightField | null {
+function rasterizeSceneSurface(root: THREE.Object3D, opts: SceneSurfaceHeightFieldOptions) {
   root.updateMatrixWorld(true);
   const side = Math.max(8, Math.min(512, Math.trunc(opts.resolution ?? (opts.isWorldMap ? 384 : 256))));
   const baseGrid = opts.baseTerrainGrid ?? null;
@@ -487,6 +493,43 @@ export function buildSceneSurfaceHeightField(
     }
   }
 
+  return { side, minX, minZ, spanX, spanZ, heights, minValidY, shelter };
+}
+
+type SurfaceSamples = NonNullable<ReturnType<typeof rasterizeSceneSurface>>;
+
+/** A few CPU grids only, never meshes, materials, GL textures or live actors.
+ * Four 384² maps plus shelter flags fit in 3 MiB, even on the lowest tier. */
+export class SceneSurfaceCache {
+  private readonly samples = new Map<object, { variant: string; meta: object | null; data: SurfaceSamples }>();
+
+  getOrBuild(key: object, variant: string, meta: object | null, root: THREE.Object3D,
+    options: SceneSurfaceHeightFieldOptions): TerrainHeightField | null {
+    const saved = this.samples.get(key);
+    this.samples.delete(key);
+    const data = saved && saved.variant === variant && saved.meta === meta
+      ? saved.data : rasterizeSceneSurface(root, options);
+    if (!data) return null;
+    if (this.samples.size >= 4) this.samples.delete(this.samples.keys().next().value!);
+    this.samples.set(key, { variant, meta, data });
+    return createSurfaceTexture(data);
+  }
+
+  clear(): void {
+    this.samples.clear();
+  }
+}
+
+export function buildSceneSurfaceHeightField(
+  root: THREE.Object3D, opts: SceneSurfaceHeightFieldOptions = {}
+): TerrainHeightField | null {
+  const data = rasterizeSceneSurface(root, opts);
+  return data && createSurfaceTexture(data);
+}
+
+function createSurfaceTexture(samples: SurfaceSamples): TerrainHeightField {
+  const { side, minX, minZ, spanX, spanZ, heights, minValidY, shelter } = samples;
+  const count = side * side;
   let texture: THREE.DataTexture;
   if (shelter) {
     const halfOne = THREE.DataUtils.toHalfFloat(1);

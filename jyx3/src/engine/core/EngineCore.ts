@@ -1,17 +1,8 @@
 import * as THREE from 'three';
-import { GRAPHICS_PROFILES } from './graphicsQuality';
+import { detectMobileBrowser, GRAPHICS_PROFILES, MOBILE_DETAIL_SCALE } from './graphicsQuality';
 import type { FrameRateMode, GraphicsQuality } from './types';
 
-export function detectMobileBrowser(): boolean {
-  if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua)) {
-    return true;
-  }
-  const hasTouch = (navigator.maxTouchPoints ?? 0) > 1;
-  const minDim = Math.min(window.innerWidth || 1024, window.innerHeight || 1024);
-  return hasTouch && minDim <= 540;
-}
+export { detectMobileBrowser } from './graphicsQuality';
 
 export function computeBasePixelRatio(
   quality: GraphicsQuality,
@@ -34,6 +25,7 @@ export const DRS_MIN_SCALE_MOBILE = 0.6;
 export const DRS_MAX_SCALE = 1.0;
 export const MAX_RENDER_WIDTH = 1920;
 export const MAX_RENDER_HEIGHT = 1080;
+const SOFTWARE_LIMIT = { width: 640, height: 360 };
 
 /**
  * Clamps a desired devicePixelRatio so the WebGL drawing buffer never exceeds
@@ -88,6 +80,8 @@ export class EngineCore {
   private quality: GraphicsQuality;
   private frameRateMode: FrameRateMode = 'steady60';
   private drsEnabled = true;
+  private automaticBudget = false;
+  private softwareBudget = false;
   private drsScale = 1.0;
   private exposure = 1.0;
   private resizeListeners: Array<(w: number, h: number) => void> = [];
@@ -183,6 +177,24 @@ export class EngineCore {
     this.applyPixelRatioAndResize();
   }
 
+  /** Pure CPU rasterizers need a smaller initial target even on a large
+   * display. Keep this independent of DOM/UI resolution and manual settings. */
+  public setAutomaticBudget(automatic: boolean, software: boolean): void {
+    const limitSoftware = automatic && software;
+    if (this.automaticBudget === automatic && this.softwareBudget === limitSoftware) return;
+    this.automaticBudget = automatic;
+    this.softwareBudget = limitSoftware;
+    this.resetFrameBudget();
+  }
+
+  public getResolutionLimit(quality: GraphicsQuality): { width: number; height: number } {
+    return this.softwareBudget && quality === 'low' ? SOFTWARE_LIMIT : GRAPHICS_PROFILES[quality];
+  }
+
+  public getResolutionScale(): number {
+    return this.drsEnabled ? this.drsScale : 1;
+  }
+
   public setDrsEnabled(enabled: boolean): void {
     if (this.drsEnabled === enabled) return;
     this.drsEnabled = enabled;
@@ -193,9 +205,9 @@ export class EngineCore {
     const w = Math.max(1, cssWidth ?? this.container.clientWidth);
     const h = Math.max(1, cssHeight ?? this.container.clientHeight);
     const base = computeBasePixelRatio(this.quality, this.mobileFlag, this.frameRateMode);
-    const { width, height } = GRAPHICS_PROFILES[this.quality];
+    const { width, height } = this.getResolutionLimit(this.quality);
     const cappedBase = capPixelRatioToMaxResolution(w, h, base, width, height);
-    return this.drsEnabled ? cappedBase * this.drsScale : cappedBase;
+    return cappedBase * this.getResolutionScale();
   }
 
   private applyPixelRatioAndResize(): void {
@@ -236,22 +248,31 @@ export class EngineCore {
     // hysteresis on mobile so DRS does not oscillate FBO dimensions and shimmer cutout foliage.
     const interval = this.frameRateMode === 'high_refresh' ? 1000 / 90 : 1000 / 60;
     const stepDownMult = this.mobileFlag ? 1.18 : 1.14;
-    if (this.avgFrameMs > interval * stepDownMult) {
-      const next = computeNextDrsScale(this.drsScale, this.avgFrameMs, this.frameRateMode, this.mobileFlag);
+    // On small screens a CPU stall can otherwise leave a 60 FPS game at
+    // 60% resolution. Keep the full emergency range for genuinely slow GPUs.
+    const mobileAuto = this.mobileFlag && this.automaticBudget
+      && this.frameRateMode === 'steady60' && !this.softwareBudget;
+    const floor = mobileAuto && this.avgFrameMs <= 1000 / 36 ? MOBILE_DETAIL_SCALE : 0;
+    const recovering = mobileAuto && this.drsScale < MOBILE_DETAIL_SCALE;
+    if (this.avgFrameMs > interval * stepDownMult && this.drsScale > floor) {
+      const next = Math.max(floor, computeNextDrsScale(this.drsScale, this.avgFrameMs, this.frameRateMode, this.mobileFlag));
       this.lowLoadStreak = 0;
       if (next !== this.drsScale) {
         this.drsScale = next;
-        this.cooldownFrames = this.mobileFlag ? 60 : 45;
+        this.cooldownFrames = mobileAuto
+          ? Math.min(60, Math.ceil(1000 / this.avgFrameMs))
+          : this.mobileFlag ? 60 : 45;
         this.applyPixelRatioAndResize();
       }
-    } else if (this.avgFrameMs < interval * 1.04 && this.drsScale < DRS_MAX_SCALE) {
+    } else if (this.avgFrameMs < (recovering ? 1000 / 45 : interval * 1.04) && this.drsScale < DRS_MAX_SCALE) {
       this.lowLoadStreak++;
-      if (this.lowLoadStreak >= (this.mobileFlag ? 180 : 90)) {
-        const next = Math.min(DRS_MAX_SCALE, Number((this.drsScale + 0.03).toFixed(3)));
+      if (this.lowLoadStreak >= (this.mobileFlag && !recovering ? 180 : 90)) {
+        const next = Math.min(recovering ? MOBILE_DETAIL_SCALE : DRS_MAX_SCALE,
+          Number((this.drsScale + (recovering ? 0.08 : 0.03)).toFixed(3)));
         this.lowLoadStreak = 0;
         if (next !== this.drsScale) {
           this.drsScale = next;
-          this.cooldownFrames = this.mobileFlag ? 120 : 60;
+          this.cooldownFrames = this.mobileFlag && !recovering ? 120 : 60;
           this.applyPixelRatioAndResize();
         }
       }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { gunzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { isLocalModAssetPath } from '../../assets/assetResolver';
 import { withBasePath } from '../../platform/basePath';
-import { resolveAssetUrl } from '../core/AssetCache';
+import { registerPrefabIndices, resolveAssetUrl } from '../core/AssetCache';
 import { terrainGrid } from './TerrainGrid';
 import { packWorldTerrain } from './WorldHeightField';
 
@@ -183,6 +183,72 @@ function visit(region: Region, query: THREE.Frustum | THREE.Ray | THREE.Sphere, 
   visit(region.children[1], query, accept);
 }
 
+/**
+ * Capture eligibility before all terrain is protected from static batching.
+ * Delay changing draw ranges until height fields, borders and collision data
+ * have finished reading the full surface. Existing world patches and custom
+ * meshes with their own draw/pick behaviour must keep those handlers.
+ */
+export function prepareTerrainCulling(
+  root: THREE.Object3D, terrains: readonly THREE.Mesh[], protectedNodes: ReadonlySet<THREE.Object3D>,
+  staticTerrainRange = false,
+): (() => void) | undefined {
+  const eligible = terrains.filter(mesh => {
+    const g = mesh.geometry;
+    return mesh.userData.jyx2Terrain && !protectedNodes.has(mesh) && !mesh.castShadow &&
+      !mesh.morphTargetInfluences && !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
+      !(mesh as THREE.InstancedMesh).isInstancedMesh &&
+      mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender &&
+      mesh.raycast === THREE.Mesh.prototype.raycast &&
+      !!g.index && g.index.count >= 3 * 256 && !g.userData._sharedCachedAsset &&
+      !g.groups.length && g.drawRange.start === 0 && g.drawRange.count >= g.index.count;
+  });
+  if (!eligible.length) return;
+  // GLTFLoader may share a geometry across several nodes, including non-terrain
+  // meshes. Such a geometry cannot carry one shared camera-dependent index.
+  const owners = new Map(eligible.map(m => [m.geometry, 0]));
+  root.traverse(obj => {
+    const g = (obj as THREE.Mesh).geometry;
+    const count = owners.get(g);
+    if (count !== undefined) owners.set(g, count + 1);
+  });
+  return () => {
+    for (const mesh of eligible) {
+      if (owners.get(mesh.geometry) === 1 && mesh.raycast === THREE.Mesh.prototype.raycast) {
+        const { geometry } = mesh;
+        const pos = geometry.getAttribute('position');
+        if (!pos || !geometry.index || Array.isArray(mesh.material)) continue;
+        const tiles = groupGridCells(geometry.index, pos.count);
+        if (tiles) bindTerrainRegions(mesh, tiles.indices, tiles.faceStarts, staticTerrainRange);
+      }
+    }
+  };
+}
+
+// Exported grids use two triangles per cell, in row order. Store each 8x8
+// block contiguously so a leaf does not span half the map. Triangle bounds
+// come from the actual (possibly quantised) vertices, never a fitted plane.
+// Keep a small reverse lookup for the original faceIndex returned to pickers.
+const BLOCK = 8;
+const FACES_PER_RUN = BLOCK * 2;
+function groupGridCells(source: THREE.BufferAttribute, vertices: number) {
+  const cells = Math.sqrt(vertices) - 1;
+  if (!Number.isInteger(cells) || cells % BLOCK || source.count !== cells * cells * 6) return;
+  const indices = source.clone();
+  const faceStarts = new Uint32Array(source.count / (FACES_PER_RUN * 3));
+  let row = 0;
+  for (let z = 0; z < cells; z += BLOCK) {
+    for (let x = 0; x < cells; x += BLOCK) {
+      for (let y = z; y < z + BLOCK; ++y) {
+        const start = (y * cells + x) * 6;
+        indices.array.set(source.array.subarray(start, start + BLOCK * 6), row * BLOCK * 6);
+        faceStarts[row++] = start / 3;
+      }
+    }
+  }
+  return { indices, faceStarts };
+}
+
 export type TakeTerrainPatch = (area: THREE.Sphere) => number[];
 
 /**
@@ -203,6 +269,14 @@ export function tileWorldTerrain(
     if (!terrain.geometry.userData._sharedCachedAsset) terrain.geometry.dispose();
     terrain.geometry = detailed;
   }
+  return bindTerrainRegions(terrain, index);
+}
+
+function bindTerrainRegions(
+  terrain: THREE.Mesh, index: THREE.BufferAttribute, faceStarts?: Uint32Array, staticRange = false,
+): TakeTerrainPatch {
+  const geometry = terrain.geometry;
+  const pos = geometry.getAttribute('position');
   const root = terrainRegions(pos, index);
   geometry.boundingBox = root.bounds;
   geometry.boundingSphere = root.bounds.getBoundingSphere(new THREE.Sphere());
@@ -212,6 +286,7 @@ export function tileWorldTerrain(
   pickGeometry.setIndex(index);
   pickGeometry.boundingBox = geometry.boundingBox;
   pickGeometry.boundingSphere = geometry.boundingSphere;
+  registerPrefabIndices(geometry, geometry.index!);
   const pick = new THREE.Mesh(pickGeometry, terrain.material);
   const inverse = new THREE.Matrix4(), ray = new THREE.Ray();
   terrain.raycast = (caster, hits) => {
@@ -222,32 +297,57 @@ export function tileWorldTerrain(
       pickGeometry.setDrawRange(leaf.start, leaf.count);
       pick.raycast(caster, hits);
     });
-    for (let i = start; i < hits.length; i++) hits[i].object = terrain;
+    for (let i = start; i < hits.length; i++) {
+      const hit = hits[i];
+      hit.object = terrain;
+      if (faceStarts && hit.faceIndex != null) {
+        const face = hit.faceIndex;
+        hit.faceIndex = faceStarts[Math.floor(face / FACES_PER_RUN)] + face % FACES_PER_RUN;
+      }
+    }
   };
 
-  const visible = index.clone().setUsage(THREE.DynamicDrawUsage);
+  // The regular grids are ordered by tile. Integrated Radeon D3D11 drivers
+  // can stall on dynamic element uploads after the camera has been idle.
+  // There, keep the index immutable and draw the span from the first to the
+  // last visible tile. This costs some extra clipped triangles, not an upload.
+  const visible = staticRange ? index : index.clone().setUsage(THREE.DynamicDrawUsage);
   geometry.setIndex(visible);
   geometry.setDrawRange(0, 0);
   const frustum = new THREE.Frustum(), matrix = new THREE.Matrix4();
   const previous: Region[] = [], next: Region[] = [];
+  let cursor = 0;
   terrain.onBeforeRender = (_renderer, _scene, camera) => {
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(terrain.matrixWorld);
     frustum.setFromProjectionMatrix(matrix);
     next.length = 0;
     visit(root, frustum, leaf => next.push(leaf));
+    if (staticRange) {
+      // visit() traverses the two halves in increasing index order.
+      const first = next[0], last = next[next.length - 1];
+      if (first) geometry.setDrawRange(first.start, last.start + last.count - first.start);
+      else geometry.setDrawRange(0, 0);
+      return;
+    }
     if (next.length === previous.length && next.every((leaf, i) => previous[i] === leaf)) return;
     previous.length = 0;
+    // Keep recent draws in disjoint ranges of the existing index buffer.
+    // Rewriting offset zero on every change can block on the previous GPU
+    // frame. Wrap as needed, without allocating additional world-sized buffers.
     let count = 0;
+    for (const leaf of next) count += leaf.drawIndices?.length ?? leaf.count;
+    if (cursor + count > visible.count) cursor = 0;
+    const start = cursor;
     for (const leaf of next) {
       previous.push(leaf);
       const indices = leaf.drawIndices ?? index.array.subarray(leaf.start, leaf.start + leaf.count);
-      visible.array.set(indices, count);
-      count += indices.length;
+      visible.array.set(indices, cursor);
+      cursor += indices.length;
     }
-    geometry.setDrawRange(0, count);
+    geometry.setDrawRange(start, count);
     visible.clearUpdateRanges();
     if (count) {
-      visible.addUpdateRange(0, count);
+      visible.addUpdateRange(start, count);
       visible.needsUpdate = true;
     }
   };

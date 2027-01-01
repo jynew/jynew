@@ -16,14 +16,35 @@ import { TitleScreen } from './ui/game/TitleScreen';
 import { ModStoreHub } from './ui/store/ModStoreHub';
 import { useT } from './ui/common/useI18n';
 import { SoftwareCursorOverlay } from './ui/common/SoftwareCursorOverlay';
-import { ChunkErrorBoundary, lazyWithRetry } from './platform/lazyWithRetry';
+import { ChunkErrorBoundary, importWithRetry, lazyWithRetry } from './platform/lazyWithRetry';
 import { isLocalModAssetPath, resolveModAssetUrlAsync } from './assets/assetResolver';
 import { withBasePath } from './platform/basePath';
 
 const LazyEditorShell = lazyWithRetry(() => import('./ui/editor/EditorShell'));
-const LazyGamePlayView = lazyWithRetry(() =>
-  import('./ui/game/GamePlayView').then((m) => ({ default: m.GamePlayView }))
-);
+type PlayModule = typeof import('./ui/game/GamePlayView');
+let readyPlayModule: PlayModule | undefined;
+async function loadPlayModule(): Promise<PlayModule> {
+  readyPlayModule ??= await import('./ui/game/GamePlayView');
+  return readyPlayModule;
+}
+
+// A ready title-screen preload must mount immediately. A newly suspended lazy
+// boundary can keep even a cached import behind the fallback for another 300 ms.
+function GamePlayEntry({ fallback }: { fallback: React.ReactNode }) {
+  const [view, setView] = useState(readyPlayModule);
+  const [error, setError] = useState<unknown>();
+  useEffect(() => {
+    if (view) return;
+    let active = true;
+    void importWithRetry(loadPlayModule).then(
+      module => { if (active) setView(module); },
+      cause => { if (active) setError(cause); }
+    );
+    return () => { active = false; };
+  }, [view]);
+  if (error) throw error;
+  return view ? <view.GamePlayView /> : fallback;
+}
 const LazyGlobalAssetCenterView = lazyWithRetry(() =>
   import('./ui/editor/GlobalAssetCenterView').then((m) => ({ default: m.GlobalAssetCenterView }))
 );
@@ -162,7 +183,11 @@ function ensureAppBooted(): Promise<void> {
 }
 
 export const App: React.FC = () => {
-  const { appMode, toasts, routeHydrated, activeMod, pendingSaveLoadLabel } = useGameStore();
+  const appMode = useGameStore((s) => s.appMode);
+  const toasts = useGameStore((s) => s.toasts);
+  const routeHydrated = useGameStore((s) => s.routeHydrated);
+  const activeMod = useGameStore((s) => s.activeMod);
+  const pendingSaveLoadLabel = useGameStore((s) => s.pendingSaveLoadLabel);
   const t = useT();
   const initialRoute = useMemo(() => getInitialAppRoute(), []);
 
@@ -174,7 +199,7 @@ export const App: React.FC = () => {
   // never flashes "正在载入游戏引擎…" after resources are already cached.
   useEffect(() => {
     if (appMode === 'title') {
-      void import('./ui/game/GamePlayView').catch(() => {});
+      void loadPlayModule().catch(() => {});
     }
   }, [appMode]);
 
@@ -301,9 +326,7 @@ export const App: React.FC = () => {
       <>
         <GameControls />
         <ChunkErrorBoundary resetKey={appMode} onBack={() => useGameStore.getState().exitToStore()}>
-          <Suspense fallback={<InkBootFallback label={t('正在载入游戏引擎…')} />}>
-            <LazyGamePlayView />
-          </Suspense>
+          <GamePlayEntry fallback={<InkBootFallback label={t('正在载入游戏引擎…')} />} />
         </ChunkErrorBoundary>
         {pendingLoadOverlay}
         <ModScriptTrustModal />

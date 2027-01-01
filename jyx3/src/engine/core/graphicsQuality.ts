@@ -1,4 +1,10 @@
 import type { GraphicsQuality } from './types';
+import { initialQuality, mobileGraphicsDevice } from '../../core/store/graphicsQuality';
+export { graphicsBackend, recommendedQuality } from '../../core/store/graphicsQuality';
+
+// Two mobile DRS steps. Below this point prefer cheaper effects before
+// reducing the drawing buffer further on a small screen.
+export const MOBILE_DETAIL_SCALE = 0.84;
 
 export const GRAPHICS_LEVELS = ['low', 'medium', 'high', 'extreme'] as const;
 
@@ -49,29 +55,18 @@ export const GRAPHICS_PROFILES: Record<GraphicsQuality, GraphicsProfile> = {
   },
 };
 
-export function recommendedQuality(mobile: boolean, cores?: number, memoryGB?: number): GraphicsQuality {
-  if ((memoryGB && memoryGB <= 2) || (cores && cores <= 2)) return 'low';
-  // Device Memory is rounded and often absent on WebKit. Avoid MSAA and
-  // real-time shadows on small phones even if their CPU has many cores.
-  if (mobile && ((!cores && !memoryGB) || (cores && cores <= 4) || (memoryGB && memoryGB <= 4))) return 'low';
-  if (cores && cores <= 4 && memoryGB && memoryGB <= 4) return 'low';
-  if (mobile || (memoryGB && memoryGB <= 4) || (cores && cores <= 4)) return 'medium';
-  return 'high';
+function shortViewportSide(): number {
+  if (typeof window === 'undefined') return Infinity;
+  return Math.min(window.innerWidth || Infinity, window.innerHeight || Infinity);
 }
 
-// Some devices expose desktop CPU counts despite software WebGL. Classify
-// locally, after a context exists and before loading the first exploration map.
-export function limitedGpu(maxTextureSize: number, renderer = ''): boolean {
-  return (maxTextureSize > 0 && maxTextureSize <= 4096)
-    || /SwiftShader|llvmpipe|softpipe|Microsoft Basic Render Driver|\bWARP\b/i.test(renderer);
+/** Keep the renderer, starting tier and asset caches on the same device budget. */
+export function detectMobileBrowser(): boolean {
+  return typeof navigator !== 'undefined' && mobileGraphicsDevice(navigator, shortViewportSide());
 }
 
 export function deviceQuality(): GraphicsQuality {
-  if (typeof navigator === 'undefined') return 'high';
-  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
-    || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent));
-  return recommendedQuality(mobile, navigator.hardwareConcurrency,
-    (navigator as Navigator & { deviceMemory?: number }).deviceMemory);
+  return initialQuality(typeof navigator === 'undefined' ? undefined : navigator, shortViewportSide());
 }
 
 /**
@@ -86,7 +81,7 @@ export class AdaptiveQuality {
   private frames = 0;
   private overloaded = false;
 
-  sample(ms: number, quality: GraphicsQuality, mobile: boolean): GraphicsQuality {
+  sample(ms: number, quality: GraphicsQuality, mobile: boolean, resolutionScale = 1): GraphicsQuality {
     if (quality === 'low' || !Number.isFinite(ms) || ms <= 0 || ms >= 1000) return quality;
     // Repeated sub-4 FPS frames on a weak GPU still signal overload. Cap the
     // contribution from a single hitch so it cannot consume a whole window.
@@ -97,7 +92,10 @@ export class AdaptiveQuality {
     }
     this.elapsed += ms;
     this.frames++;
-    if (ms > (mobile ? 28 : 21)) this.late++;
+    // A phone that can sustain a slower cadence at full resolution can stay
+    // on medium. At the detail floor, prioritise a sharp, responsive low tier.
+    const mobileBudget = resolutionScale <= MOBILE_DETAIL_SCALE ? 20 : 28;
+    if (ms > (mobile ? mobileBudget : 21)) this.late++;
     if (this.elapsed < 1500) return quality;
     const struggling = this.late >= this.frames * .35;
     const reduce = struggling && this.overloaded;

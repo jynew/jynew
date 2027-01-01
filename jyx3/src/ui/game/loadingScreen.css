@@ -40,6 +40,17 @@
   }
 }
 
+/* Fit exit animations inside the 140 ms curtain removal window. */
+.game-loading-screen.is-exiting .game-loading-stage :is(
+  .game-loading-veil, .game-loading-backdrop, .game-loading-poster-wrap,
+  .game-loading-scrim, .game-loading-bar-top, .game-loading-bar-bottom,
+  .game-loading-content, .game-loading-title-canvas, .game-loading-title-cue,
+  .game-loading-progress
+) {
+  animation-duration: 0.12s;
+  animation-delay: 0s;
+}
+
 /* Ambient blurred backdrop matching the full poster's color palette (fills margins gracefully) */
 .game-loading-backdrop {
   position: absolute;
@@ -694,24 +705,12 @@
   width: 100%;
   height: 100%;
   pointer-events: none;
-  will-change: transform, opacity, filter;
+  /* Keep the paper layer at its raster size when the first 3D frame appears. */
+  will-change: opacity;
 }
 
 .game-loading-screen.is-exiting .game-loading-title-canvas {
-  animation: game-loading-title-canvas-out 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.04s forwards;
-}
-
-@keyframes game-loading-title-canvas-out {
-  0% {
-    opacity: 1;
-    transform: scale(1);
-    filter: blur(0px);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.038);
-    filter: blur(6px);
-  }
+  animation: game-loading-fade-out 0.12s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .game-loading-title-art {

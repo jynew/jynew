@@ -940,7 +940,8 @@ export class EnvironmentRig {
         this.baseShadowHalfExtent * 1.85
       );
       const desired = Math.ceil(clamped / 4) * 4;
-      if (Math.abs(desired - this.shadowHalfExtent) >= 4 || shadow.camera.left !== -this.shadowHalfExtent) {
+      if (this.shadowHalfExtent < this.baseShadowHalfExtent || Math.abs(desired - this.shadowHalfExtent) >= 4 ||
+          shadow.camera.left !== -this.shadowHalfExtent || shadow.camera.bottom !== -this.shadowHalfExtent) {
         this.configureShadowFrustum(this.isWorldMapScene, desired);
       }
     }
@@ -974,6 +975,13 @@ export class EnvironmentRig {
     this.fillLight.target.position.copy(pos);
     this.fillLight.position.copy(pos).add(this.fillOffset);
     this.fillLight.target.updateMatrixWorld();
+  }
+
+  /** Warm a different light permutation without resizing live shadow maps or
+   * restarting weather, particles and ground effects. No render occurs here. */
+  public setShaderLightBudget(quality: GraphicsQuality): void {
+    this.sunLight.castShadow = GRAPHICS_PROFILES[quality].shadowSize > 0;
+    this.selectLocalLights(this.lightFocus, quality);
   }
 
   public setQuality(quality: GraphicsQuality): void {

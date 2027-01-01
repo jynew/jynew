@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { prepareTerrainCulling } from '../pipeline/WorldTerrain';
 import { locateFixtures, type SceneFixtures } from '../pipeline/Lanterns';
 import { drawTacticalTiles, makeTileBatch, tacticalMaterial } from './TacticalTiles';
 import {
@@ -11,8 +12,6 @@ import {
 import { battleSpeedFactor, clampBattleSpeed } from '../../core/battle/battleEngine';
 import {
   disposeObjectSubtree,
-  fetchSceneMeta,
-  loadSceneGlb,
   waitAnimationFrames,
   waitForPendingTextures,
 } from '../core/AssetCache';
@@ -48,6 +47,7 @@ import {
 import {
   applyNativeWuxiaMaterials,
   collectGroundFoliageMaterials,
+  separateInstancedMaterials,
   applySceneQuality,
   checkActorOccludedFromCamera,
   createGhostDepthMaterial,
@@ -63,7 +63,7 @@ import {
   terrainGrid,
   type TerrainHeightField,
 } from '../pipeline/TerrainGrid';
-import { upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
+import { loadSceneWithTerrain, upgradeTerrainMaterial } from '../pipeline/NativeTerrainSystem';
 import { finishCaveCutaway } from '../pipeline/CaveCutaway';
 import { addTerrainBorder } from '../pipeline/TerrainBorder';
 import { addLandscapeDetails } from '../pipeline/LandscapeDetails';
@@ -528,6 +528,7 @@ export class BattleStageRenderer {
       battleSessionKey?: string;
       battleId?: string;
       shadowOnlyNodePaths?: string[];
+      staticTerrainRange?: boolean;
       onLoading?: (loading: boolean, key?: string, name?: string) => void;
       onConfigureLighting?: (
         meta: Jyx2SceneMeta | null,
@@ -639,10 +640,7 @@ export class BattleStageRenderer {
     this.isLoadingAssets = true;
     opts.onLoading?.(true, reqKey ?? undefined, reqName);
     try {
-      const [gltf, meta] = await Promise.all([
-        loadSceneGlb(gltfUrl),
-        metaUrl ? fetchSceneMeta(metaUrl).catch(() => null) : Promise.resolve(null),
-      ]);
+      const { gltf, meta } = await loadSceneWithTerrain(gltfUrl, metaUrl);
       if (this.loadSeq !== seq) {
         disposeObjectSubtree(gltf.scene);
         return;
@@ -698,6 +696,8 @@ export class BattleStageRenderer {
       markShadowOnlySubtrees(bRoot, nodesByPath, opts.shadowOnlyNodePaths);
 
       applyNativeWuxiaMaterials(bRoot, {
+        sceneUrl: gltfUrl,
+        filterSurfaces: true,
         defaultShader: 'static',
         viewTarget: this.backdropMatAnims.viewTarget,
         cutoutWeight: this.backdropMatAnims.cutoutWeight,
@@ -770,13 +770,15 @@ export class BattleStageRenderer {
 
       this.terrainMeshes = terrainMeshes;
       const protectedNodes = collectProtectedNodes(bRoot, nodesByPath, [], gltf.animations);
+      const enableTerrainCulling = prepareTerrainCulling(bRoot, terrainMeshes, protectedNodes, opts.staticTerrainRange);
       for (const tm of terrainMeshes) protectedNodes.add(tm);
       this.backdropGroup.add(bRoot);
       this.fixtures = locateFixtures(bRoot);
       if (terrainMesh && terrainMeshes.length === 1) addTerrainBorder(bRoot, terrainMesh, this.backdropGroup);
       else if (!terrainMesh) finishCaveCutaway(bRoot);
       addLandscapeDetails(bRoot, this.backdropGroup, protectedNodes, terrainMesh, this.backdropMatAnims);
-      optimizeStaticSceneBatches(bRoot, protectedNodes, this.backdropGroup, 24);
+      optimizeStaticSceneBatches(bRoot, protectedNodes, this.backdropGroup, 24, true);
+      separateInstancedMaterials(this.backdropGroup);
       this.groundFoliageMaterials = collectGroundFoliageMaterials(this.backdropGroup);
       const baseBattleGrid =
         terrainMesh && terrainMeshes.length === 1 ? terrainGrid(terrainMesh) : null;
@@ -785,6 +787,7 @@ export class BattleStageRenderer {
         terrainMesh,
         baseTerrainGrid: baseBattleGrid,
       });
+      enableTerrainCulling?.();
       if (gltf.animations?.length) {
         const mixer = new THREE.AnimationMixer(bRoot);
         gltf.animations.forEach((clip, idx) => {

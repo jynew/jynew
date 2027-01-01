@@ -127,6 +127,8 @@ export class NavMeshPathfinder {
   private readonly obstacles: RuntimeNavObstacle[] = [];
   private readonly obstacleGrid = new Map<string, number[]>();
   private readonly obstacleCellSize = 4;
+  private nearestVisits?: Uint32Array;
+  private visitNumber = 0;
   private obstacleGridDirty = true;
   private dynamicObstacles: RuntimeNavObstacle[] = [];
   private characterObstacles: RuntimeNavObstacle[] = [];
@@ -140,10 +142,20 @@ export class NavMeshPathfinder {
   private hasManualBlockedCells = false;
 
   constructor(
-    nav: { vertices: number[]; indices: number[]; areas?: number[] } | null,
+    nav: { vertices: number[]; indices: number[]; areas?: number[] } | NavMeshPathfinder | null,
     cellSize = 8,
     obstacles?: Jyx2NavObstacleMeta[]
   ) {
+    // A return trip may reuse the immutable triangulation and stitched portals.
+    // Never inherit active doors, moving actors, floor callbacks or runtime edits.
+    if (nav instanceof NavMeshPathfinder) {
+      this.cellSize = nav.cellSize;
+      this.tris = nav.tris;
+      this.grid = nav.grid;
+      this.stitchedPortals = nav.stitchedPortals;
+      this.addStaticObstacles(nav.obstacles);
+      return;
+    }
     this.cellSize = cellSize;
     if (obstacles?.length) {
       for (const o of obstacles) {
@@ -155,19 +167,36 @@ export class NavMeshPathfinder {
     const v = nav.vertices;
     const idx = nav.indices;
     const areas = nav.areas;
-    const edgeOwners = new Map<
-      string,
-      {
-        triIdx: number;
-        p0: [number, number, number];
-        p1: [number, number, number];
-        shared: boolean;
-      }
-    >();
+    const edgeOwners = new Map<number | string, { triIdx: number; side: number; shared: boolean }>();
 
-    // Quantize vertices to 2cm grid so shared seams match robustly
-    const vertKey = (vx: number, vz: number) =>
-      `${Math.round(vx * 50)},${Math.round(vz * 50)}`;
+    // Preserve the 2 cm seam tolerance. Assign compact indices to the quantised
+    // XZ coordinates so the inner loop does not build strings for every edge.
+    const vertexIds = new Map<number | string, number>();
+    const vertKey = (vx: number, vz: number) => {
+      const x = Math.round(vx * 50), z = Math.round(vz * 50);
+      const key = Math.abs(x) < 2 ** 25 && Math.abs(z) < 2 ** 25
+        ? x * 2 ** 26 + z : `${x},${z}`;
+      const hit = vertexIds.get(key);
+      if (hit !== undefined) return hit;
+      const id = vertexIds.size;
+      vertexIds.set(key, id);
+      return id;
+    };
+    const numericEdges = Number.isSafeInteger(idx.length * idx.length);
+    const connect = (triIdx: number, side: number, u: number, w: number) => {
+      if (u === w) return;
+      const lo = Math.min(u, w), hi = Math.max(u, w);
+      const key = numericEdges ? lo * idx.length + hi : `${lo}|${hi}`;
+      const prev = edgeOwners.get(key);
+      if (!prev) {
+        edgeOwners.set(key, { triIdx, side, shared: false });
+      } else if (prev.triIdx !== triIdx) {
+        prev.shared = true;
+        const tri = this.tris[triIdx], prevTri = this.tris[prev.triIdx];
+        if (!tri.neighbors.includes(prev.triIdx)) tri.neighbors.push(prev.triIdx);
+        if (!prevTri.neighbors.includes(triIdx)) prevTri.neighbors.push(triIdx);
+      }
+    };
 
     for (let i = 0; i + 2 < idx.length; i += 3) {
       const i0 = idx[i] * 3;
@@ -217,24 +246,9 @@ export class NavMeshPathfinder {
       const ka = vertKey(ax, az);
       const kb = vertKey(bx, bz);
       const kc = vertKey(cx, cz);
-      const edges: Array<[string, string, [number, number, number], [number, number, number]]> = [
-        [ka, kb, [ax, ay, az], [bx, by, bz]],
-        [kb, kc, [bx, by, bz], [cx, cy, cz]],
-        [kc, ka, [cx, cy, cz], [ax, ay, az]],
-      ];
-      for (const [u, w, p0, p1] of edges) {
-        if (u === w) continue;
-        const ek = u < w ? `${u}|${w}` : `${w}|${u}`;
-        const prev = edgeOwners.get(ek);
-        if (prev === undefined) {
-          edgeOwners.set(ek, { triIdx, p0, p1, shared: false });
-        } else if (prev.triIdx !== triIdx) {
-          prev.shared = true;
-          if (!tri.neighbors.includes(prev.triIdx)) tri.neighbors.push(prev.triIdx);
-          const prevTri = this.tris[prev.triIdx];
-          if (!prevTri.neighbors.includes(triIdx)) prevTri.neighbors.push(triIdx);
-        }
-      }
+      connect(triIdx, 0, ka, kb);
+      connect(triIdx, 1, kb, kc);
+      connect(triIdx, 2, kc, ka);
     }
 
     // Stitch collinear T-junction boundary edges (e.g. Unity Recast tile seams at x=0)
@@ -254,21 +268,27 @@ export class NavMeshPathfinder {
     const edgeBuckets = new Map<string, number[]>();
     const edgeCellSize = Math.max(2, cellSize * 0.5);
 
-    for (const entry of edgeOwners.values()) {
-      if (entry.shared) continue;
-      const dx = entry.p1[0] - entry.p0[0];
-      const dz = entry.p1[2] - entry.p0[2];
+    for (const { triIdx, side, shared } of edgeOwners.values()) {
+      if (shared) continue;
+      const t = this.tris[triIdx];
+      // Only boundary edges need endpoint arrays for T-junction stitching.
+      const p0: [number, number, number] = side === 0 ? [t.ax, t.ay, t.az]
+        : side === 1 ? [t.bx, t.by, t.bz] : [t.cx, t.cy, t.cz];
+      const p1: [number, number, number] = side === 0 ? [t.bx, t.by, t.bz]
+        : side === 1 ? [t.cx, t.cy, t.cz] : [t.ax, t.ay, t.az];
+      const dx = p1[0] - p0[0];
+      const dz = p1[2] - p0[2];
       const len = Math.hypot(dx, dz);
       if (len < 0.05) continue;
       const bIdx = boundaryEdges.length;
-      const minX = Math.min(entry.p0[0], entry.p1[0]) - 0.06;
-      const maxX = Math.max(entry.p0[0], entry.p1[0]) + 0.06;
-      const minZ = Math.min(entry.p0[2], entry.p1[2]) - 0.06;
-      const maxZ = Math.max(entry.p0[2], entry.p1[2]) + 0.06;
+      const minX = Math.min(p0[0], p1[0]) - 0.06;
+      const maxX = Math.max(p0[0], p1[0]) + 0.06;
+      const minZ = Math.min(p0[2], p1[2]) - 0.06;
+      const maxZ = Math.max(p0[2], p1[2]) + 0.06;
       boundaryEdges.push({
-        triIdx: entry.triIdx,
-        p0: entry.p0,
-        p1: entry.p1,
+        triIdx,
+        p0,
+        p1,
         minX,
         maxX,
         minZ,
@@ -294,7 +314,6 @@ export class NavMeshPathfinder {
       }
     }
 
-    const checkedPairs = new Set<string>();
     for (const bucket of edgeBuckets.values()) {
       if (bucket.length < 2) continue;
       for (let i = 0; i < bucket.length; i++) {
@@ -302,8 +321,6 @@ export class NavMeshPathfinder {
         for (let j = i + 1; j < bucket.length; j++) {
           const eb = boundaryEdges[bucket[j]];
           if (ea.triIdx === eb.triIdx) continue;
-          const pairKey = ea.triIdx < eb.triIdx ? `${ea.triIdx}:${eb.triIdx}` : `${eb.triIdx}:${ea.triIdx}`;
-          if (checkedPairs.has(pairKey)) continue;
           if (ea.maxX < eb.minX || eb.maxX < ea.minX || ea.maxZ < eb.minZ || eb.maxZ < ea.minZ) {
             continue;
           }
@@ -331,7 +348,8 @@ export class NavMeshPathfinder {
           const midYB = eb.p0[1] + (eb.p1[1] - eb.p0[1]) * midFracB;
           if (Math.abs(midYA - midYB) > 0.45) continue;
 
-          checkedPairs.add(pairKey);
+          const pairKey = ea.triIdx < eb.triIdx ? `${ea.triIdx}:${eb.triIdx}` : `${eb.triIdx}:${ea.triIdx}`;
+          if (this.stitchedPortals.has(pairKey)) continue;
           const triA = this.tris[ea.triIdx];
           const triB = this.tris[eb.triIdx];
           if (!triA.neighbors.includes(eb.triIdx)) triA.neighbors.push(eb.triIdx);
@@ -757,23 +775,35 @@ export class NavMeshPathfinder {
     let bestX = x;
     let bestY = refY ?? 0;
     let bestZ = z;
-    const seen = new Set<number>();
+    // Many nearby tree probes visit the same overlapping cells. Reuse one
+    // visit stamp per triangle instead of allocating a large Set per probe.
+    const visits = this.nearestVisits ??= new Uint32Array(this.tris.length);
+    if (this.visitNumber === 0xffffffff) {
+      this.visitNumber = 0;
+      visits.fill(0);
+    }
+    const visit = ++this.visitNumber;
 
     for (let dx = -maxCellsRadius; dx <= maxCellsRadius; dx++) {
       for (let dz = -maxCellsRadius; dz <= maxCellsRadius; dz++) {
         const ids = this.grid.get(`${cgx + dx},${cgz + dz}`);
         if (!ids) continue;
         for (const ti of ids) {
-          if (seen.has(ti)) continue;
-          seen.add(ti);
+          if (visits[ti] === visit) continue;
+          visits[ti] = visit;
           const t = this.tris[ti];
           if (((1 << t.area) & areaMask) === 0) continue;
+          // A tree probe often shares a cell with hundreds of triangles.
+          // The padded XZ bounds give a lower bound even on stacked floors.
+          const gapX = Math.max(0, t.minX - x, x - t.maxX);
+          const gapZ = Math.max(0, t.minZ - z, z - t.maxZ);
+          if (gapX * gapX + gapZ * gapZ >= bestScore) continue;
           const cp = closestPointOnTriangleXZ(x, z, t);
           if (minY !== undefined && cp.y < minY) continue;
-          if (!ignoreObstacles && this.isBlockedByObstacle(cp.x, cp.z, cp.y)) continue;
           const dy = refY !== undefined ? Math.abs(cp.y - refY) : 0;
           const score = cp.distSq + dy * dy * 0.25;
           if (score < bestScore) {
+            if (!ignoreObstacles && this.isBlockedByObstacle(cp.x, cp.z, cp.y)) continue;
             bestScore = score;
             bestTri = ti;
             bestX = cp.x;

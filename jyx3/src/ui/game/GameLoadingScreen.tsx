@@ -39,7 +39,7 @@ interface LoadingDisplaySnapshot {
 
 type LoadingPhase = 'hidden' | 'visible' | 'exiting';
 
-const EXIT_DURATION_MS = 560;
+const EXIT_DURATION_MS = 140;
 
 export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
   visible,

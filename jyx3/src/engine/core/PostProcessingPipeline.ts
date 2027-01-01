@@ -6,6 +6,22 @@ import type { EngineCore } from './EngineCore';
 import { GRAPHICS_PROFILES } from './graphicsQuality';
 import type { GraphicsQuality } from './types';
 
+/**
+ * The parallel compiler may still be linking a fallback tier that was never
+ * drawn. ANGLE can query an already deleted program on a fast scene switch.
+ * Only wait for unfinished links, once before releasing scene materials.
+ */
+export function finishPendingShaderLinks(renderer: THREE.WebGLRenderer): void {
+  const gl = renderer.getContext();
+  const parallel = gl.getExtension('KHR_parallel_shader_compile');
+  if (!parallel || gl.isContextLost()) return;
+  for (const { program } of renderer.info.programs ?? []) {
+    if (program && gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR) === false) {
+      gl.getProgramParameter(program, gl.LINK_STATUS);
+    }
+  }
+}
+
 const vertexShader = /* glsl */ `
   varying vec2 vUv;
   void main() {

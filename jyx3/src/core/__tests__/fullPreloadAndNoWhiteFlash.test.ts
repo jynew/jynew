@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { getDefaultModLoadMode, readModLoadMode, writeModLoadMode } from '../../platform/modLoadMode';
+import { canPreloadScene, getDefaultModLoadMode, readModLoadMode, writeModLoadMode } from '../../platform/modLoadMode';
 import {
   planModAssets,
   planSceneMetaDependencies,
@@ -33,6 +33,25 @@ describe('Full preload default, cache completeness, and no white-flash regressio
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('preloads a possible destination only in full mode on a suitable connection', () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    expect(canPreloadScene()).toBe(true);
+    writeModLoadMode('stream');
+    expect(canPreloadScene()).toBe(false);
+    writeModLoadMode('full');
+    for (const connection of [
+      { saveData: true }, { type: 'cellular' },
+      { effectiveType: 'slow-2g' }, { effectiveType: '2g' }, { effectiveType: '3g' },
+    ]) {
+      vi.stubGlobal('navigator', { onLine: true, connection });
+      expect(canPreloadScene()).toBe(false);
+    }
+    vi.stubGlobal('navigator', { onLine: true, connection: { type: 'wifi', effectiveType: '4g' } });
+    expect(canPreloadScene()).toBe(true);
+    vi.stubGlobal('navigator', { onLine: false });
+    expect(canPreloadScene()).toBe(false);
   });
 
   it('defaults Web (both desktop and mobile) to full download mode', () => {

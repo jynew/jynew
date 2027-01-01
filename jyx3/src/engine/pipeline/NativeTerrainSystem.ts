@@ -7,7 +7,14 @@ import {
   sampleTerrainHeightDeltaFast,
 } from '../../core/editor/terrainBrush';
 import type { TerrainBounds, TerrainEditConfig } from '../../core/schema/modSchema';
-import { loadCachedTexture, retainSceneTextures } from '../core/AssetCache';
+import {
+  fetchSceneMeta,
+  loadCachedTexture,
+  loadSceneGlb,
+  releaseSceneTextures,
+  retainSceneTextures,
+  type SceneTextureFailure,
+} from '../core/AssetCache';
 import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
 import { updateRockFloor } from './RockFooting';
 import { terrainGrid } from './TerrainGrid';
@@ -17,7 +24,6 @@ import {
 } from '../wuxiaTextures';
 import {
   patchStylizedWuxiaLambert,
-  setDetailNormal,
   type NativeShaderUniformRef,
 } from './NativeMaterialSystem';
 
@@ -61,9 +67,59 @@ function worldRoad(scene: THREE.Object3D, protectedSet?: Set<THREE.Object3D>) {
   return road.material.map as THREE.Texture;
 }
 
-export interface TerrainTileImages {
-  color: THREE.Texture;
-  normal?: THREE.Texture;
+type TerrainTextureErrorHandler = (info: { url: string; resolvedUrl: string; reason: string }) => void;
+
+function loadTerrainMaps(
+  splat: Jyx2TerrainSplatMeta,
+  onTextureError?: TerrainTextureErrorHandler
+) {
+  if (!splat.splatUrls?.length || !splat.layers?.length) return;
+  const fallbackTile = splat.layers.find(l => l?.url)?.url;
+  if (!fallbackTile) return;
+  const controls = splat.splatUrls.slice(0, 2).map(url =>
+    loadCachedTexture(url, { isControlMap: true, onError: onTextureError })
+  );
+  const layers = splat.layers.slice(0, controls.length * 4);
+  const layerMaps = layers.map(l =>
+    loadCachedTexture(l?.url || fallbackTile, { repeat: true, onError: onTextureError })
+  );
+  return { controls, layers, layerMaps };
+}
+
+/** Decode control maps and tiles in parallel with the GLB and its shared
+ * buffers. Transfer their ownership even on cancellation, before disposal. */
+export async function loadSceneWithTerrain(gltfUrl: string, metaUrl?: string) {
+  const pending = new THREE.Group();
+  const textures: THREE.Texture[] = [];
+  const terrainTextureFailures: SceneTextureFailure[] = [];
+  let metaError: string | null = null;
+  const onTerrainError: TerrainTextureErrorHandler = (info) => {
+    terrainTextureFailures.push({ uri: info.url, url: info.resolvedUrl, reason: info.reason });
+  };
+  let active = true;
+  try {
+    const [gltf, meta] = await Promise.all([
+      loadSceneGlb(gltfUrl),
+      metaUrl ? fetchSceneMeta(metaUrl).then(data => {
+        if (active && data.terrainSplat && gltfUrl.startsWith('/assets/jyx2-3d/scenes/')) {
+          const maps = loadTerrainMaps(data.terrainSplat, onTerrainError);
+          if (maps) {
+            textures.push(...maps.controls, ...maps.layerMaps);
+            retainSceneTextures(pending, textures);
+          }
+        }
+        return data;
+      }).catch((err: unknown) => {
+        metaError = err instanceof Error ? err.message : String(err ?? 'Failed to fetch scene meta');
+        return null;
+      }) : null,
+    ]);
+    if (textures.length) retainSceneTextures(gltf.scene, textures);
+    return { gltf, meta, metaError, terrainTextureFailures };
+  } finally {
+    active = false;
+    releaseSceneTextures(pending);
+  }
 }
 
 /** Blend up to eight native tile layers with a world-space painted finish. */
@@ -73,35 +129,28 @@ export function upgradeTerrainMaterial(
   isWorldMap = false,
   scene?: THREE.Object3D,
   protectedSet?: Set<THREE.Object3D>,
-  detailTiles?: TerrainTileImages[],
+  onTextureError?: TerrainTextureErrorHandler,
 ): void {
-  if (!splat.splatUrls?.length || !splat.layers?.length) return;
-  const fallbackTile = splat.layers.find((l) => l && l.url)?.url;
-  if (!fallbackTile) return;
+  const maps = loadTerrainMaps(splat, onTextureError);
+  if (!maps) return;
+  const { controls, layers, layerMaps } = maps;
 
   // The exported meadow sets use this specific base layer. Other terrains
   // (including snow and custom layers) retain albedo-based classification.
   const meadow = !isWorldMap && !!splat.layers[0]?.url.includes('Tex_Ground_15_');
   const gate = !isWorldMap && scene ? gatePath(scene, terrainMesh, splat.layers) : undefined;
-  const controls = splat.splatUrls.slice(0, 2).map(url => loadCachedTexture(url, { isControlMap: true }));
-  const count = Math.min(controls.length * 4, splat.layers.length);
-  const layers = splat.layers.slice(0, count);
+  const count = layers.length;
   const road = isWorldMap && scene && layers[3]?.url.includes('SGT_Mud_2_') ?
     worldRoad(scene, protectedSet) : undefined;
   const sandPath = isWorldMap && !!scene && layers[0]?.url.includes('Tex_Ground_09_') &&
     layers[1]?.url.includes('SGT_Sand_3_');
-  const layerMaps = layers.map((l, i) => detailTiles?.[i]?.color ?? loadCachedTexture(l?.url || fallbackTile, { repeat: true }));
-  const normals = layers.flatMap((_, i) => {
-    const map = detailTiles?.[i]?.normal;
-    return map ? [{ map, i }] : [];
-  });
   const layerRepeats = layers.map(l => new THREE.Vector2(l?.repeatX || 12, l?.repeatY || 12));
   // Specialise for the actual layers. An unused alpha channel can be opaque
   // on RGB masks. It must neither darken the other layers nor bind a tile.
   const weights = layers.map((_, i) => `w${i < 4 ? 0 : 1}.${'rgba'[i % 4]}`);
   const samples = weights.map((w, i) => `texture2D(uLayer${i}, vMapUv * uRepeats[${i}]).rgb * ${w}`);
 
-  retainSceneTextures(terrainMesh, [...controls, ...layerMaps, ...normals.map(n => n.map)]);
+  retainSceneTextures(terrainMesh, [...controls, ...layerMaps]);
   const prevMat = terrainMesh.material as THREE.MeshStandardMaterial;
   const map = prevMat?.map ?? layerMaps[0];
   const mat = new THREE.MeshLambertMaterial({
@@ -110,11 +159,7 @@ export function upgradeTerrainMaterial(
     side: THREE.FrontSide,
   });
 
-  mat.userData.terrainTiles = normals.length ? [...layerMaps, ...normals.map(n => n.map)] : layerMaps;
-  if (normals.length) {
-    setDetailNormal(mat, normals[0].map);
-    mat.normalScale.set(.55, -.55);
-  }
+  mat.userData.terrainTiles = layerMaps;
   if (meadow) mat.userData.meadow = { control: controls[0], gate: gate?.axis };
   patchStylizedWuxiaLambert(mat, {
     surface: 'terrain',
@@ -126,7 +171,7 @@ export function upgradeTerrainMaterial(
   const baseCompile = mat.onBeforeCompile;
   const baseCacheKey = mat.customProgramCacheKey.bind(mat);
   mat.customProgramCacheKey = () =>
-    `jyx3:v7:terrain_splat_${count}_${normals.map(n => n.i).join()}_${isWorldMap}_${meadow}:${gate ? gate.grass + gate.layer : '-'}:${road ? 'road' : sandPath ? 'sand' : '-'}:${baseCacheKey()}`;
+    `jyx3:v7:terrain_splat_${count}_${isWorldMap}_${meadow}:${gate ? gate.grass + gate.layer : '-'}:${road ? 'road' : sandPath ? 'sand' : '-'}:${baseCacheKey()}`;
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile(shader, renderer);
     shader.uniforms.uSplat0 = { value: controls[0] };
@@ -134,24 +179,6 @@ export function upgradeTerrainMaterial(
     if (road) shader.uniforms.uRoad = { value: road };
     layerMaps.forEach((value, i) => { shader.uniforms[`uLayer${i}`] = { value }; });
     shader.uniforms.uRepeats = { value: layerRepeats };
-    if (mat.normalMap && normals.length) {
-      // Use the original blend weights and repeats. A layer with no supplied
-      // normal (e.g. dirt) contributes a flat tangent-space surface.
-      const declarations: string[] = [];
-      const gradients = normals.map(({ map, i }, j) => {
-        const name = j ? `uTerrainNormal${i}` : 'normalMap';
-        if (j) {
-          declarations.push(`uniform sampler2D ${name};`);
-          shader.uniforms[name] = { value: map };
-        }
-        return `(texture2D(${name}, vMapUv * uRepeats[${i}]).xy * 2. - 1.) * ${weights[i]}`;
-      });
-      shader.fragmentShader = declarations.join('\n') + '\n' + shader.fragmentShader.replace(
-        '#include <normal_fragment_maps>',
-        `vec2 slope = (${gradients.join(' + ')}) * normalScale / max(wSum, 0.001);
-         normal = normalize(tbn * vec3(slope, 1.));`
-      );
-    }
     if (gate) {
       shader.uniforms.uGate = { value: gate.axis };
       shader.uniforms.uOrigin = { value: new THREE.Vector3(gate.uv.x, gate.uv.y, gate.y) };

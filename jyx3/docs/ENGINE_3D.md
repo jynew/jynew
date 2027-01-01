@@ -8,7 +8,7 @@
 
 | Subsystem | Files | Responsibility |
 | :--- | :--- | :--- |
-| **Core & Caching** | `core/EngineCore.ts`, `core/AssetCache.ts`, `core/glbNodeIndex.ts`, `core/PostProcessingPipeline.ts`, `core/types.ts` | `WebGLRenderer`, `PerspectiveCamera`, PMREM IBL, **1920×1080 max render buffer cap** (`capPixelRatioToMaxResolution`) + adaptive **Dynamic Resolution Scaling (DRS)** (`0.76..1.0`); cached `GLTFLoader` (with `MeshoptDecoder`), `FBXLoader`, `OBJLoader`, `TGALoader`, `CubeTextureLoader` + active MOD asset URL resolver; Unity node-path indexer (`#node=<encodedPath>`); a single scene target with optional multisampled depth, reduced-resolution AO and sunlight, dual-scale bloom and a combined colour-grade / contact-shadow pass. |
+| **Core & Caching** | `core/EngineCore.ts`, `core/AssetCache.ts`, `core/glbNodeIndex.ts`, `core/PostProcessingPipeline.ts`, `core/types.ts` | `WebGLRenderer`, `PerspectiveCamera`, PMREM IBL, **1920×1080 max render buffer cap** (`capPixelRatioToMaxResolution`) + adaptive **Dynamic Resolution Scaling (DRS)** (device-specific limits); cached `GLTFLoader` (with `MeshoptDecoder`), `FBXLoader`, `OBJLoader`, `TGALoader`, `CubeTextureLoader` + active MOD asset URL resolver; Unity node-path indexer (`#node=<encodedPath>`); a single scene target with optional multisampled depth, reduced-resolution AO and sunlight, dual-scale bloom and a combined colour-grade / contact-shadow pass. |
 | **Scene Pipeline** | `pipeline/NativeSceneComposer.ts`, `pipeline/NativeMaterialSystem.ts`, `pipeline/NativeTerrainSystem.ts`, `pipeline/NativeWaterSystem.ts`, `pipeline/EnvironmentRig.ts`, `pipeline/WuxiaPrefabs.ts` | Loads real Unity-exported `.glb` + `.meta.json` or procedural theme scenes (`village`, `bamboo`, `manor`, `world`, `altar`, `snow`, `night_inn`); static batching; applies 15 `Jyx2ShaderKind` material profiles (`lightbeam`, `mktoon`, `additive`, `ghost`, `grass`, `leaf`, `billboard`, `water`, `character`, `bigmap_items`, `bigmap`, `scenesuf`, `static`, `terrain`, `standard`); 8-layer GPU terrain splatting + real-time editable terrain height/paint overlay + seamless terrain skirt; animated water + horizon ocean; lighting/skybox/fog (`EnvironmentRig`); procedural meshes (`WuxiaPrefabs`: characters, props, chests, beds, portals, steles, spawn/trigger markers). |
 | **Characters & Nav** | `character/CharacterController.ts`, `character/CharacterAnimator.ts`, `character/Jyx2MotionBank.ts`, `character/StoryMotion.ts`, `character/NavMeshPathfinder.ts`, `character/WeaponMountManager.ts` | Player movement, camera-relative input, walkable surface raycast snapping (`isWalkableSurfaceMesh` excluding foliage/water/proxies/outlines), world-map boat transitions; GLB/FBX skeletal animation playback + contact shadows + hit-flash uniforms; NavMesh triangle/area pathing (`NAV_AREA_NORMAL`, `NAV_AREA_WATER`, `NAV_AREA_SECRET`) with dynamic obstacle carving (`VacatedNavOpening`); bone-mounted JYX2 FBX weapons (`weapon-catalog.json` + Unity Euler→glTF quaternion alignment + root transform stripping). |
 | **Tactical Battle** | `battle/BattleStageRenderer.ts`, `battle/BattleMotion.ts`, `battle/BladeTrail.ts`, `battle/Jyx2VfxPlayer.ts`, `battle/MartialArtsVfxEngine.ts` | Renders dedicated battle arena GLB or scene battle grid, `block_{blue,red,green}` tile overlays, unit rigs/weapons, timed hit reactions & ghost-shadow trails; authentic 3D particle/flipbook/mesh VFX (`vfx-catalog.json`) with procedural `MartialArtsVfxEngine` fallback. |
@@ -52,9 +52,9 @@
 
 ## 4. 俯视场景的画质设置
 
-在「游戏设置 → 画面与声音」选择自动档或手动固定四档之一。手动偏好存在 `jyx3_graphics_quality`，独立于存档。没有手动偏好时，游戏按设备类型、逻辑核心数与浏览器报告的内存选择起始档。移动端最高以均衡起步，核心数或内存偏低时从流畅起步。探索和战斗共用设置，切档时保留地图、相机和动作进度。
+在「游戏设置 → 画面与声音」选择自动档或手动固定四档之一。手动偏好存在 `jyx3_graphics_quality`，独立于存档。没有手动偏好时，游戏按设备类型、逻辑核心数与浏览器报告的内存选择起始档。移动端最高以均衡起步，逻辑核心不超过 4、报告内存不超过 4 GB 或两项都未知时从流畅起步。桌面端若不超过 2 核或 2 GB，或同时不超过 4 核和 4 GB，也从流畅起步。WebGL 最大纹理边长不超过 4096 时自动选流畅。识别到基础款 AMD Radeon(TM) Graphics 或 Intel HD / UHD Graphics 时，自动档上限为均衡。识别到 SwiftShader 等纯软件渲染器时，自动流畅档进一步将 3D 画布上限设为 640×360，界面分辨率独立。探索和战斗共用设置，切档时保留地图、相机和动作进度。
 
-`src/engine/core/graphicsQuality.ts` 的 `AdaptiveQuality` 给动态分辨率预留调整时间。自动档预热 1.8 秒后按 1.5 秒窗口测量，连续两个窗口各有至少 35% 帧超过 21 ms（移动端 28 ms）时降一级，降档后预热 2.5 秒。忽略加载、后台、暂停与超过 250 ms 的停顿。自动降档只在当前会话生效，手动选档后停用。重新点选自动档可按设备重新评估。编辑器继续使用单独的预览画质。
+`src/engine/core/graphicsQuality.ts` 的 `AdaptiveQuality` 给动态分辨率预留调整时间。自动档预热 1.8 秒后按 1.5 秒窗口测量，连续两个窗口各有至少 35% 帧超过 21 ms（移动端通常为 28 ms，3D 边长降到初始值的 84% 或更低时为 20 ms）时降一级，降档后预热 2.5 秒。忽略加载、后台、暂停和至少 1 秒的停顿。介于 250 ms 和 1 秒之间的慢帧以 250 ms 计入时间窗口，避免一次卡顿占满整个窗口。自动降档只在当前会话生效，手动选档后停用。重新点选自动档可按设备重新评估。编辑器继续使用单独的预览画质。
 
 | 档位 | 3D 画布上限 | 阳光阴影边长 | 各向异性上限 | AO / 接触阴影采样 | 光束步数 | 局部点光源 | 环境粒子比例 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -63,6 +63,7 @@
 | 高清 | 1920×1080 | 2048 | 8 | 12 / 6 | 10 | 6 | 75% |
 | 极致 | 1920×1080 | 4096 | 16 | 20 / 12 | 18 | 10 | 100% |
 
+- 移动端的自动档在普通刷新模式下优先保留 84% 的渲染边长。最近 30 帧平均低于 36 FPS 时仍可逐级降至 60%，恢复到 45 FPS 以上一段时间后优先回升至 84%。手动画质、高刷新模式和纯软件渲染不受此保护影响。
 - 画布上限还受设备像素比、显卡最大纹理尺寸和动态分辨率影响。UI 独立绘制。高清、极致在支持的设备上使用至多 4 倍 MSAA 与半浮点辉光，颜色和深度格式必须同时支持所选采样数。
 - `EnvironmentRig` 从场景主题、导入灯光和地貌推断默认值。探索、战场和编辑器共用 [场景参数](MOD_SCHEMA.md#场景光照与后处理)。切图和复用战场模型都要替换整份覆盖值。仅调整参数时无需重建天空、点光源或模型。
 - `AmbientPass` 在均衡档以 1/3 边长、高清和极致以 1/2 边长计算屏幕空间 AO。光束和云影共享太阳投影与地表笔触噪声。合成时按深度加权，兼顾人物勾线和枝叶的细边。高清与极致档的泛光分别采集 1/4 和 1/8 边长的亮部，强度为零时跳过两次绘制。
@@ -86,10 +87,26 @@
 - `Costume.ts` 记录 21 套服装的腰带、侧挂和衣缘位置。仅对匹配 `inkProfiles` 的原版模型使用标定值。挂饰复用最近衣料顶点的骨骼和权重，随身体及其描边一起绘制。布纹和衣缘使用绑定姿态的局部坐标，动作播放时保持在衣料上。
 - 桌灯使用同一套模型数据。每间客栈合并所有灯体，再统一绘制灯晕。
 
-### 怡麟楼样板
+### 探索、大地图与战场渲染
 
-- 探索模式的 `scenes/sample/05_yilinlou.glb` 保留原有建筑、陈设、材质图案、布光、色调和相机。原始地形在烘焙后使用 `tileWorldTerrain` 分区，脚底检测只测试与射线相交的分区。
-- 静态父网格合批时用图层屏蔽自身绘制，保留子节点显示，克隆预制体时恢复原图层。离开场景前清空天气用的地面纹理绑定，避免过渡帧重新上传已释放的高度图。
+- 所有档位加载场景清单指定的同一份模型与原始贴图。切档会更新采样、阴影、粒子、描边和合成设置，无须重新进入地图。自动降档时保留已上传纹理的过滤状态，避免卡顿。新载入的贴图按当前档位初始化。
+- 标准场景与战场从场景文件路径识别原版材质。带有 `JYX_SCENE_PALETTE` 的着色器先合并贴图和材质底色，再判断金叶、绿叶及建筑色调。自定义材质和单独导入的模型保持各自的调色设置。
+- 高清和极致在场景不透明材质上复用原有颜色采样，使用相邻 Mipmap 的亮度差加强细节，保留原始透明度、颜色比例及洞窟遮罩。均衡及以上在已有合成通道内平滑边缘。流畅档跳过这两项处理。俯视镜头根据可见地面收紧阴影范围并对齐阴影像素，地平线或过宽视角保留原覆盖范围。镜头、太阳方向、光强及美术内容均由原场景控制。
+- 普通网格与实例网格混用同一标准不透明材质时，保留两份着色器状态，共用贴图和着色参数，避免在每一帧中反复切换实例化标志。标准实例组也共享独立的深度材质。已有的定制阴影、裁剪和镂空表面保留各自的深度通道。
+- 静态合批按空间区块、材质、几何、渲染层和顺序分组。带子节点的静态父网格只屏蔽自身绘制，保留其他子节点。克隆预制体时恢复原有图层。对于没有顶点位移的静态实例组，用包围盒复查球形包围体与镜头边缘的相交情况。只在本次颜色通道跳过整组不可见实例，绘制后恢复数量，保留投影和拾取。交互节点、绑定动画的节点、蒙皮、形变、阴影专用及透明网格不参与此项合批。编辑器继续保留可编辑层级。
+- `prepareTerrainCulling` 在高度场、边界与天气表面生成完成后启用。规则网格每 8×8 个单元连续存放，使用实际顶点计算可见范围，视锥跨区时才更新绘制索引。按可见区大小向后写入原有缓冲区，末尾放不下时从头写入，避开仍在绘制的区间。桌面集成 Radeon 在 D3D11 下会在镜头静止后出现索引更新停顿，因此对这类设备的规则网格保留静态索引，只调整首尾可见区之间的绘制范围。额外覆盖的部分由 GPU 裁剪。落脚和拾取使用完整曲面，维护原始三角形编号。共享几何、地形编辑、受保护节点、带自定义回调的表面以及已有世界地形分区不重复处理。离场前解除天气系统对高度图及地表材质的引用。
+- 探索和战场在加载遮罩内按可见节点预热实际离屏渲染通道。自动档额外编译可能用到的低档着色器，期间不改画布尺寸，不为每个档位重建渲染目标。离场前检查并行编译，仅等待仍在链接中的程序。战斗特效的 FBX 提供网格和形变数据，材质与贴图来自特效清单，不请求 FBX 内无效的本地贴图引用。加载器明确不支持的 FBX 版本复用原有平面回退，下载失败仍可重试。
+- 从战斗返回已缓存的地图时，`CameraRig.resumeExplore` 恢复探索视野和裁剪距离，`configureSceneLighting` 重新绑定地图灯光、天气和地形。保留进入战斗前的观察方向与缩放。
+- 探索中的 `playerPos` 继续按原精度更新。罗盘按整数坐标刷新，场景切换和复位时从当前状态读取落点。使用 `ui.getMainHudExtra` 或 `ui.getLoadingScreen` 的 MOD 仍能取得包含实时坐标的完整运行状态。
+
+### 地图加载、返回与内存控制
+
+- 进入游戏前，标题界面预载游戏视图模块。确定初始地图后，`GamePlayView` 在创建 WebGL 上下文前启动标准场景 GLB、元数据与公共动作库的请求。探索与战场并行加载场景及地表混合材质，探索场景组装期间不重复绘制未完成的世界。当前地图、玩家、导航与实际渲染通道就绪后才解除输入锁。标准遮罩随后用 140 ms 退场。默认标题图保留入场动画，退场时只淡出，避免首次显示 3D 场景时缩放整张背景。地图名保留淡出和位移，关闭过渡中的逐帧模糊。触屏摇杆的四段圆弧使用裁剪路径，避免首次绘制锥形渐变蒙版带来的停顿。
+- 完整加载模式下，玩家通过开局检查后，在取名和选择属性时可预读标准出生地图的 GLB、元数据与通用动作包。仅浏览标题、取消确认、编辑器试玩或跳过角色创建时不做这项预读。玩家在可通行的传送点停留 180 ms 后可预读目标 GLB 和元数据。预读不组装世界、不上传纹理。已保留的场景、带变体的目的地、非标准路径、浏览器报告的离线、省流量、蜂窝、2G 与 3G 连接均跳过此预读。
+- `SharedSceneResources` 在 GLTFLoader 内复用由内容哈希命名的标准网格和解码图像。每次请求单独设置纹理的采样与色彩空间。网格和图像分别使用最近最少使用缓存，移动端各为 6 和 12 MiB，桌面各为 24 和 48 MiB。一次加载失败不污染后续请求。角色和道具 GLTF 在贴图重试仍失败时允许本次使用临时模型，下次请求重新加载。并发请求仍共用一次解析，临时实例分别释放，已成功加载的贴图留到最后一个实例退出。
+- `SceneReturnCache` 最多保留上一张已完成的标准探索场景。编辑器、带地形编辑或自定义水面与植被层的场景不参加。匹配要求场景定义引用、运行时资源版本和画质全部相同。离场时检查层级并还原原始局部变换、可见性、图层、合批状态与动画。返回时按当前存档重建碰撞、交互、船、特效和人物状态，不保留上次的门和宝箱开关。
+- 预算只计算上一张地图的估算占用，包含节点、顶点与索引、纹理解码及 GPU 副本。移动端流畅档、内存未知或至多 4 GB 时为 48 MiB，其余移动端为 160 MiB。桌面流畅档或至多 4 GB 为 96 MiB，均衡 192 MiB，高清与极致 384 MiB。设备报告内存至多 2 GB 或使用软件渲染时不保留上一张地图。移动设备识别在画质选择、渲染器与资源缓存中使用相同规则，包括请求桌面网页的 iPad、鸿蒙设备和短边不超过 540 像素的小屏多点触控设备。若超限，先分离可恢复的独占纹理，再次超限则释放整个场景。纹理恢复失败会走普通加载流程。若初次进入时使用了缺图回退，离场就释放该图，下次进入时重试。当前场景、共享缓存和浏览器开销另计。
+- `SceneSurfaceCache` 只保留最近四张标准地图的 CPU 高度和遮挡数组，每次建立独立 GPU 纹理。大地图单独保留一份静态导航数据，动态障碍每次重新应用。验证时分别测量从进图请求到输入锁解除和到遮罩完全移除的时间，另测首次进入、相邻往返与跨地图返回。反复切图应检查碰撞、可见性、已开启宝箱、纹理完整性和 GPU 资源计数。
 
 ## 5. JYX2 动作与演出
 

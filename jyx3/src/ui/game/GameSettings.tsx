@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { platformAllowsOnlineEngineMods } from '../../core/runtime/enginePermissionPolicy';
+import { getActiveGameRenderer } from '../../platform/activeGameRenderer';
 import { getRuntimePlatform } from '../../platform/engineModTrust';
 import {
   BookOpen,
@@ -460,6 +461,8 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
   const [music, setMusic] = useState(() => Math.round(audioEngine.getBgmVolume() * 100));
   const [sfx, setSfx] = useState(() => Math.round(audioEngine.getSfxVolume() * 100));
   const [section, setSection] = useState(0);
+  const advice = getActiveGameRenderer()?.graphicsAdvice(graphicsQuality);
+  const recommended = advice?.recommended ?? deviceQuality();
   // Virtual-stick options only matter when touch input is (or may be) in use.
   const showStickOptions = prefs.scheme === 'touch' || (prefs.scheme === 'auto' && device === 'touch');
   return (
@@ -617,7 +620,7 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
                 aria-pressed={automaticGraphics}
                 onClick={() => setGraphicsQuality('auto')}
               >
-                {t('自动档 · {level}', { level: t(qualityLabels[automaticGraphics ? graphicsQuality : deviceQuality()][0]) })}
+                {t('自动档 · {level}', { level: t(qualityLabels[automaticGraphics ? graphicsQuality : recommended][0]) })}
               </button>
               {GRAPHICS_LEVELS.map((val) => (
                 <button
@@ -632,10 +635,10 @@ export function GameSettings({ onBack }: { onBack: () => void }) {
             </Row>
             <p className="config-help" aria-live="polite">
               {t('最高 {height}p，{desc}', {
-                height: GRAPHICS_PROFILES[graphicsQuality].height,
+                height: advice?.height ?? GRAPHICS_PROFILES[graphicsQuality].height,
                 desc: t(qualityLabels[graphicsQuality][1]),
               })}
-              <span>{t('本机建议 · {level}', { level: t(qualityLabels[deviceQuality()][0]) })}</span>
+              <span>{t('本机建议 · {level}', { level: t(qualityLabels[recommended][0]) })}</span>
             </p>
             <Row label={t('镜头视角')}>
               {(
