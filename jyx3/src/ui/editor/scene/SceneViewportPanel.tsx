@@ -709,9 +709,11 @@ export const SceneViewportPanel: React.FC<SceneViewportPanelProps> = ({
                     ? 'border-cyan-500/60 bg-cyan-950/85 text-cyan-200'
                     : lbl.kind === 'trigger'
                       ? 'border-purple-500/60 bg-purple-950/85 text-purple-200'
-                      : lbl.kind === 'prop'
-                        ? 'border-stone-500/60 bg-stone-900/85 text-stone-200'
-                        : 'border-emerald-500/60 bg-emerald-950/85 text-emerald-200';
+                      : lbl.kind === 'waypoint'
+                        ? 'border-sky-400/80 bg-sky-900/90 text-amber-200 font-mono'
+                        : lbl.kind === 'prop'
+                          ? 'border-stone-500/60 bg-stone-900/85 text-stone-200'
+                          : 'border-emerald-500/60 bg-emerald-950/85 text-emerald-200';
             return (
               <button
                 key={lbl.id}

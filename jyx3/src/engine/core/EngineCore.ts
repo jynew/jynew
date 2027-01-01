@@ -64,6 +64,18 @@ export function computeNextDrsScale(
   return currentScale;
 }
 
+export class WebGLInitError extends Error {
+  constructor(message: string, public readonly causeError?: unknown) {
+    super(message);
+    this.name = 'WebGLInitError';
+  }
+}
+
+export interface ShaderErrorDiagnostic {
+  summary: string;
+  materialName: string;
+}
+
 /**
  * Owns core WebGLRenderer, Scene, PerspectiveCamera, Clock, PMREMGenerator,
  * Adaptive DRS & viewport resizing. Kept thin so rendering passes live separately.
@@ -97,6 +109,8 @@ export class EngineCore {
   private contextLost = false;
   private contextLostListeners: Array<() => void> = [];
   private contextRestoredListeners: Array<() => void> = [];
+  private shaderErrorListeners: Array<(info: ShaderErrorDiagnostic) => void> = [];
+  private reportedShaderErrors = new Set<string>();
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private disposed = false;
 
@@ -114,11 +128,45 @@ export class EngineCore {
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
 
-    this.renderer = new THREE.WebGLRenderer({
-      // The scene target owns MSAA. The canvas receives one full-screen triangle.
-      antialias: false,
-      powerPreference: 'high-performance',
-    });
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        // The scene target owns MSAA. The canvas receives one full-screen triangle.
+        antialias: false,
+        powerPreference: 'high-performance',
+      });
+    } catch (primaryErr) {
+      try {
+        this.renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          powerPreference: 'default',
+          failIfMajorPerformanceCaveat: false,
+        });
+      } catch (fallbackErr) {
+        const msg = fallbackErr instanceof Error
+          ? fallbackErr.message
+          : primaryErr instanceof Error
+            ? primaryErr.message
+            : String(fallbackErr ?? primaryErr ?? 'WebGL unavailable');
+        throw new WebGLInitError(msg, fallbackErr);
+      }
+    }
+    this.renderer.debug.onShaderError = (gl, program, glVertexShader, glFragmentShader) => {
+      const programLog = gl.getProgramInfoLog(program)?.trim() || '';
+      const vertLog = gl.getShaderInfoLog(glVertexShader)?.trim() || '';
+      const fragLog = gl.getShaderInfoLog(glFragmentShader)?.trim() || '';
+      const snippet = (fragLog || vertLog || programLog).split(/\r?\n/).slice(0, 4).join(' | ');
+      const dedupeKey = snippet.slice(0, 180) || `gl_err_${gl.getError()}`;
+      if (this.reportedShaderErrors.has(dedupeKey)) return;
+      this.reportedShaderErrors.add(dedupeKey);
+      console.error(
+        `[JYX3 WebGL Shader Error] ${snippet}\nProgram: ${programLog}\nVertex: ${vertLog}\nFragment: ${fragLog}`
+      );
+      const info: ShaderErrorDiagnostic = {
+        summary: snippet || `WebGL shader link failed (gl.getError=${gl.getError()})`,
+        materialName: '',
+      };
+      for (const cb of this.shaderErrorListeners) cb(info);
+    };
     const initDpr = this.computeEffectivePixelRatio(w, h);
     this.renderer.setPixelRatio(initDpr);
     this.renderer.setSize(w, h, false);
@@ -140,7 +188,11 @@ export class EngineCore {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(50, w / h, 0.25, 2400);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.pmrem.compileEquirectangularShader();
+    try {
+      this.pmrem.compileEquirectangularShader();
+    } catch (err) {
+      console.warn('[EngineCore] PMREM equirectangular shader precompile skipped:', err);
+    }
 
     window.addEventListener('resize', this.scheduleResize);
     window.addEventListener('jyx3-native-resize', this.handleNativeResize);
@@ -329,6 +381,39 @@ export class EngineCore {
     return () => {
       this.contextRestoredListeners = this.contextRestoredListeners.filter((x) => x !== cb);
     };
+  }
+
+  public onShaderError(cb: (info: ShaderErrorDiagnostic) => void): () => void {
+    this.shaderErrorListeners.push(cb);
+    return () => {
+      this.shaderErrorListeners = this.shaderErrorListeners.filter((x) => x !== cb);
+    };
+  }
+
+  public getDiagnosticsSummary(): string {
+    const { renderer } = this;
+    const gl = renderer.getContext();
+    const isWebGL2 = renderer.capabilities.isWebGL2;
+    let unmaskedVendor = '';
+    let unmaskedRenderer = '';
+    try {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        unmaskedVendor = String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) ?? '');
+        unmaskedRenderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? '');
+      }
+    } catch {
+      // ignore restricted driver queries
+    }
+    const extFloat = renderer.extensions.has('EXT_color_buffer_float');
+    const extHalf = renderer.extensions.has('EXT_color_buffer_half_float');
+    const el = renderer.domElement;
+    return [
+      `GPU: ${unmaskedRenderer || 'unknown'}${unmaskedVendor ? ` (${unmaskedVendor})` : ''}`,
+      `WebGL: ${isWebGL2 ? '2.0' : '1.0'} | maxTex=${renderer.capabilities.maxTextureSize} | maxSamples=${renderer.capabilities.maxSamples}`,
+      `HDR: float=${extFloat ? '1' : '0'}, half=${extHalf ? '1' : '0'}`,
+      `Canvas: ${el.width}x${el.height} | Quality: ${this.quality} | ContextLost: ${this.contextLost ? 'yes' : 'no'}`,
+    ].join('\n');
   }
 
   private handleContextLost = (e: Event): void => {

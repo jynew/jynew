@@ -29,17 +29,15 @@ export function useTactics(renderer: RefObject<SceneRenderer | null>, onConsoleK
     query.addEventListener('change', sync);
     return () => query.removeEventListener('change', sync);
   }, []);
-  const {
-    battle,
-    battleUi,
-    battleLastSkillByUnit,
-    battleLastSkillByRole,
-    activeMod,
-    autoBattle,
-    modExtensionRuntime: hooks,
-    battleResultSummary,
-    battleInspectRequest,
-  } = useGameStore();
+  const battle = useGameStore((s) => s.battle);
+  const battleUi = useGameStore((s) => s.battleUi);
+  const battleLastSkillByUnit = useGameStore((s) => s.battleLastSkillByUnit);
+  const battleLastSkillByRole = useGameStore((s) => s.battleLastSkillByRole);
+  const activeMod = useGameStore((s) => s.activeMod);
+  const autoBattle = useGameStore((s) => s.autoBattle);
+  const hooks = useGameStore((s) => s.modExtensionRuntime);
+  const battleResultSummary = useGameStore((s) => s.battleResultSummary);
+  const battleInspectRequest = useGameStore((s) => s.battleInspectRequest);
   const unit = battle && getActiveUnit(battle);
   const manual = !!(
     battle &&

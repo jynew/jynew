@@ -3442,7 +3442,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               speakerId: npc.characterId,
               speakerName: npc.displayName ?? ch?.name ?? tr('江湖人士'),
               portraitId: ch?.portraitId ?? '0',
-              text: ch?.bio || tr('幸会，少侠！'),
+              text: ch?.defaultDialogue?.trim() || ch?.bio || tr('幸会，少侠！'),
               side: 'left',
               resolve,
             },

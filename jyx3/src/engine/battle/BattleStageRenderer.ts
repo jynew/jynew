@@ -12,8 +12,10 @@ import {
 import { battleSpeedFactor, clampBattleSpeed } from '../../core/battle/battleEngine';
 import {
   disposeObjectSubtree,
+  getGltfTextureReport,
   waitAnimationFrames,
   waitForPendingTextures,
+  type SceneTextureReport,
 } from '../core/AssetCache';
 import type {
   AnimatedCharacterHandle,
@@ -540,6 +542,8 @@ export class BattleStageRenderer {
         embeddedLights?: SceneLight[]
       ) => void;
       onWarmupShaders?: () => Promise<void> | void;
+      onError?: (err: unknown, url: string) => void;
+      onTextureIssue?: (report: SceneTextureReport, metaError: string | null, url: string) => void;
     } = {}
   ): Promise<void> {
     const reqKey =
@@ -640,10 +644,36 @@ export class BattleStageRenderer {
     this.isLoadingAssets = true;
     opts.onLoading?.(true, reqKey ?? undefined, reqName);
     try {
-      const { gltf, meta } = await loadSceneWithTerrain(gltfUrl, metaUrl);
+      const { gltf, meta, metaError, terrainTextureFailures } = await loadSceneWithTerrain(gltfUrl, metaUrl);
       if (this.loadSeq !== seq) {
         disposeObjectSubtree(gltf.scene);
         return;
+      }
+
+      const rawReport = getGltfTextureReport(gltf);
+      let battleTextureReport: SceneTextureReport | undefined =
+        rawReport || terrainTextureFailures.length > 0
+          ? {
+              total: rawReport?.total ?? 0,
+              failed: rawReport?.failed ?? 0,
+              terrainFailed: rawReport?.terrainFailed ?? 0,
+              failedSamples: [...(rawReport?.failedSamples ?? [])],
+            }
+          : undefined;
+      const seenTerrainErr = new Set<string>();
+      const recordTerrainFailure = (info: { url: string; resolvedUrl: string; reason: string }) => {
+        const key = info.url || info.resolvedUrl;
+        if (!key || seenTerrainErr.has(key)) return;
+        seenTerrainErr.add(key);
+        const rep = battleTextureReport ?? { total: 0, failed: 0, terrainFailed: 0, failedSamples: [] };
+        rep.terrainFailed++;
+        if (rep.failedSamples.length < 6) {
+          rep.failedSamples.push({ uri: info.url, url: info.resolvedUrl || info.url, reason: info.reason });
+        }
+        battleTextureReport = rep;
+      };
+      for (const f of terrainTextureFailures) {
+        recordTerrainFailure({ url: f.uri, resolvedUrl: f.url, reason: f.reason });
       }
 
       this.loadedSceneUrl = gltfUrl;
@@ -718,7 +748,7 @@ export class BattleStageRenderer {
         },
       });
       if (terrainMesh && terrainMeshes.length === 1 && meta?.terrainSplat) {
-        upgradeTerrainMaterial(terrainMesh, meta.terrainSplat);
+        upgradeTerrainMaterial(terrainMesh, meta.terrainSplat, false, undefined, undefined, recordTerrainFailure);
       }
 
       // 1:1 BattleboxDataset: keep real GLB world origin when using real battleCells;
@@ -836,12 +866,25 @@ export class BattleStageRenderer {
       if (this.loadSeq !== seq) return;
       await waitForPendingTextures(3500);
       if (this.loadSeq !== seq) return;
+      if (
+        battleTextureReport &&
+        (battleTextureReport.failed > 0 || battleTextureReport.terrainFailed > 0)
+      ) {
+        opts.onTextureIssue?.(battleTextureReport, metaError, gltfUrl);
+      } else if (metaError) {
+        opts.onTextureIssue?.(
+          { total: 0, failed: 0, terrainFailed: 0, failedSamples: [] },
+          metaError,
+          gltfUrl
+        );
+      }
       await opts.onWarmupShaders?.();
       if (this.loadSeq !== seq) return;
       await waitAnimationFrames(2);
     } catch (err) {
       if (this.loadSeq === seq) this.loadedSceneUrl = null;
       console.warn(`[BattleStageRenderer] Failed loading battle GLB ${gltfUrl}:`, err);
+      if (this.loadSeq === seq) opts.onError?.(err, gltfUrl);
     } finally {
       if (this.loadSeq === seq) {
         this.isLoadingAssets = false;

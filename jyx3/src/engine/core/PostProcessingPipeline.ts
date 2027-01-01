@@ -22,6 +22,32 @@ export function finishPendingShaderLinks(renderer: THREE.WebGLRenderer): void {
   }
 }
 
+/**
+ * Checks whether a render target's framebuffer is complete on the current WebGL context.
+ * Returns `{ ok: true, status: 0 }` on minimal mock contexts without `checkFramebufferStatus`
+ * so headless unit tests never trigger false fallbacks.
+ */
+export function verifyRenderTargetComplete(
+  renderer: THREE.WebGLRenderer,
+  target: THREE.WebGLRenderTarget
+): { ok: boolean; status: number } {
+  const gl = renderer.getContext() as Partial<WebGL2RenderingContext> | null | undefined;
+  if (!gl || typeof gl.checkFramebufferStatus !== 'function') {
+    return { ok: true, status: 0 };
+  }
+  const prev = renderer.getRenderTarget();
+  try {
+    renderer.setRenderTarget(target);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER ?? 0x8d40);
+    const complete = gl.FRAMEBUFFER_COMPLETE ?? 0x8cd5;
+    return { ok: status === complete, status };
+  } catch {
+    return { ok: false, status: -1 };
+  } finally {
+    renderer.setRenderTarget(prev);
+  }
+}
+
 const vertexShader = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -36,10 +62,17 @@ const extractLight = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D tScene;
   uniform vec2 uPixel;
+  vec3 sanitizeFinite(vec3 v) {
+    return vec3(
+      (v.r >= -65504. && v.r <= 65504.) ? v.r : 0.,
+      (v.g >= -65504. && v.g <= 65504.) ? v.g : 0.,
+      (v.b >= -65504. && v.b <= 65504.) ? v.b : 0.
+    );
+  }
   vec3 bright(vec2 offset) {
-    vec3 c = texture2D(tScene, vUv + offset * uPixel).rgb;
+    vec3 c = sanitizeFinite(texture2D(tScene, vUv + offset * uPixel).rgb);
     float peak = max(c.r, max(c.g, c.b));
-    return min(c, vec3(4.)) * smoothstep(0.68, 1.48, peak);
+    return min(max(c, vec3(0.)), vec3(4.)) * smoothstep(0.68, 1.48, peak);
   }
   void main() {
     gl_FragColor = vec4(0.25 * (bright(vec2(-1., -1.)) + bright(vec2(1., -1.))
@@ -118,9 +151,16 @@ const gradeScene = /* glsl */ `
       return (v * .12 + texture2D(tHalo, vUv).rgb * .56) * uBloom;
     }
   #endif
+  vec3 sanitizeFinite(vec3 v) {
+    return vec3(
+      (v.r >= -65504. && v.r <= 65504.) ? v.r : 0.,
+      (v.g >= -65504. && v.g <= 65504.) ? v.g : 0.,
+      (v.b >= -65504. && v.b <= 65504.) ? v.b : 0.
+    );
+  }
   void main() {
     vec4 surface = texture2D(tScene, vUv);
-    vec3 c = max(surface.rgb, vec3(0.));
+    vec3 c = max(sanitizeFinite(surface.rgb), vec3(0.));
     #if AO_SAMPLES > 0 || defined(EDGE_RESOLVE)
       vec3 e = texture2D(tScene, vUv + vec2(uPixel.x, 0.)).rgb;
       vec3 w = texture2D(tScene, vUv - vec2(uPixel.x, 0.)).rgb;
@@ -215,8 +255,12 @@ export class PostProcessingPipeline {
   private bloomStrength = 0.14;
   private edgeResolve = false;
   private sharpness = 0;
+  private directRender = false;
+  private inPostPass = false;
+  private fallbackListeners: Array<(reason: string) => void> = [];
   private readonly unsubResize: () => void;
   private readonly unsubContextRestored: () => void;
+  private readonly unsubShaderError: () => void;
 
   constructor(private readonly core: EngineCore, quality: GraphicsQuality = core.getQuality()) {
     this.setQuality(quality);
@@ -226,52 +270,146 @@ export class PostProcessingPipeline {
       this.quality = undefined;
       this.setQuality(q);
     });
+    this.unsubShaderError = core.onShaderError((info) => {
+      if (!this.inPostPass || this.directRender) return;
+      this.activateDirectRender(`Post-processing shader error: ${info.summary}`);
+    });
+  }
+
+  public onFallbackCallback(cb: (reason: string) => void): () => void {
+    this.fallbackListeners.push(cb);
+    return () => {
+      this.fallbackListeners = this.fallbackListeners.filter((x) => x !== cb);
+    };
+  }
+
+  public isDirectRenderFallback(): boolean {
+    return this.directRender;
+  }
+
+  public setDirectRenderFallback(enabled: boolean): void {
+    if (this.directRender === enabled) return;
+    this.directRender = enabled;
+    const { renderer } = this.core;
+    renderer.toneMapping = enabled ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    if (enabled) {
+      this.releaseTargets();
+    } else {
+      const q = this.quality ?? this.core.getQuality();
+      this.quality = undefined;
+      this.setQuality(q);
+    }
+  }
+
+  private activateDirectRender(reason: string): void {
+    if (this.directRender) return;
+    console.warn(`[PostProcessingPipeline] Falling back to direct render: ${reason}`);
+    this.directRender = true;
+    this.core.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.releaseTargets();
+    for (const cb of this.fallbackListeners) cb(reason);
   }
 
   public setQuality(quality: GraphicsQuality): void {
     if (quality === this.quality) return;
     this.quality = quality;
+    if (this.directRender) return;
     const { renderer } = this.core;
     const profile = GRAPHICS_PROFILES[quality];
-    const hdr = profile.bloom && (renderer.extensions.has('EXT_color_buffer_float')
-      || renderer.extensions.has('EXT_color_buffer_half_float'));
-    const type = hdr ? THREE.HalfFloatType : THREE.UnsignedByteType;
-    // MAX_SAMPLES describes the device, not each attachment format. Some
-    // mobile GPUs can render RGBA16F yet only multisample 8-bit targets.
-    let samples = Math.min(renderer.capabilities.maxSamples, profile.samples);
-    if (samples > 0) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      const supported = (format: number): Int32Array =>
-        gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) ?? new Int32Array();
-      const depth = supported(gl.DEPTH_COMPONENT24);
-      const color = supported(hdr ? gl.RGBA16F : gl.RGBA8);
-      samples = color.find(n => n <= samples && depth.includes(n)) ?? 0;
+    const hasFloatBuf = renderer.extensions.has('EXT_color_buffer_float');
+    const hasHalfBuf = renderer.extensions.has('EXT_color_buffer_half_float');
+    const wantsHdr = profile.bloom && (hasFloatBuf || hasHalfBuf);
+    let maxSamples = Math.min(renderer.capabilities.maxSamples, profile.samples);
+    if (maxSamples > 0) {
+      try {
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        if (typeof gl.getInternalformatParameter === 'function') {
+          const supported = (format: number): Int32Array =>
+            gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) ?? new Int32Array();
+          const depth = supported(gl.DEPTH_COMPONENT24);
+          // Avoid RGBA16F MSAA when only half-float is reported (some ANGLE drivers raise INVALID_ENUM).
+          const colorFmt = wantsHdr && hasFloatBuf ? gl.RGBA16F : gl.RGBA8;
+          const color = supported(colorFmt);
+          maxSamples = color.find(n => n <= maxSamples && depth.includes(n)) ?? 0;
+        }
+      } catch {
+        maxSamples = 0;
+      }
     }
-    // On mobile `medium`, skip the extra depth-texture resolve + SSAO pass to save GPU memory bandwidth.
-    const occlusionSamples =
+    const baseOcclusion =
       this.core.isMobile() && quality === 'medium' ? 0 : profile.occlusionSamples;
-    const depthTexture = occlusionSamples
-      ? new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) : null;
-    // Recreate attachments when switching formats/sample counts even at fixed size.
-    this.releaseTargets();
-    this.sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
-      type, samples,
-      depthTexture, resolveDepthBuffer: !!depthTexture,
-    });
-    this.sceneTarget.texture.userData.sceneLighting = true;
-    this.lightTarget = hdr ? new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false }) : null;
-    this.haloTarget = hdr ? new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false }) : null;
-    this.ambientTarget = depthTexture ? new THREE.WebGLRenderTarget(1, 1, {
-      depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
-    }) : null;
-    this.ambient.defines = { AO_SAMPLES: occlusionSamples, SHAFT_STEPS: profile.shaftSteps };
+    const attempts: Array<{ hdr: boolean; samples: number; occlusion: number }> = [
+      { hdr: wantsHdr, samples: wantsHdr && !hasFloatBuf ? 0 : maxSamples, occlusion: baseOcclusion },
+    ];
+    if (attempts[0].samples > 0) {
+      attempts.push({ hdr: wantsHdr, samples: 0, occlusion: baseOcclusion });
+    }
+    if (wantsHdr) {
+      attempts.push({ hdr: false, samples: 0, occlusion: baseOcclusion });
+    }
+    if (baseOcclusion > 0) {
+      attempts.push({ hdr: false, samples: 0, occlusion: 0 });
+    }
+
+    const { width, height } = renderer.domElement;
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+
+    let chosen: { hdr: boolean; samples: number; occlusion: number } | null = null;
+    let lastStatus = 0;
+    for (const cfg of attempts) {
+      this.releaseTargets();
+      const type = cfg.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType;
+      const depthTexture = cfg.occlusion
+        ? new THREE.DepthTexture(w, h, THREE.UnsignedIntType) : null;
+      this.sceneTarget = new THREE.WebGLRenderTarget(w, h, {
+        type, samples: cfg.samples,
+        depthTexture, resolveDepthBuffer: !!depthTexture,
+      });
+      this.sceneTarget.texture.userData.sceneLighting = true;
+      this.lightTarget = cfg.hdr ? new THREE.WebGLRenderTarget(Math.ceil(w / 4), Math.ceil(h / 4), { type, depthBuffer: false }) : null;
+      this.haloTarget = cfg.hdr ? new THREE.WebGLRenderTarget(Math.ceil(w / 8), Math.ceil(h / 8), { type, depthBuffer: false }) : null;
+      const downsample = quality === 'medium' ? 3 : 2;
+      this.ambientTarget = depthTexture ? new THREE.WebGLRenderTarget(Math.ceil(w / downsample), Math.ceil(h / downsample), {
+        depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      }) : null;
+
+      const targets = [this.sceneTarget, this.lightTarget, this.haloTarget, this.ambientTarget].filter(
+        (t): t is THREE.WebGLRenderTarget => Boolean(t)
+      );
+      let ok = true;
+      for (const t of targets) {
+        const res = verifyRenderTargetComplete(renderer, t);
+        if (!res.ok) {
+          lastStatus = res.status;
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        chosen = cfg;
+        break;
+      }
+    }
+
+    if (!chosen) {
+      this.activateDirectRender(`Incomplete framebuffer (status=0x${lastStatus.toString(16)})`);
+      return;
+    }
+
+    renderer.toneMapping = THREE.NoToneMapping;
+    this.ambient.defines = { AO_SAMPLES: chosen.occlusion, SHAFT_STEPS: chosen.occlusion ? profile.shaftSteps : 0 };
     this.ambient.needsUpdate = true;
-    this.grade.defines = { ...this.ambient.defines, CONTACT_SAMPLES: profile.contactSamples, ...(hdr ? { BLOOM: 1 } : {}) };
+    this.grade.defines = {
+      ...this.ambient.defines,
+      CONTACT_SAMPLES: chosen.occlusion ? profile.contactSamples : 0,
+      ...(chosen.hdr ? { BLOOM: 1 } : {}),
+    };
     this.setEdgeResolve(this.edgeResolve);
-    this.grade.uniforms.uSharpness.value = samples > 0 ? this.sharpness : 0;
+    this.grade.uniforms.uSharpness.value = chosen.samples > 0 ? this.sharpness : 0;
     this.grade.needsUpdate = true;
     this.grade.uniforms.tScene.value = this.sceneTarget.texture;
-    this.grade.uniforms.tDepth.value = depthTexture;
+    this.grade.uniforms.tDepth.value = this.sceneTarget.depthTexture;
     this.grade.uniforms.tLight.value = this.lightTarget?.texture ?? null;
     this.grade.uniforms.tHalo.value = this.haloTarget?.texture ?? null;
     this.grade.uniforms.tAmbient.value = this.ambientTarget?.texture ?? null;
@@ -288,7 +426,7 @@ export class PostProcessingPipeline {
   }
 
   public get samples(): number {
-    return this.sceneTarget.samples;
+    return this.directRender ? 0 : this.sceneTarget?.samples ?? 0;
   }
 
   public setAtmosphere(
@@ -310,7 +448,7 @@ export class PostProcessingPipeline {
     // Without MSAA (e.g. mobile medium quality), unsharp masking amplifies sub-pixel alpha-cutout
     // foliage shimmer; attenuate sharpening cleanly when samples === 0.
     this.sharpness = settings.sharpness;
-    u.uSharpness.value = this.sceneTarget.samples > 0 ? settings.sharpness : 0;
+    u.uSharpness.value = this.samples > 0 ? settings.sharpness : 0;
     u.uAir.value = settings.aerialPerspective;
     u.uAirTint.value.copy(airTint);
     u.uOcclusion.value = settings.ambientOcclusion;
@@ -323,6 +461,7 @@ export class PostProcessingPipeline {
   }
 
   private resize(): void {
+    if (this.directRender || !this.sceneTarget) return;
     const { width, height } = this.core.renderer.domElement;
     const w = Math.max(1, width);
     const h = Math.max(1, height);
@@ -351,7 +490,7 @@ export class PostProcessingPipeline {
       if (Array.isArray(mat) ? mat.some(m => m.visible) : mat?.visible) visit(obj);
     });
     try {
-      renderer.setRenderTarget(this.sceneTarget);
+      renderer.setRenderTarget(this.directRender ? null : this.sceneTarget);
       renderer.compile(drawList, camera, scene);
     } finally {
       renderer.setRenderTarget(previous);
@@ -360,44 +499,61 @@ export class PostProcessingPipeline {
 
   public render(): void {
     const { renderer, scene, camera } = this.core;
+    if (this.directRender || !this.sceneTarget) {
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+      return;
+    }
     renderer.setRenderTarget(this.sceneTarget);
     renderer.render(scene, camera);
     const u = this.grade.uniforms;
     u.uCamera.value.set(camera.near, camera.far, this.sceneTarget.height * camera.projectionMatrix.elements[5] * 0.5);
-    if (this.ambientTarget) {
-      const a = this.ambient.uniforms;
-      const sun = this.sun;
-      const shadow = sun?.castShadow && renderer.shadowMap.enabled ? sun.shadow : null;
-      if (shadow?.map) {
-        a.tSun.value = shadow.map.texture;
-        a.uViewToSun.value.multiplyMatrices(shadow.matrix, camera.matrixWorld);
-        a.uMapOrigin.value.set(shadow.matrix.elements[12], shadow.matrix.elements[13]);
-        a.uMapWidth.value = shadow.camera.right - shadow.camera.left;
+    this.inPostPass = true;
+    try {
+      if (this.ambientTarget) {
+        const a = this.ambient.uniforms;
+        const sun = this.sun;
+        const shadow = sun?.castShadow && renderer.shadowMap.enabled ? sun.shadow : null;
+        if (shadow?.map) {
+          a.tSun.value = shadow.map.texture;
+          a.uViewToSun.value.multiplyMatrices(shadow.matrix, camera.matrixWorld);
+          a.uMapOrigin.value.set(shadow.matrix.elements[12], shadow.matrix.elements[13]);
+          a.uMapWidth.value = shadow.camera.right - shadow.camera.left;
+        }
+        if (sun) {
+          const axis = camera.matrixWorldInverse.elements;
+          const p = sun.target.position;
+          u.uFocusDepth.value = Math.max(1, -(axis[2] * p.x + axis[6] * p.y + axis[10] * p.z + axis[14]));
+        }
+        a.uShaftLength.value = shadow?.map && (u.uShafts.value || u.uClouds.value) ? this.shaftLength : 0;
+        renderer.setRenderTarget(this.ambientTarget);
+        this.quad.material = this.ambient;
+        this.quad.render(renderer);
+        if (this.directRender) return;
       }
-      if (sun) {
-        const axis = camera.matrixWorldInverse.elements;
-        const p = sun.target.position;
-        u.uFocusDepth.value = Math.max(1, -(axis[2] * p.x + axis[6] * p.y + axis[10] * p.z + axis[14]));
+      const strength = this.bloomStrength;
+      if (this.lightTarget && this.haloTarget && strength > 0) {
+        renderer.setRenderTarget(this.lightTarget);
+        this.quad.material = this.extract;
+        this.quad.render(renderer);
+        if (this.directRender) return;
+        renderer.setRenderTarget(this.haloTarget);
+        this.quad.material = this.diffuse;
+        this.quad.render(renderer);
+        if (this.directRender) return;
       }
-      a.uShaftLength.value = shadow?.map && (u.uShafts.value || u.uClouds.value) ? this.shaftLength : 0;
-      renderer.setRenderTarget(this.ambientTarget);
-      this.quad.material = this.ambient;
+      u.uExposure.value = this.core.getExposure();
+      u.uBloom.value = strength;
+      renderer.setRenderTarget(null);
+      this.quad.material = this.grade;
       this.quad.render(renderer);
+    } finally {
+      this.inPostPass = false;
+      if (this.directRender) {
+        renderer.setRenderTarget(null);
+        renderer.render(scene, camera);
+      }
     }
-    const strength = this.bloomStrength;
-    if (this.lightTarget && this.haloTarget && strength > 0) {
-      renderer.setRenderTarget(this.lightTarget);
-      this.quad.material = this.extract;
-      this.quad.render(renderer);
-      renderer.setRenderTarget(this.haloTarget);
-      this.quad.material = this.diffuse;
-      this.quad.render(renderer);
-    }
-    u.uExposure.value = this.core.getExposure();
-    u.uBloom.value = strength;
-    renderer.setRenderTarget(null);
-    this.quad.material = this.grade;
-    this.quad.render(renderer);
   }
 
   private releaseTargets(): void {
@@ -411,6 +567,7 @@ export class PostProcessingPipeline {
   public dispose(): void {
     this.unsubResize();
     this.unsubContextRestored();
+    this.unsubShaderError();
     this.releaseTargets();
     this.ambient.dispose();
     this.diffuse.dispose();

@@ -6,6 +6,13 @@ import {
 import type { SceneWaterConfig, WalkableAreaConfig } from '../../core/schema/modSchema';
 import type { Jyx2NavObstacleMeta } from '../core/types';
 
+export interface NavQueryOptions {
+  /** Skip dynamic `characterObstacles` (used by NPCs so they don't self-block while respecting walls/props). */
+  ignoreCharacterObstacles?: boolean;
+  /** Skip a specific obstacle by its `nodePath` (e.g. a moving entity's own collider). */
+  excludeObstacleNodePath?: string;
+}
+
 export interface VacatedNavOpening {
   nodePath: string;
   center: [number, number, number];
@@ -564,9 +571,11 @@ export class NavMeshPathfinder {
     x: number,
     z: number,
     refY?: number,
-    inflateRadius = DEFAULT_AGENT_RADIUS
+    inflateRadius = DEFAULT_AGENT_RADIUS,
+    opts?: NavQueryOptions
   ): boolean {
     if (!o.active || !o.carve) return false;
+    if (opts?.excludeObstacleNodePath && o.nodePath === opts.excludeObstacleNodePath) return false;
     if (refY !== undefined) {
       const minY = o.center[1] - o.halfExtents[1] - 0.5;
       const maxY = o.center[1] + o.halfExtents[1] + 0.5;
@@ -593,10 +602,11 @@ export class NavMeshPathfinder {
     x: number,
     z: number,
     refY?: number,
-    inflateRadius = DEFAULT_AGENT_RADIUS
+    inflateRadius = DEFAULT_AGENT_RADIUS,
+    opts?: NavQueryOptions
   ): boolean {
     for (let i = 0; i < list.length; i++) {
-      if (this.checkSingleObstacle(list[i], x, z, refY, inflateRadius)) return true;
+      if (this.checkSingleObstacle(list[i], x, z, refY, inflateRadius, opts)) return true;
     }
     return false;
   }
@@ -605,11 +615,12 @@ export class NavMeshPathfinder {
     x: number,
     z: number,
     refY?: number,
-    inflateRadius = DEFAULT_AGENT_RADIUS
+    inflateRadius = DEFAULT_AGENT_RADIUS,
+    opts?: NavQueryOptions
   ): boolean {
     if (this.obstacles.length > 0) {
       if (this.obstacles.length <= 24) {
-        if (this.checkObstacleList(this.obstacles, x, z, refY, inflateRadius)) return true;
+        if (this.checkObstacleList(this.obstacles, x, z, refY, inflateRadius, opts)) return true;
       } else {
         this.rebuildObstacleGridIfNeeded();
         const cs = this.obstacleCellSize;
@@ -622,7 +633,7 @@ export class NavMeshPathfinder {
           const bucket = this.obstacleGrid.get(`${gx0},${gz0}`);
           if (bucket) {
             for (let i = 0; i < bucket.length; i++) {
-              if (this.checkSingleObstacle(this.obstacles[bucket[i]], x, z, refY, inflateRadius)) {
+              if (this.checkSingleObstacle(this.obstacles[bucket[i]], x, z, refY, inflateRadius, opts)) {
                 return true;
               }
             }
@@ -637,7 +648,7 @@ export class NavMeshPathfinder {
                 const idx = bucket[i];
                 if (seen.has(idx)) continue;
                 seen.add(idx);
-                if (this.checkSingleObstacle(this.obstacles[idx], x, z, refY, inflateRadius)) {
+                if (this.checkSingleObstacle(this.obstacles[idx], x, z, refY, inflateRadius, opts)) {
                   return true;
                 }
               }
@@ -648,13 +659,14 @@ export class NavMeshPathfinder {
     }
     if (
       this.dynamicObstacles.length > 0 &&
-      this.checkObstacleList(this.dynamicObstacles, x, z, refY, inflateRadius)
+      this.checkObstacleList(this.dynamicObstacles, x, z, refY, inflateRadius, opts)
     ) {
       return true;
     }
     if (
+      !opts?.ignoreCharacterObstacles &&
       this.characterObstacles.length > 0 &&
-      this.checkObstacleList(this.characterObstacles, x, z, refY, inflateRadius)
+      this.checkObstacleList(this.characterObstacles, x, z, refY, inflateRadius, opts)
     ) {
       return true;
     }
@@ -666,7 +678,8 @@ export class NavMeshPathfinder {
     z: number,
     refY?: number,
     areaMask = NAV_AREA_NORMAL,
-    ignoreObstacles = false
+    ignoreObstacles = false,
+    opts?: NavQueryOptions
   ): { inside: boolean; y: number; triIdx: number } {
     const manualOv = this.getManualCellOverride(x, z);
     if (manualOv === 'blocked') {
@@ -676,7 +689,7 @@ export class NavMeshPathfinder {
     if (manualOv !== 'walkable' && this.isBlockedByPaintedWater(x, z, areaMask)) {
       return { inside: false, y: refY ?? 0, triIdx: -1 };
     }
-    if (!ignoreObstacles && this.isBlockedByObstacle(x, z, refY)) {
+    if (!ignoreObstacles && this.isBlockedByObstacle(x, z, refY, DEFAULT_AGENT_RADIUS, opts)) {
       return { inside: false, y: refY ?? 0, triIdx: -1 };
     }
 
@@ -761,9 +774,10 @@ export class NavMeshPathfinder {
     maxCellsRadius = 4,
     areaMask = NAV_AREA_NORMAL,
     ignoreObstacles = false,
-    minY?: number
+    minY?: number,
+    opts?: NavQueryOptions
   ): { triIdx: number; point: THREE.Vector3 } | null {
-    const direct = this.sampleAt(x, z, refY, areaMask, ignoreObstacles);
+    const direct = this.sampleAt(x, z, refY, areaMask, ignoreObstacles, opts);
     if (direct.inside && (minY === undefined || direct.y >= minY)) {
       return { triIdx: direct.triIdx, point: new THREE.Vector3(x, direct.y, z) };
     }
@@ -803,7 +817,7 @@ export class NavMeshPathfinder {
           const dy = refY !== undefined ? Math.abs(cp.y - refY) : 0;
           const score = cp.distSq + dy * dy * 0.25;
           if (score < bestScore) {
-            if (!ignoreObstacles && this.isBlockedByObstacle(cp.x, cp.z, cp.y)) continue;
+            if (!ignoreObstacles && this.isBlockedByObstacle(cp.x, cp.z, cp.y, DEFAULT_AGENT_RADIUS, opts)) continue;
             bestScore = score;
             bestTri = ti;
             bestX = cp.x;
@@ -822,22 +836,23 @@ export class NavMeshPathfinder {
     pos: { x: number; y: number; z: number },
     maxDistance = 2.5,
     areaMask = NAV_AREA_NORMAL,
-    minY?: number
+    minY?: number,
+    opts?: NavQueryOptions
   ): { x: number; y: number; z: number; area: number } | null {
-    const direct = this.sampleAt(pos.x, pos.z, pos.y, areaMask);
+    const direct = this.sampleAt(pos.x, pos.z, pos.y, areaMask, false, opts);
     if (direct.inside && (minY === undefined || direct.y >= minY)) {
       const area = direct.triIdx >= 0 ? this.tris[direct.triIdx].area : 0;
       return { x: pos.x, y: direct.y, z: pos.z, area };
     }
     if (
       minY === undefined &&
-      (this.hasDynamicWalkableEdits() || this.isBlockedByObstacle(pos.x, pos.z, pos.y))
+      (this.hasDynamicWalkableEdits() || this.isBlockedByObstacle(pos.x, pos.z, pos.y, DEFAULT_AGENT_RADIUS, opts))
     ) {
-      const near = this.findNearestWalkablePoint(pos.x, pos.z, pos.y, maxDistance, areaMask);
+      const near = this.findNearestWalkablePoint(pos.x, pos.z, pos.y, maxDistance, areaMask, opts);
       if (near) return { x: near.x, y: near.y, z: near.z, area: 0 };
     }
     const maxR = Math.max(1, Math.ceil(maxDistance / this.cellSize) + 1);
-    const nearest = this.findNearestTriangle(pos.x, pos.z, pos.y, maxR, areaMask, false, minY);
+    const nearest = this.findNearestTriangle(pos.x, pos.z, pos.y, maxR, areaMask, false, minY, opts);
     if (!nearest) return null;
     if (this.getManualCellOverride(nearest.point.x, nearest.point.z) === 'blocked') return null;
     const dist = Math.hypot(nearest.point.x - pos.x, nearest.point.z - pos.z);
@@ -855,9 +870,10 @@ export class NavMeshPathfinder {
     z: number,
     refY: number,
     maxRadius: number,
-    areaMask: number
+    areaMask: number,
+    opts?: NavQueryOptions
   ): THREE.Vector3 | null {
-    const direct = this.sampleAt(x, z, refY, areaMask);
+    const direct = this.sampleAt(x, z, refY, areaMask, false, opts);
     if (direct.inside) return new THREE.Vector3(x, direct.y, z);
     const step = 0.35;
     const maxRings = Math.max(1, Math.ceil(maxRadius / step));
@@ -870,7 +886,7 @@ export class NavMeshPathfinder {
         const ang = (i / samples) * Math.PI * 2;
         const cx = x + Math.cos(ang) * r;
         const cz = z + Math.sin(ang) * r;
-        const h = this.sampleAt(cx, cz, refY, areaMask);
+        const h = this.sampleAt(cx, cz, refY, areaMask, false, opts);
         if (h.inside) {
           const d2 = (cx - x) ** 2 + (cz - z) ** 2;
           if (d2 < bestD2) {
@@ -891,7 +907,8 @@ export class NavMeshPathfinder {
     bx: number,
     bz: number,
     areaMask = NAV_AREA_NORMAL,
-    stepSize = 0.22
+    stepSize = 0.22,
+    opts?: NavQueryOptions
   ): { walkable: boolean; endY: number } {
     const dist = Math.hypot(bx - ax, bz - az);
     const steps = Math.max(1, Math.ceil(dist / stepSize));
@@ -900,7 +917,7 @@ export class NavMeshPathfinder {
       const t = i / steps;
       const sx = ax + (bx - ax) * t;
       const sz = az + (bz - az) * t;
-      const hit = this.sampleAt(sx, sz, curY, areaMask);
+      const hit = this.sampleAt(sx, sz, curY, areaMask, false, opts);
       if (!hit.inside || Math.abs(hit.y - curY) > 1.25) {
         return { walkable: false, endY: curY };
       }
@@ -916,9 +933,10 @@ export class NavMeshPathfinder {
     bx: number,
     bz: number,
     areaMask = NAV_AREA_NORMAL,
-    stepSize = 0.22
+    stepSize = 0.22,
+    opts?: NavQueryOptions
   ): boolean {
-    return this.traceSegment(ax, az, ay, bx, bz, areaMask, stepSize).walkable;
+    return this.traceSegment(ax, az, ay, bx, bz, areaMask, stepSize, opts).walkable;
   }
 
   /**
@@ -929,12 +947,13 @@ export class NavMeshPathfinder {
     curPos: { x: number; y: number; z: number },
     nextX: number,
     nextZ: number,
-    areaMask = NAV_AREA_NORMAL
+    areaMask = NAV_AREA_NORMAL,
+    opts?: NavQueryOptions
   ): { moved: boolean; x: number; y: number; z: number } {
     const dx = nextX - curPos.x;
     const dz = nextZ - curPos.z;
     const stepDist = Math.hypot(dx, dz);
-    const curHit = this.sampleAt(curPos.x, curPos.z, curPos.y, areaMask);
+    const curHit = this.sampleAt(curPos.x, curPos.z, curPos.y, areaMask, false, opts);
 
     if (stepDist < 1e-6) {
       return {
@@ -946,7 +965,7 @@ export class NavMeshPathfinder {
     }
 
     if (curHit.inside) {
-      const fullSeg = this.traceSegment(curPos.x, curPos.z, curHit.y, nextX, nextZ, areaMask);
+      const fullSeg = this.traceSegment(curPos.x, curPos.z, curHit.y, nextX, nextZ, areaMask, 0.22, opts);
       if (fullSeg.walkable) {
         return { moved: true, x: nextX, y: fullSeg.endY, z: nextZ };
       }
@@ -963,7 +982,9 @@ export class NavMeshPathfinder {
           curHit.y,
           curPos.x + dx * mid,
           curPos.z + dz * mid,
-          areaMask
+          areaMask,
+          0.22,
+          opts
         );
         if (probe.walkable) {
           lo = mid;
@@ -1063,7 +1084,7 @@ export class NavMeshPathfinder {
         for (const frac of [1.0, 0.5]) {
           const candX = baseX + bestLx * slideStep * frac;
           const candZ = baseZ + bestLz * slideStep * frac;
-          const seg = this.traceSegment(baseX, baseZ, baseY, candX, candZ, areaMask, 0.14);
+          const seg = this.traceSegment(baseX, baseZ, baseY, candX, candZ, areaMask, 0.14, opts);
           if (seg.walkable) {
             return { moved: true, x: candX, y: seg.endY, z: candZ };
           }
@@ -1076,7 +1097,7 @@ export class NavMeshPathfinder {
         for (const frac of [1.0, 0.5]) {
           const candX = baseX + d.cx * remDist * frac;
           const candZ = baseZ + d.cz * remDist * frac;
-          const seg = this.traceSegment(baseX, baseZ, baseY, candX, candZ, areaMask);
+          const seg = this.traceSegment(baseX, baseZ, baseY, candX, candZ, areaMask, 0.22, opts);
           if (seg.walkable) {
             if (d.align >= 0.2) {
               return { moved: true, x: candX, y: seg.endY, z: candZ };
@@ -1102,17 +1123,17 @@ export class NavMeshPathfinder {
     // Off-mesh recovery: only permit stepping strictly closer to nearest walkable point
     const nearest = this.hasDynamicWalkableEdits()
       ? (() => {
-          const pt = this.findNearestWalkablePoint(curPos.x, curPos.z, curPos.y, 12, areaMask);
+          const pt = this.findNearestWalkablePoint(curPos.x, curPos.z, curPos.y, 12, areaMask, opts);
           return pt ? { point: pt } : null;
         })()
-      : this.findNearestTriangle(curPos.x, curPos.z, curPos.y, 4, areaMask);
+      : this.findNearestTriangle(curPos.x, curPos.z, curPos.y, 4, areaMask, false, undefined, opts);
     if (!nearest) {
       return { moved: false, x: curPos.x, y: curPos.y, z: curPos.z };
     }
     const curD2 = (curPos.x - nearest.point.x) ** 2 + (curPos.z - nearest.point.z) ** 2;
     const nextD2 = (nextX - nearest.point.x) ** 2 + (nextZ - nearest.point.z) ** 2;
     if (nextD2 < curD2) {
-      const recovered = this.sampleAt(nextX, nextZ, nearest.point.y, areaMask);
+      const recovered = this.sampleAt(nextX, nextZ, nearest.point.y, areaMask, false, opts);
       return {
         moved: true,
         x: nextX,
@@ -1129,13 +1150,22 @@ export class NavMeshPathfinder {
     ay: number,
     bx: number,
     bz: number,
-    by: number
+    by: number,
+    opts?: NavQueryOptions
   ): boolean {
     const dist = Math.hypot(bx - ax, bz - az);
-    const steps = Math.max(1, Math.min(32, Math.ceil(dist / 0.25)));
+    const steps = Math.max(1, Math.min(48, Math.ceil(dist / 0.25)));
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
-      if (this.isBlockedByObstacle(ax + (bx - ax) * t, az + (bz - az) * t, ay + (by - ay) * t)) {
+      if (
+        this.isBlockedByObstacle(
+          ax + (bx - ax) * t,
+          az + (bz - az) * t,
+          ay + (by - ay) * t,
+          DEFAULT_AGENT_RADIUS,
+          opts
+        )
+      ) {
         return false;
       }
     }
@@ -1174,44 +1204,196 @@ export class NavMeshPathfinder {
     return this.stitchedPortals.get(pairKey) ?? null;
   }
 
-  private hasSharedPortalClearance(aIdx: number, bIdx: number): boolean {
+  private findOppositeVertex(
+    triIdx: number,
+    p0: [number, number, number],
+    p1: [number, number, number]
+  ): [number, number, number] {
+    const t = this.tris[triIdx];
+    const verts: Array<[number, number, number]> = [
+      [t.ax, t.ay, t.az],
+      [t.bx, t.by, t.bz],
+      [t.cx, t.cy, t.cz],
+    ];
+    let best = verts[0];
+    let bestDist = -1;
+    const ex = p1[0] - p0[0];
+    const ez = p1[2] - p0[2];
+    const eLen = Math.hypot(ex, ez) || 1;
+    for (const v of verts) {
+      const areaDist = Math.abs((v[0] - p0[0]) * ez - (v[2] - p0[2]) * ex) / eLen;
+      if (areaDist > bestDist) {
+        bestDist = areaDist;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Dense portal clearance sampling that never skips obstacle checks when a triangle centroid
+   * sits inside an obstacle (prevents false-positive leaks through perimeter air walls and
+   * false-negative disconnects across wide triangles partially touched by an NPC capsule).
+   */
+  private sampleClearPortalPoints(
+    aIdx: number,
+    bIdx: number,
+    opts?: NavQueryOptions
+  ): THREE.Vector3[] {
     const a = this.tris[aIdx];
     const b = this.tris[bIdx];
-    const aCentBlocked = this.isBlockedByObstacle(a.centX, a.centZ, a.centY);
-    const bCentBlocked = this.isBlockedByObstacle(b.centX, b.centZ, b.centY);
     const portal = this.getPortalSegment(aIdx, bIdx);
     if (!portal) {
       const mx = (a.centX + b.centX) * 0.5;
       const my = (a.centY + b.centY) * 0.5;
       const mz = (a.centZ + b.centZ) * 0.5;
-      if (this.isBlockedByObstacle(mx, mz, my)) return false;
-      if (!aCentBlocked && !bCentBlocked) {
-        return this.isSegmentClearOfObstacles(a.centX, a.centZ, a.centY, b.centX, b.centZ, b.centY);
-      }
-      return true;
+      if (this.isBlockedByObstacle(mx, mz, my, DEFAULT_AGENT_RADIUS, opts)) return [];
+      if (!this.isSegmentClearOfObstacles(a.centX, a.centZ, a.centY, mx, mz, my, opts)) return [];
+      if (!this.isSegmentClearOfObstacles(mx, mz, my, b.centX, b.centZ, b.centY, opts)) return [];
+      return [new THREE.Vector3(mx, my, mz)];
     }
     const [p0, p1] = portal;
-    for (const t of [0.25, 0.5, 0.75]) {
-      const px = p0[0] + (p1[0] - p0[0]) * t;
-      const py = p0[1] + (p1[1] - p0[1]) * t;
-      const pz = p0[2] + (p1[2] - p0[2]) * t;
-      if (this.isBlockedByObstacle(px, pz, py)) continue;
-      if (!aCentBlocked && !this.isSegmentClearOfObstacles(a.centX, a.centZ, a.centY, px, pz, py)) {
-        continue;
+    const edgeLen = Math.hypot(p1[0] - p0[0], p1[2] - p0[2]);
+    const sampleCount = Math.min(15, Math.max(3, Math.ceil(edgeLen / 0.75)));
+    const oppA = this.findOppositeVertex(aIdx, p0, p1);
+    const oppB = this.findOppositeVertex(bIdx, p0, p1);
+    const out: THREE.Vector3[] = [];
+    for (let k = 0; k < sampleCount; k++) {
+      const frac = (k + 0.5) / sampleCount;
+      const px = p0[0] + (p1[0] - p0[0]) * frac;
+      const py = p0[1] + (p1[1] - p0[1]) * frac;
+      const pz = p0[2] + (p1[2] - p0[2]) * frac;
+      if (this.isBlockedByObstacle(px, pz, py, DEFAULT_AGENT_RADIUS, opts)) continue;
+
+      const daX = oppA[0] - px;
+      const daZ = oppA[2] - pz;
+      const daLen = Math.hypot(daX, daZ);
+      if (daLen > 0.02) {
+        const stepA = Math.min(0.35, daLen * 0.45);
+        const ax = px + (daX / daLen) * stepA;
+        const az = pz + (daZ / daLen) * stepA;
+        const ay = py + (oppA[1] - py) * (stepA / daLen);
+        if (this.isBlockedByObstacle(ax, az, ay, DEFAULT_AGENT_RADIUS, opts)) continue;
+        if (!this.isSegmentClearOfObstacles(ax, az, ay, px, pz, py, opts)) continue;
       }
-      if (!bCentBlocked && !this.isSegmentClearOfObstacles(px, pz, py, b.centX, b.centZ, b.centY)) {
-        continue;
+
+      const dbX = oppB[0] - px;
+      const dbZ = oppB[2] - pz;
+      const dbLen = Math.hypot(dbX, dbZ);
+      if (dbLen > 0.02) {
+        const stepB = Math.min(0.35, dbLen * 0.45);
+        const bx = px + (dbX / dbLen) * stepB;
+        const bz = pz + (dbZ / dbLen) * stepB;
+        const by = py + (oppB[1] - py) * (stepB / dbLen);
+        if (this.isBlockedByObstacle(bx, bz, by, DEFAULT_AGENT_RADIUS, opts)) continue;
+        if (!this.isSegmentClearOfObstacles(px, pz, py, bx, bz, by, opts)) continue;
       }
-      return true;
+      out.push(new THREE.Vector3(px, py, pz));
     }
-    return false;
+    return out;
+  }
+
+  private pickPortalCrossing(
+    aIdx: number,
+    bIdx: number,
+    entryPt: THREE.Vector3,
+    endPt: THREE.Vector3,
+    opts?: NavQueryOptions,
+    hasActiveObstacles = true
+  ): { crossPt: THREE.Vector3; viaPt: THREE.Vector3 | null } | null {
+    const portalPts = hasActiveObstacles ? this.sampleClearPortalPoints(aIdx, bIdx, opts) : [];
+    if (!hasActiveObstacles) {
+      const portal = this.getPortalSegment(aIdx, bIdx);
+      if (!portal) {
+        const a = this.tris[aIdx];
+        const b = this.tris[bIdx];
+        return {
+          crossPt: new THREE.Vector3(
+            (a.centX + b.centX) * 0.5,
+            (a.centY + b.centY) * 0.5,
+            (a.centZ + b.centZ) * 0.5
+          ),
+          viaPt: null,
+        };
+      }
+      const [p0, p1] = portal;
+      return {
+        crossPt: new THREE.Vector3(
+          (p0[0] + p1[0]) * 0.5,
+          (p0[1] + p1[1]) * 0.5,
+          (p0[2] + p1[2]) * 0.5
+        ),
+        viaPt: null,
+      };
+    }
+    if (portalPts.length === 0) return null;
+
+    let bestPt: THREE.Vector3 | null = null;
+    let bestScore = Infinity;
+    for (const s of portalPts) {
+      if (!this.isSegmentClearOfObstacles(entryPt.x, entryPt.z, entryPt.y, s.x, s.z, s.y, opts)) {
+        continue;
+      }
+      const score =
+        Math.hypot(s.x - entryPt.x, s.z - entryPt.z) +
+        Math.hypot(endPt.x - s.x, endPt.z - s.z) * 0.25;
+      if (score < bestScore) {
+        bestScore = score;
+        bestPt = s;
+      }
+    }
+    if (bestPt) return { crossPt: bestPt, viaPt: null };
+
+    // Single capsule/prop may sit inside a large triangle directly between entryPt and portal.
+    // Try routing around it via an inset corner of triangle `aIdx`.
+    const t = this.tris[aIdx];
+    const corners: Array<[number, number, number]> = [
+      [t.ax, t.ay, t.az],
+      [t.bx, t.by, t.bz],
+      [t.cx, t.cy, t.cz],
+    ];
+    let bestVia: THREE.Vector3 | null = null;
+    let bestViaPt: THREE.Vector3 | null = null;
+    let bestViaScore = Infinity;
+    for (const v of corners) {
+      const dcx = t.centX - v[0];
+      const dcz = t.centZ - v[2];
+      const dLen = Math.hypot(dcx, dcz);
+      const frac = dLen > 0.05 ? Math.min(0.45, 0.38 / dLen) : 0;
+      const cx = v[0] + dcx * frac;
+      const cy = v[1] + (t.centY - v[1]) * frac;
+      const cz = v[2] + dcz * frac;
+      if (this.isBlockedByObstacle(cx, cz, cy, DEFAULT_AGENT_RADIUS, opts)) continue;
+      if (!this.isSegmentClearOfObstacles(entryPt.x, entryPt.z, entryPt.y, cx, cz, cy, opts)) {
+        continue;
+      }
+      for (const s of portalPts) {
+        if (!this.isSegmentClearOfObstacles(cx, cz, cy, s.x, s.z, s.y, opts)) continue;
+        const score =
+          Math.hypot(cx - entryPt.x, cz - entryPt.z) +
+          Math.hypot(s.x - cx, s.z - cz) +
+          Math.hypot(endPt.x - s.x, endPt.z - s.z) * 0.25;
+        if (score < bestViaScore) {
+          bestViaScore = score;
+          bestVia = new THREE.Vector3(cx, cy, cz);
+          bestViaPt = s;
+        }
+      }
+    }
+    if (bestVia && bestViaPt) return { crossPt: bestViaPt, viaPt: bestVia };
+    return null;
   }
 
   /**
    * Line-of-sight walkability test across navmesh triangles & obstacles.
    */
-  public hasLineOfSight(a: THREE.Vector3, b: THREE.Vector3, areaMask = NAV_AREA_NORMAL): boolean {
-    return this.isSegmentWalkable(a.x, a.z, a.y, b.x, b.z, areaMask, 0.22);
+  public hasLineOfSight(
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    areaMask = NAV_AREA_NORMAL,
+    opts?: NavQueryOptions
+  ): boolean {
+    return this.isSegmentWalkable(a.x, a.z, a.y, b.x, b.z, areaMask, 0.22, opts);
   }
 
   /**
@@ -1220,9 +1402,10 @@ export class NavMeshPathfinder {
   private maxWalkablePointAlongRay(
     start: THREE.Vector3,
     goal: THREE.Vector3,
-    areaMask: number
+    areaMask: number,
+    opts?: NavQueryOptions
   ): THREE.Vector3 | null {
-    const startHit = this.sampleAt(start.x, start.z, start.y, areaMask);
+    const startHit = this.sampleAt(start.x, start.z, start.y, areaMask, false, opts);
     if (!startHit.inside) return null;
     const dx = goal.x - start.x;
     const dz = goal.z - start.z;
@@ -1236,7 +1419,7 @@ export class NavMeshPathfinder {
       const t = i / samples;
       const sx = start.x + dx * t;
       const sz = start.z + dz * t;
-      const hit = this.sampleAt(sx, sz, bestY, areaMask);
+      const hit = this.sampleAt(sx, sz, bestY, areaMask, false, opts);
       if (!hit.inside || Math.abs(hit.y - bestY) > 1.25) break;
       bestT = t;
       bestY = hit.y;
@@ -1253,12 +1436,13 @@ export class NavMeshPathfinder {
     start: THREE.Vector3,
     goal: THREE.Vector3,
     maxExpansions: number,
-    areaMask: number
+    areaMask: number,
+    opts?: NavQueryOptions
   ): THREE.Vector3[] {
-    const startPt = this.findNearestWalkablePoint(start.x, start.z, start.y, 8, areaMask);
-    const goalPt = this.findNearestWalkablePoint(goal.x, goal.z, goal.y, 12, areaMask);
+    const startPt = this.findNearestWalkablePoint(start.x, start.z, start.y, 8, areaMask, opts);
+    const goalPt = this.findNearestWalkablePoint(goal.x, goal.z, goal.y, 12, areaMask, opts);
     if (!startPt || !goalPt) return [];
-    if (this.hasLineOfSight(startPt, goalPt, areaMask)) {
+    if (this.hasLineOfSight(startPt, goalPt, areaMask, opts)) {
       return [goalPt];
     }
 
@@ -1330,7 +1514,7 @@ export class NavMeshPathfinder {
       const k = keyOf(cx, cz);
       const cached = sampleCache.get(k);
       if (cached) return cached;
-      const hit = this.sampleAt(cx * step, cz * step, refY, areaMask);
+      const hit = this.sampleAt(cx * step, cz * step, refY, areaMask, false, opts);
       const val = { inside: hit.inside, y: hit.y };
       sampleCache.set(k, val);
       return val;
@@ -1344,7 +1528,7 @@ export class NavMeshPathfinder {
 
       if (curKey === goalKey || (Math.abs(cx - gx) <= 1 && Math.abs(cz - gz) <= 1)) {
         const curP = nodePos.get(curKey)!;
-        if (this.hasLineOfSight(curP, goalPt, areaMask)) {
+        if (this.hasLineOfSight(curP, goalPt, areaMask, opts)) {
           reachedKey = curKey;
           break;
         }
@@ -1392,11 +1576,11 @@ export class NavMeshPathfinder {
     }
     raw.reverse();
     const lastPt = raw.length > 0 ? raw[raw.length - 1] : startPt;
-    if (this.hasLineOfSight(lastPt, goalPt, areaMask)) {
+    if (this.hasLineOfSight(lastPt, goalPt, areaMask, opts)) {
       raw.push(goalPt.clone());
     }
     if (raw.length === 0) {
-      const clipped = this.maxWalkablePointAlongRay(startPt, goalPt, areaMask);
+      const clipped = this.maxWalkablePointAlongRay(startPt, goalPt, areaMask, opts);
       return clipped ? [clipped] : [];
     }
 
@@ -1407,7 +1591,7 @@ export class NavMeshPathfinder {
     while (idxCursor < raw.length) {
       let furthest = idxCursor;
       for (let probe = Math.min(raw.length - 1, idxCursor + 18); probe > idxCursor; probe--) {
-        if (this.hasLineOfSight(anchor, raw[probe], areaMask)) {
+        if (this.hasLineOfSight(anchor, raw[probe], areaMask, opts)) {
           furthest = probe;
           break;
         }
@@ -1421,13 +1605,15 @@ export class NavMeshPathfinder {
   }
 
   /**
-   * A* triangle pathfinding + strict LOS string pulling. Returns smoothed waypoints in world space.
+   * A* triangle pathfinding + entry-aware portal clearance + strict LOS string pulling.
+   * Returns smoothed waypoints in world space.
    */
   public findPath(
     start: THREE.Vector3,
     goal: THREE.Vector3,
     maxExpansions = 4000,
-    areaMask = NAV_AREA_NORMAL
+    areaMask = NAV_AREA_NORMAL,
+    opts?: NavQueryOptions
   ): THREE.Vector3[] {
     if (this.isEmpty) return [goal.clone()];
     // Only fall back to coarse grid A* when NavMesh triangles are absent or extended/carved
@@ -1440,32 +1626,46 @@ export class NavMeshPathfinder {
       this.hasManualBlockedCells ||
       this.hasBlockingWater;
     if (requiresHybridGrid) {
-      return this.findPathOnHybridGrid(start, goal, Math.min(maxExpansions, 3500), areaMask);
+      return this.findPathOnHybridGrid(start, goal, Math.min(maxExpansions, 3500), areaMask, opts);
     }
 
+    const startHit = this.sampleAt(start.x, start.z, start.y, areaMask, false, opts);
     const startSnap =
-      this.findNearestTriangle(start.x, start.z, start.y, 4, areaMask) ??
-      this.findNearestTriangle(start.x, start.z, start.y, 10, areaMask);
+      this.findNearestTriangle(start.x, start.z, start.y, 4, areaMask, false, undefined, opts) ??
+      this.findNearestTriangle(start.x, start.z, start.y, 10, areaMask, false, undefined, opts);
     const goalSnap =
-      this.findNearestTriangle(goal.x, goal.z, goal.y, 6, areaMask) ??
-      this.findNearestTriangle(goal.x, goal.z, goal.y, 16, areaMask);
+      this.findNearestTriangle(goal.x, goal.z, goal.y, 6, areaMask, false, undefined, opts) ??
+      this.findNearestTriangle(goal.x, goal.z, goal.y, 16, areaMask, false, undefined, opts);
     if (!startSnap || !goalSnap) return [];
 
+    // When the player stands slightly off-mesh (e.g. inside a 3cm NPC collider edge),
+    // plan and string-pull from the snapped walkable point so mouse walking recovers cleanly.
+    const effectiveStart = startHit.inside ? start.clone() : startSnap.point.clone();
+    const needsStartPrefix =
+      !startHit.inside &&
+      Math.hypot(effectiveStart.x - start.x, effectiveStart.z - start.z) > 0.05;
+    const withPrefix = (pts: THREE.Vector3[]): THREE.Vector3[] => {
+      if (!needsStartPrefix || pts.length === 0) return pts;
+      const first = pts[0];
+      if (Math.hypot(first.x - effectiveStart.x, first.z - effectiveStart.z) <= 0.12) return pts;
+      return [effectiveStart.clone(), ...pts];
+    };
+
     const endPt = goalSnap.point;
-    if (this.hasLineOfSight(start, endPt, areaMask)) {
-      return [endPt];
+    if (this.hasLineOfSight(effectiveStart, endPt, areaMask, opts)) {
+      return withPrefix([endPt]);
     }
 
     const hasActiveObstacles =
       this.obstacles.some((o) => o.active && o.carve) ||
       this.dynamicObstacles.some((o) => o.active && o.carve) ||
-      this.characterObstacles.length > 0;
+      (!opts?.ignoreCharacterObstacles && this.characterObstacles.length > 0);
     const startIdx = startSnap.triIdx;
     const goalIdx = goalSnap.triIdx;
 
     if (startIdx === goalIdx) {
-      const clipped = this.maxWalkablePointAlongRay(start, endPt, areaMask);
-      return clipped ? [clipped] : [];
+      const clipped = this.maxWalkablePointAlongRay(effectiveStart, endPt, areaMask, opts);
+      return clipped ? withPrefix([clipped]) : needsStartPrefix ? [effectiveStart] : [];
     }
 
     const gScore = new Map<number, number>([[startIdx, 0]]);
@@ -1475,6 +1675,8 @@ export class NavMeshPathfinder {
         Math.hypot(this.tris[startIdx].centX - endPt.x, this.tris[startIdx].centZ - endPt.z),
       ],
     ]);
+    const entryPtMap = new Map<number, THREE.Vector3>([[startIdx, effectiveStart.clone()]]);
+    const edgeViaMap = new Map<number, { crossPt: THREE.Vector3; viaPt: THREE.Vector3 | null }>();
     const cameFrom = new Map<number, number>();
     const closed = new Set<number>();
 
@@ -1536,17 +1738,31 @@ export class NavMeshPathfinder {
       }
 
       const curG = gScore.get(current) ?? Infinity;
+      const curEntry = entryPtMap.get(current) ?? new THREE.Vector3(curTri.centX, curTri.centY, curTri.centZ);
       for (const nb of curTri.neighbors) {
         if (closed.has(nb)) continue;
         const nbTri = this.tris[nb];
         if (((1 << nbTri.area) & areaMask) === 0) continue;
-        if (hasActiveObstacles && !this.hasSharedPortalClearance(current, nb)) continue;
-        const step = Math.hypot(nbTri.centX - curTri.centX, nbTri.centZ - curTri.centZ);
+        const crossing = this.pickPortalCrossing(
+          current,
+          nb,
+          curEntry,
+          endPt,
+          opts,
+          hasActiveObstacles
+        );
+        if (!crossing) continue;
+        const step = crossing.viaPt
+          ? Math.hypot(crossing.viaPt.x - curEntry.x, crossing.viaPt.z - curEntry.z) +
+            Math.hypot(crossing.crossPt.x - crossing.viaPt.x, crossing.crossPt.z - crossing.viaPt.z)
+          : Math.hypot(crossing.crossPt.x - curEntry.x, crossing.crossPt.z - curEntry.z);
         const tentG = curG + step;
         if (tentG < (gScore.get(nb) ?? Infinity)) {
           cameFrom.set(nb, current);
           gScore.set(nb, tentG);
-          const h = Math.hypot(nbTri.centX - endPt.x, nbTri.centZ - endPt.z);
+          entryPtMap.set(nb, crossing.crossPt);
+          edgeViaMap.set(nb, crossing);
+          const h = Math.hypot(endPt.x - crossing.crossPt.x, endPt.z - crossing.crossPt.z);
           fScore.set(nb, tentG + h);
           pushHeap([tentG + h, nb]);
         }
@@ -1562,75 +1778,95 @@ export class NavMeshPathfinder {
     triChain.reverse();
 
     const rawWaypoints: THREE.Vector3[] = [];
-    let prevTriIdx = startIdx;
     for (const ti of triChain) {
-      const portal = this.getPortalSegment(prevTriIdx, ti);
-      if (portal) {
-        const [p0, p1] = portal;
-        for (const frac of [0.5, 0.25, 0.75]) {
-          const px = p0[0] + (p1[0] - p0[0]) * frac;
-          const py = p0[1] + (p1[1] - p0[1]) * frac;
-          const pz = p0[2] + (p1[2] - p0[2]) * frac;
-          if (!this.isBlockedByObstacle(px, pz, py)) {
-            rawWaypoints.push(new THREE.Vector3(px, py, pz));
-            break;
-          }
+      const crossing = edgeViaMap.get(ti);
+      if (crossing) {
+        if (crossing.viaPt) rawWaypoints.push(crossing.viaPt.clone());
+        rawWaypoints.push(crossing.crossPt.clone());
+      } else {
+        const t = this.tris[ti];
+        if (!this.isBlockedByObstacle(t.centX, t.centZ, t.centY, DEFAULT_AGENT_RADIUS, opts)) {
+          rawWaypoints.push(new THREE.Vector3(t.centX, t.centY, t.centZ));
         }
       }
-      const t = this.tris[ti];
-      if (!this.isBlockedByObstacle(t.centX, t.centZ, t.centY)) {
-        rawWaypoints.push(new THREE.Vector3(t.centX, t.centY, t.centZ));
-      }
-      prevTriIdx = ti;
     }
 
     if (reached === goalIdx) {
       rawWaypoints.push(endPt.clone());
     } else {
       // Disconnected / obstacle-blocked target: stop strictly within reachable component
-      const stopAnchor = rawWaypoints.length > 0 ? rawWaypoints[rawWaypoints.length - 1] : start;
-      const clipped = this.maxWalkablePointAlongRay(stopAnchor, endPt, areaMask);
+      const stopAnchor = rawWaypoints.length > 0 ? rawWaypoints[rawWaypoints.length - 1] : effectiveStart;
+      const clipped = this.maxWalkablePointAlongRay(stopAnchor, endPt, areaMask, opts);
       if (clipped) {
         rawWaypoints.push(clipped);
       } else {
         const cp = closestPointOnTriangleXZ(endPt.x, endPt.z, this.tris[reached]);
         if (
-          !this.isBlockedByObstacle(cp.x, cp.z, cp.y) &&
-          this.isSegmentWalkable(stopAnchor.x, stopAnchor.z, stopAnchor.y, cp.x, cp.z, areaMask)
+          !this.isBlockedByObstacle(cp.x, cp.z, cp.y, DEFAULT_AGENT_RADIUS, opts) &&
+          this.isSegmentWalkable(stopAnchor.x, stopAnchor.z, stopAnchor.y, cp.x, cp.z, areaMask, 0.22, opts)
         ) {
           rawWaypoints.push(new THREE.Vector3(cp.x, cp.y, cp.z));
         }
       }
     }
 
-    if (rawWaypoints.length === 0) return [];
-
-    // String-pull / smooth redundant collinear triangle centers using strict LOS
+    // String-pull / smooth redundant collinear waypoints using strict LOS
     const smoothed: THREE.Vector3[] = [];
-    let anchor = start.clone();
-    let idxCursor = 0;
-    while (idxCursor < rawWaypoints.length) {
-      let furthest = -1;
-      for (let probe = Math.min(rawWaypoints.length - 1, idxCursor + 24); probe >= idxCursor; probe--) {
-        if (this.hasLineOfSight(anchor, rawWaypoints[probe], areaMask)) {
-          furthest = probe;
+    if (rawWaypoints.length > 0) {
+      let anchor = effectiveStart.clone();
+      let idxCursor = 0;
+      while (idxCursor < rawWaypoints.length) {
+        let furthest = -1;
+        for (let probe = Math.min(rawWaypoints.length - 1, idxCursor + 24); probe >= idxCursor; probe--) {
+          if (this.hasLineOfSight(anchor, rawWaypoints[probe], areaMask, opts)) {
+            furthest = probe;
+            break;
+          }
+        }
+        if (furthest < 0) {
+          // Obstacle cuts directly across the triangle interior — stop cleanly in front of the obstacle
+          const clipped = this.maxWalkablePointAlongRay(anchor, rawWaypoints[idxCursor], areaMask, opts);
+          if (clipped && Math.hypot(clipped.x - anchor.x, clipped.z - anchor.z) > 0.15) {
+            smoothed.push(clipped);
+          }
           break;
         }
+        const nextPt = rawWaypoints[furthest];
+        smoothed.push(nextPt);
+        anchor = nextPt;
+        idxCursor = furthest + 1;
       }
-      if (furthest < 0) {
-        // Obstacle cuts directly across the triangle interior — stop cleanly in front of the obstacle
-        const clipped = this.maxWalkablePointAlongRay(anchor, rawWaypoints[idxCursor], areaMask);
-        if (clipped && Math.hypot(clipped.x - anchor.x, clipped.z - anchor.z) > 0.15) {
-          smoothed.push(clipped);
-        }
-        break;
-      }
-      const nextPt = rawWaypoints[furthest];
-      smoothed.push(nextPt);
-      anchor = nextPt;
-      idxCursor = furthest + 1;
     }
 
-    return smoothed;
+    const triEndDist =
+      smoothed.length > 0
+        ? Math.hypot(
+            smoothed[smoothed.length - 1].x - endPt.x,
+            smoothed[smoothed.length - 1].z - endPt.z
+          )
+        : Math.hypot(effectiveStart.x - endPt.x, effectiveStart.z - endPt.z);
+
+    // Hybrid grid fallback for very tight doorways or NPC-pinched triangles where triangle A* stalls
+    if (
+      (smoothed.length === 0 || reached !== goalIdx || triEndDist > 1.0) &&
+      Math.hypot(effectiveStart.x - endPt.x, effectiveStart.z - endPt.z) > 0.4
+    ) {
+      const gridPath = this.findPathOnHybridGrid(
+        effectiveStart,
+        endPt,
+        Math.min(maxExpansions, 2500),
+        areaMask,
+        opts
+      );
+      if (gridPath.length > 0) {
+        const gridEnd = gridPath[gridPath.length - 1];
+        const gridEndDist = Math.hypot(gridEnd.x - endPt.x, gridEnd.z - endPt.z);
+        if (smoothed.length === 0 || gridEndDist + 0.35 < triEndDist) {
+          return withPrefix(gridPath);
+        }
+      }
+    }
+
+    return withPrefix(smoothed);
   }
 }

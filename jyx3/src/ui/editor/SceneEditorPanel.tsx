@@ -57,6 +57,7 @@ import {
   type ScreenLabelItem,
   type SelectedEditorTarget,
 } from '../../engine/SceneRenderer';
+import { parseWaypointEntityId } from '../../engine/core/types';
 import { setActiveModAssetContext } from '../../platform/localWorkspace';
 import { useDockLayoutStore } from '../../store/dockLayoutStore';
 import { subscribeEditorCommands } from '../../store/editorCommandBus';
@@ -98,6 +99,7 @@ function getToolPreviewColor(tool: EditorPlacementTool | null): number {
   if (tool.kind === 'chest') return 0xf59e0b;
   if (tool.kind === 'portal') return 0x22d3ee;
   if (tool.kind === 'trigger') return 0xa855f7;
+  if (tool.kind === 'waypoint') return 0x38bdf8;
   if (tool.kind === 'spawn') return 0x10b981;
   return 0xfbbf24;
 }
@@ -108,6 +110,7 @@ function describePlacementTool(tool: EditorPlacementTool): string {
     return tr('3D 素材：{propKind}', { propKind: tool.propKind });
   }
   if (tool.kind === 'npc') return tr('NPC 实体');
+  if (tool.kind === 'waypoint') return tr('NPC 行为路点（点击放置，Q/E 预设朝向）');
   if (tool.kind === 'chest') return tr('宝箱');
   if (tool.kind === 'portal') return tr('场景传送点');
   if (tool.kind === 'trigger') return tr('区域触发器');
@@ -291,6 +294,7 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
     clearAllTerrainEdits,
     createNewScene,
     createNewBattleScene,
+    renameSceneId,
     extractBattleScenesFromBattles,
     duplicateScene,
     deleteScene,
@@ -767,12 +771,34 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       spec = { kind: 'portal', colorHex };
     } else if (placementTool.kind === 'trigger') {
       spec = { kind: 'trigger', radius: 3, colorHex };
+    } else if (placementTool.kind === 'waypoint') {
+      spec = { kind: 'waypoint', colorHex };
     } else {
       spec = { kind: 'spawn', colorHex };
     }
     renderer.setEditorPlacementGhost(spec);
     renderer.setEditorPlacementRotationY(degToRad(placementYawDeg));
   }, [placementTool, mod.characters, placementYawDeg]);
+
+  // Keep the active NPC's behavior waypoints & route line visible in 3D whenever selected/inspected/placing (#1586).
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    let npcId: string | null = null;
+    const activeInspected = inspectorLocked ? lockedTarget : selectedTarget;
+    if (placementTool?.kind === 'waypoint') {
+      npcId = placementTool.npcId;
+    } else if (selectedTarget?.kind === 'waypoint') {
+      npcId = parseWaypointEntityId(selectedTarget.id)?.npcId ?? null;
+    } else if (selectedTarget?.kind === 'npc') {
+      npcId = selectedTarget.id;
+    } else if (activeInspected?.kind === 'waypoint') {
+      npcId = parseWaypointEntityId(activeInspected.id)?.npcId ?? null;
+    } else if (activeInspected?.kind === 'npc') {
+      npcId = activeInspected.id;
+    }
+    renderer.setActiveWaypointNpcId(npcId);
+  }, [placementTool, selectedTarget, inspectorLocked, lockedTarget, scene?.id]);
 
   useEffect(() => {
     if (!scene) return;
@@ -995,6 +1021,12 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
         } else if (t.kind === 'trigger') {
           const tr = sc.triggers.find((x) => x.id === t.id);
           if (tr) tr.position.y = renderer.sampleGroundHeight(tr.position.x, tr.position.z);
+        } else if (t.kind === 'waypoint') {
+          const parsed = parseWaypointEntityId(t.id);
+          const wp = parsed
+            ? sc.npcs.find((n) => n.id === parsed.npcId)?.behavior?.waypoints[parsed.index]
+            : undefined;
+          if (wp) wp.position.y = renderer.sampleGroundHeight(wp.position.x, wp.position.z);
         } else if (t.kind === 'spawn') {
           sc.spawnPoint.y = renderer.sampleGroundHeight(sc.spawnPoint.x, sc.spawnPoint.z);
         }
@@ -1356,7 +1388,12 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
   const inspectedNpcAnimations =
     inspectedTarget?.kind === 'npc'
       ? rendererRef.current?.getNpcAvailableAnimations(inspectedTarget.id) ?? []
-      : [];
+      : inspectedTarget?.kind === 'waypoint'
+        ? (() => {
+            const parsed = parseWaypointEntityId(inspectedTarget.id);
+            return parsed ? rendererRef.current?.getNpcAvailableAnimations(parsed.npcId) ?? [] : [];
+          })()
+        : [];
 
   const selectedPropObj =
     selectedTarget?.kind === 'prop'
@@ -1747,6 +1784,44 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
                   }}
                   onAddSceneLight={(lt) => handleCreateAtPoint('light', getViewportPoint(), undefined, lt)}
                   onExtractGlbLights={() => void handleExtractGlbLights()}
+                  onStartPlaceWaypoint={(npcId) => {
+                    setPlacementTool({ kind: 'waypoint', npcId });
+                    setPlacementYawDeg(0);
+                    editorLog(tr('点击 3D 场景地面即可添加路点（Q/E 预设到达朝向，Esc 退出）'), {
+                      level: 'info',
+                      source: 'Editor',
+                    });
+                  }}
+                  onSetGizmoMode={(mode) => setGizmoMode(mode)}
+                  onRenameSceneId={(oldId, newId) => {
+                    const res = renameSceneId(oldId, newId);
+                    if (res.ok && res.newId !== oldId) {
+                      // Rewrite the cached loadKey prefix so renaming the active scene
+                      // never triggers a full 3D GLB reload or resets the camera (#1584).
+                      if (lastLoadedSceneKeyRef.current?.startsWith(`${oldId}|`)) {
+                        lastLoadedSceneKeyRef.current = `${res.newId}|${lastLoadedSceneKeyRef.current.slice(oldId.length + 1)}`;
+                      }
+                      if (brushPortalTargetId === oldId) {
+                        setBrushPortalTargetId(res.newId);
+                      }
+                      editorLog(
+                        res.scriptWarnings.length > 0
+                          ? tr('场景 ID 已重命名：{oldId} → {newId}（同步 {count} 处引用；请核查脚本：{scripts}）', {
+                              oldId,
+                              newId: res.newId,
+                              count: res.updatedRefs,
+                              scripts: res.scriptWarnings.join(', '),
+                            })
+                          : tr('场景 ID 已重命名：{oldId} → {newId}（同步 {count} 处引用）', {
+                              oldId,
+                              newId: res.newId,
+                              count: res.updatedRefs,
+                            }),
+                        { level: res.scriptWarnings.length > 0 ? 'warn' : 'info', source: 'Scene' }
+                      );
+                    }
+                    return res;
+                  }}
                 />
               ),
             },

@@ -919,7 +919,9 @@ export function BattleHUD({
         <footer
           className={
             'battle-dock' +
-            (u && (toLuaArray<string>(extra?.unitLines?.[u.unitId]).length > 0 || extra?.activeHurtText)
+            (u &&
+            (toLuaArray<string>(extra?.unitLines?.[u.unitId]).length > 0 ||
+              Boolean(extra?.activeHurtText?.trim()))
               ? ' has-mid'
               : '') +
             (!manual ? ' is-auto' : '')
@@ -966,39 +968,45 @@ export function BattleHUD({
               </div>
             </div>
           )}
-          {u && (toLuaArray<string>(extra?.unitLines?.[u.unitId]).length > 0 || extra?.activeHurtText) && (
+          {u &&
+            (toLuaArray<string>(extra?.unitLines?.[u.unitId]).length > 0 ||
+              Boolean(extra?.activeHurtText?.trim())) && (
             <div className="battle-dock-mid">
-              {extra?.activeHurtText && (
-                <div className="battle-active-hurt">{renderRichWuxiaText(tMod(extra.activeHurtText))}</div>
+              {extra?.activeHurtText?.trim() && (
+                <div className="battle-active-hurt">{renderRichWuxiaText(tMod(extra.activeHurtText.trim()))}</div>
               )}
               <UnitLines unit={u} extra={extra} />
             </div>
           )}
           {menu && shown('attack') && (
             <div className="battle-skills" aria-label={tr('武功')}>
-              {skills.map(({ def, level, ok }, i) => (
+              {skills.map(({ def, level, ok }, i) => {
+                const needMp = getSkillNeedMp(def, level);
+                const skillKey = i < 9 ? String(i + 1) : i === 9 ? '0' : undefined;
+                return (
                 <button
                   key={def.id}
                   data-skill-id={def.id}
                   data-default={(!(canMove && shown('move')) && index === i) || undefined}
                   disabled={!ok || disabledActs.has('attack')}
-                  data-key={i < 9 ? String(i + 1) : undefined}
+                  data-key={skillKey}
+                  title={`${tMod(def.name)} · ${level}${tr('级')} · ${tr('内力')}${needMp}`}
                   onPointerEnter={() => setHovered(def.id)}
                   onPointerLeave={() => setHovered(null)}
                   onFocus={() => setHovered(def.id)}
                   onBlur={() => setHovered(null)}
                   onClick={() => setBattleMode({ mode: 'skill', selectedSkillId: def.id })}
                 >
-                  <SkillArt name={def.name} category={def.category} iconUrl={def.iconUrl} />
-                  <div>
-                    <b>{tMod(def.name)}</b>
-                    <small>
-                      {level} {tr('级 · 内力')} {getSkillNeedMp(def, level)}
-                    </small>
-                  </div>
-                  {i < 9 && <KeyHint keyName={String(i + 1)} />}
+                  <span className="skill-slot">
+                    <SkillArt name={def.name} category={def.category} iconUrl={def.iconUrl} />
+                    {skillKey && <KeyHint keyName={skillKey} />}
+                    <span className="skill-lv">L{level}</span>
+                    {needMp > 0 && <span className="skill-mp">{needMp}</span>}
+                  </span>
+                  <b className="skill-name">{tMod(def.name)}</b>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
           {tip && stats && (

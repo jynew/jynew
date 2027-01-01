@@ -49,6 +49,7 @@ import {
   createSpawnPointMarkerMesh,
   createSteleMesh,
   createTriggerMarkerMesh,
+  createWaypointMarkerMesh,
 } from '../pipeline/WuxiaPrefabs';
 
 function convertSubtreeToPlacementGhost(root: THREE.Object3D, tintHex: number): void {
@@ -1737,6 +1738,8 @@ export class SceneEditorController {
       previewObj = createTriggerMarkerMesh(spec.radius ?? 3);
     } else if (spec.kind === 'spawn') {
       previewObj = createSpawnPointMarkerMesh();
+    } else if (spec.kind === 'waypoint') {
+      previewObj = createWaypointMarkerMesh(true, true);
     }
 
     if (previewObj) {

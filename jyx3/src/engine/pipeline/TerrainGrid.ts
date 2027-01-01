@@ -142,6 +142,7 @@ function hasExcludedAncestor(obj: THREE.Object3D): boolean {
       cur.userData?.entityKind === 'chest' ||
       cur.userData?.entityKind === 'portal' ||
       cur.userData?.entityKind === 'trigger' ||
+      cur.userData?.entityKind === 'waypoint' ||
       cur.userData?.jyx3EntityRef?.kind === 'npc' ||
       cur.userData?.jyx3EntityRef?.kind === 'chest' ||
       cur.userData?.isJyx2Outline ||

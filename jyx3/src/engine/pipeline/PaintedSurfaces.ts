@@ -84,8 +84,16 @@ vec3 paintGround(vec3 base, vec2 point, float grassCover) {
 
 // Shift the lower canopy toward malachite. Pigments are selected per fragment
 // to preserve autumn leaves, blossoms, bark and dark cutout branches.
+// Respect material.color (`diffuse` uniform) by classifying the un-tinted texel
+// and re-applying `diffuse` after repaletting so green tints remain faithful (#1581).
 export const paintedLeaves = /* glsl */ `
-  vec3 leaf = diffuseColor.rgb;
+  #ifdef JYX_SCENE_PALETTE
+    // Stock scene palettes use the combined map and base colour for both masks.
+    const vec3 jyxLeafTint = vec3(1.0);
+  #else
+    vec3 jyxLeafTint = max(diffuse, vec3(0.0));
+  #endif
+  vec3 leaf = diffuseColor.rgb / max(jyxLeafTint, vec3(0.001));
   float twig = 1. - smoothstep(0.012, 0.06, max(leaf.g, leaf.r));
   float greenMask = smoothstep(0.015, 0.22, (leaf.g - leaf.r) / max(0.04, leaf.g))
                   * smoothstep(0.08, 0.55, (leaf.g - leaf.b) / max(0.04, leaf.g));
@@ -101,9 +109,10 @@ export const paintedLeaves = /* glsl */ `
   vec3 jadeLeaf = mix(vec3(0.009, 0.064, 0.056), vec3(0.043, 0.23, 0.081), band);
   jadeLeaf += vec3(0.23, 0.18, 0.004) * pow(band, 5.);
   vec3 goldLeaf = mix(vec3(0.28, 0.104, 0.017), vec3(1.0, 0.56, 0.069), band);
-  diffuseColor.rgb = mix(leaf, jadeLeaf * clamp(0.46 + leaf.g * 5.8, 0.48, 1.48), greenMask);
-  diffuseColor.rgb = mix(diffuseColor.rgb, goldLeaf * (0.72 + leaf.g * 2.28), goldMask);
-  diffuseColor.rgb += twig * mix(vec3(0.011, 0.016, 0.012), vec3(0.038, 0.026, 0.017), band);
+  vec3 jyxLeafPainted = mix(leaf, jadeLeaf * clamp(0.46 + leaf.g * 5.8, 0.48, 1.48), greenMask);
+  jyxLeafPainted = mix(jyxLeafPainted, goldLeaf * (0.72 + leaf.g * 2.28), goldMask);
+  jyxLeafPainted += twig * mix(vec3(0.011, 0.016, 0.012), vec3(0.038, 0.026, 0.017), band);
+  diffuseColor.rgb = jyxLeafPainted * jyxLeafTint;
 `;
 
 export const paintedGrass = /* glsl */ `

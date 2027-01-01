@@ -13,7 +13,8 @@ export type HierarchyTargetKind =
   | 'trigger'
   | 'light'
   | 'spawn'
-  | 'sceneNode';
+  | 'sceneNode'
+  | 'waypoint';
 
 export interface HierarchyTargetRef {
   kind: HierarchyTargetKind;

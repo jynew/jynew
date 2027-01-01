@@ -160,6 +160,31 @@ describe('web offline copies', () => {
     expect((await listOfflineCopies(deps)).map((c) => c.key)).toEqual(['sample']);
   });
 
+  it('reuses a filtered copy and backfills only the editor chunk when switching from mobile to desktop', async () => {
+    const { site, cached, deps } = setup();
+    const chunk = 'assets/editor.js';
+    site.files.set(chunk, 'studio');
+    site.manifests.get('sample')!.push(chunk);
+    const sync = (desktop: boolean) => installOfflineCopy({
+      manifestUrl: `${SITE}mods/sample.assets.json`,
+      name: 'sample',
+      deps,
+      filterKey: desktop ? 'desktop' : 'mobile',
+      skipFile: (path) => !desktop && path === chunk,
+    });
+    expect((await sync(false)).status).toBe('installed');
+    expect(await cached(chunk)).toBeUndefined();
+    site.state.requests.length = 0;
+    expect((await sync(false)).status).toBe('up-to-date');
+    expect(site.fileRequests()).toHaveLength(0);
+    expect((await sync(true)).status).toBe('updated');
+    expect(site.fileRequests().map((url) => url.split('?')[0])).toEqual([`/jynew/${chunk}`]);
+    expect(await cached(chunk)).toBe('studio');
+    expect((await sync(false)).status).toBe('updated');
+    expect(await cached(chunk)).toBeUndefined();
+    expect(await cached('index.html')).toBe('<html>');
+  });
+
   it('stores shared files once and keeps them while another copy lists them', async () => {
     const { site, install, cached, deps } = setup();
     await install('sample');

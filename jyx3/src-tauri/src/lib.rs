@@ -887,6 +887,40 @@ fn write_mod_project_dir_unchecked(
     Ok(())
 }
 
+pub(crate) fn normalize_safe_rel_path(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.contains('\0') {
+        return None;
+    }
+    let replaced = raw.replace('\\', "/");
+    if replaced.starts_with('/') {
+        return None;
+    }
+    let mut stack: Vec<&str> = Vec::new();
+    for seg in replaced.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            stack.pop()?;
+            continue;
+        }
+        if seg.contains(':') {
+            return None;
+        }
+        stack.push(seg);
+    }
+    if stack.is_empty() {
+        return None;
+    }
+    let normalized = stack.join("/");
+    is_safe_rel_path(&normalized).then_some(normalized)
+}
+
+pub(crate) fn normalize_safe_asset_rel_path(raw: &str) -> Option<String> {
+    let normalized = normalize_safe_rel_path(raw)?;
+    is_safe_asset_rel_path(&normalized).then_some(normalized)
+}
+
 pub(crate) fn is_safe_asset_rel_path(rel: &str) -> bool {
     if !is_safe_rel_path(rel) {
         return false;
@@ -1576,18 +1610,19 @@ impl<R: Runtime> DiskDirAssets<R> {
 
 impl<R: Runtime> Assets<R> for DiskDirAssets<R> {
     fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
-        let rel = key.as_ref().trim_start_matches('/');
-        if rel.is_empty() {
+        let raw_rel = key.as_ref().trim_start_matches('/');
+        if raw_rel.is_empty() {
             let idx = self.root_dir.join("index.html");
             return fs::read(&idx)
                 .ok()
                 .map(Cow::Owned)
                 .or_else(|| self.fallback.get(key));
         }
-        if !is_safe_rel_path(rel) {
+        let decoded = percent_decode_utf8(raw_rel).unwrap_or_else(|_| raw_rel.to_string());
+        let Some(rel) = normalize_safe_rel_path(&decoded) else {
             return None;
-        }
-        let target = self.root_dir.join(rel);
+        };
+        let target = self.root_dir.join(&rel);
         if target.is_file() {
             return fs::read(&target).ok().map(Cow::Owned);
         }
@@ -1869,84 +1904,84 @@ fn resolve_mod_protocol_asset(
     app_data_dir: Option<&Path>,
     auto_packs: Option<&media_packs::AutoMountedMediaPacks>,
     raw_req_path: &str,
-) -> Result<(Vec<u8>, &'static str), u16> {
+) -> Result<(Vec<u8>, &'static str), (u16, &'static str)> {
     let trimmed_req = raw_req_path.trim_start_matches('/');
-    let (token, encoded_rel) = trimmed_req.split_once('/').ok_or(400u16)?;
+    let (token, encoded_rel) = trimmed_req
+        .split_once('/')
+        .ok_or((400u16, "invalid-request"))?;
     if token.is_empty() || encoded_rel.is_empty() {
-        return Err(400);
+        return Err((400, "invalid-request"));
     }
-    let rel_decoded = percent_decode_utf8(encoded_rel).map_err(|_| 400u16)?;
-    let norm = rel_decoded.replace('\\', "/");
-    let rel_path = norm.trim_start_matches("./");
+    let rel_decoded = percent_decode_utf8(encoded_rel).map_err(|_| (400u16, "invalid-encoding"))?;
 
     // Optional imported or auto-mounted media pack assets (`pack~<modId>~<packId>/<relPath>`)
     if let Some(pack_token) = token.strip_prefix("pack~") {
-        let (raw_mod_id, raw_pack_id) = pack_token.split_once('~').ok_or(400u16)?;
-        let safe_mod = sanitize_id(raw_mod_id).map_err(|_| 400u16)?;
-        let safe_pack = sanitize_id(raw_pack_id).map_err(|_| 400u16)?;
-        if !is_safe_rel_path(rel_path) {
-            return Err(400);
-        }
+        let (raw_mod_id, raw_pack_id) = pack_token
+            .split_once('~')
+            .ok_or((400u16, "invalid-pack-token"))?;
+        let safe_mod = sanitize_id(raw_mod_id).map_err(|_| (400u16, "invalid-pack-mod-id"))?;
+        let safe_pack = sanitize_id(raw_pack_id).map_err(|_| (400u16, "invalid-pack-id"))?;
+        let rel_path = normalize_safe_rel_path(&rel_decoded).ok_or((400u16, "invalid-path"))?;
         if let Some(data_dir) = app_data_dir {
             let target = data_dir
                 .join("mod-media-packs")
                 .join(&safe_mod)
                 .join(&safe_pack)
-                .join(rel_path);
+                .join(&rel_path);
             if target.is_file() {
-                let bytes = fs::read(&target).map_err(|_| 404u16)?;
-                return Ok((bytes, guess_asset_mime(rel_path)));
+                let bytes = fs::read(&target).map_err(|_| (404u16, "read-failed"))?;
+                return Ok((bytes, guess_asset_mime(&rel_path)));
             }
         }
         if let Some(packs) = auto_packs {
             if let Some(bytes) =
-                media_packs::read_auto_pack_entry(packs, &safe_mod, &safe_pack, rel_path)
+                media_packs::read_auto_pack_entry(packs, &safe_mod, &safe_pack, &rel_path)
             {
-                return Ok((bytes, guess_asset_mime(rel_path)));
+                return Ok((bytes, guess_asset_mime(&rel_path)));
             }
         }
-        return Err(404);
+        return Err((404, "not-found"));
     }
 
-    if !is_safe_asset_rel_path(rel_path) {
-        return Err(400);
-    }
+    let rel_path = normalize_safe_asset_rel_path(&rel_decoded).ok_or((400u16, "invalid-path"))?;
 
     if let Some(raw_mod_id) = token.strip_prefix("staged~") {
-        let safe_id = sanitize_id(raw_mod_id).map_err(|_| 400u16)?;
+        let safe_id = sanitize_id(raw_mod_id).map_err(|_| (400u16, "invalid-mod-id"))?;
         if let Some(data_dir) = app_data_dir {
-            let target = data_dir.join("mod-assets").join(&safe_id).join(rel_path);
+            let target = data_dir.join("mod-assets").join(&safe_id).join(&rel_path);
             if target.is_file() {
-                let bytes = fs::read(&target).map_err(|_| 404u16)?;
-                return Ok((bytes, guess_asset_mime(rel_path)));
+                let bytes = fs::read(&target).map_err(|_| (404u16, "read-failed"))?;
+                return Ok((bytes, guess_asset_mime(&rel_path)));
             }
         }
         if let Some(www) = app_www {
-            let fallback = www.join(rel_path);
+            let fallback = www.join(&rel_path);
             if fallback.is_file() {
-                let bytes = fs::read(&fallback).map_err(|_| 404u16)?;
-                return Ok((bytes, guess_asset_mime(rel_path)));
+                let bytes = fs::read(&fallback).map_err(|_| (404u16, "read-failed"))?;
+                return Ok((bytes, guess_asset_mime(&rel_path)));
             }
         }
-        return Err(404);
+        return Err((404, "not-found"));
     }
 
-    let project_path = decode_base64url_utf8(token).map_err(|_| 400u16)?;
-    let project_root = guard.check_authorized_read(&project_path).map_err(|_| 403u16)?;
+    let project_path = decode_base64url_utf8(token).map_err(|_| (400u16, "invalid-project-token"))?;
+    let project_root = guard
+        .check_authorized_read(&project_path)
+        .map_err(|_| (403u16, "unauthorized-path"))?;
 
-    let p1 = project_root.join(rel_path);
+    let p1 = project_root.join(&rel_path);
     if p1.is_file() {
-        let bytes = fs::read(&p1).map_err(|_| 404u16)?;
-        return Ok((bytes, guess_asset_mime(rel_path)));
+        let bytes = fs::read(&p1).map_err(|_| (404u16, "read-failed"))?;
+        return Ok((bytes, guess_asset_mime(&rel_path)));
     }
     if let Some(www) = app_www {
-        let p2 = www.join(rel_path);
+        let p2 = www.join(&rel_path);
         if p2.is_file() {
-            let bytes = fs::read(&p2).map_err(|_| 404u16)?;
-            return Ok((bytes, guess_asset_mime(rel_path)));
+            let bytes = fs::read(&p2).map_err(|_| (404u16, "read-failed"))?;
+            return Ok((bytes, guess_asset_mime(&rel_path)));
         }
     }
-    Err(404)
+    Err((404, "not-found"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1983,21 +2018,29 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("jyx3mod", |ctx, request| {
-            let empty_cors = |status: StatusCode| -> Response<Vec<u8>> {
-                Response::builder()
+            let empty_cors = |status: StatusCode, err_code: Option<&'static str>| -> Response<Vec<u8>> {
+                let mut builder = Response::builder()
                     .status(status)
                     .header("Access-Control-Allow-Origin", "*")
                     .header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
                     .header("Access-Control-Allow-Headers", "*")
+                    .header(
+                        "Access-Control-Expose-Headers",
+                        "Content-Range, Accept-Ranges, Content-Length, X-Jyx3-Error",
+                    );
+                if let Some(code) = err_code {
+                    builder = builder.header("X-Jyx3-Error", code);
+                }
+                builder
                     .body(Vec::new())
                     .unwrap_or_else(|_| Response::new(Vec::new()))
             };
 
             if *request.method() == Method::OPTIONS {
-                return empty_cors(StatusCode::OK);
+                return empty_cors(StatusCode::OK, None);
             }
             if *request.method() != Method::GET && *request.method() != Method::HEAD {
-                return empty_cors(StatusCode::METHOD_NOT_ALLOWED);
+                return empty_cors(StatusCode::METHOD_NOT_ALLOWED, Some("method-not-allowed"));
             }
 
             let guard = ctx.app_handle().state::<PathGuard>();
@@ -2023,9 +2066,9 @@ pub fn run() {
                         *request.method() == Method::HEAD,
                     )
                 }
-                Err(code) => {
+                Err((code, reason)) => {
                     let status = StatusCode::from_u16(code).unwrap_or(StatusCode::NOT_FOUND);
-                    empty_cors(status)
+                    empty_cors(status, Some(reason))
                 }
             }
         })
@@ -2345,6 +2388,17 @@ mod tests {
         assert_eq!(b2, b"SHARED_MESH");
         assert_eq!(m2, "application/octet-stream");
 
+        let (b2_rel, m2_rel) = resolve_mod_protocol_asset(
+            &guard,
+            Some(&www),
+            Some(&data_dir),
+            None,
+            &format!("/{tok}/assets/jyx2-3d/scenes/jyx2/../../shared/mesh/abc.bin"),
+        )
+        .unwrap();
+        assert_eq!(b2_rel, b"SHARED_MESH");
+        assert_eq!(m2_rel, "application/octet-stream");
+
         let staged_dir = data_dir.join("mod-assets").join("demo-mod").join("assets/audio");
         fs::create_dir_all(&staged_dir).unwrap();
         fs::write(staged_dir.join("ok.wav"), b"RIFF_WAV").unwrap();
@@ -2367,7 +2421,7 @@ mod tests {
                 None,
                 &format!("/{tok}/assets/missing.png")
             ),
-            Err(404)
+            Err((404, "not-found"))
         );
         let _ = fs::remove_dir_all(&root);
     }
@@ -2390,19 +2444,27 @@ mod tests {
 
         assert_eq!(
             resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, &format!("/{tok}/mod.manifest.json")),
-            Err(400)
+            Err((400, "invalid-path"))
         );
         assert_eq!(
             resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, &format!("/{tok}/assets/../mod.manifest.json")),
-            Err(400)
+            Err((400, "invalid-path"))
+        );
+        assert_eq!(
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, &format!("/{tok}/assets/../../secret.txt")),
+            Err((400, "invalid-path"))
         );
         assert_eq!(
             resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, &format!("/{bad_tok}/assets/s.png")),
-            Err(403)
+            Err((403, "unauthorized-path"))
         );
         assert_eq!(
             resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, "/staged~../evil/assets/s.png"),
-            Err(400)
+            Err((400, "invalid-path"))
+        );
+        assert_eq!(
+            resolve_mod_protocol_asset(&guard, None, Some(&data_dir), None, "/staged~../assets/s.png"),
+            Err((400, "invalid-mod-id"))
         );
         let _ = fs::remove_dir_all(&root);
     }

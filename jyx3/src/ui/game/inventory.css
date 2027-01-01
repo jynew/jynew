@@ -299,6 +299,29 @@
 .learned-arts small {
   display: block;
 }
+/* Row 362: On large screens, scale the 2-column × 6-row learned-arts area to fill space
+ * and scroll vertically beyond 12 skills. Small screens keep the compact paged layout untouched. */
+@container game (min-width: 941px) and (min-height: 551px) {
+  .team-data .learned-arts {
+    --skill-row-h: clamp(40px, 6.2cqh, 74px);
+    --skill-gap-y: clamp(6px, 0.9cqh, 14px);
+    font-size: clamp(0.96em, 1.72cqh, 1.3em);
+    gap: var(--skill-gap-y) clamp(1em, 1.8cqw, 2em);
+    max-height: calc(var(--skill-row-h) * 6 + var(--skill-gap-y) * 5 + 0.6em);
+    overflow-y: auto;
+    align-content: start;
+    padding: 0.3em 0.45em 0.3em 0.1em;
+    scrollbar-width: thin;
+  }
+  .team-data .learned-arts > div {
+    min-height: var(--skill-row-h);
+    padding: 0.18em 0.45em;
+    background: linear-gradient(90deg, #6a584010, transparent);
+  }
+  .team-data .learned-arts .ink-art {
+    width: clamp(2em, 4.4cqh, 3.1em);
+  }
+}
 .team-data .ink-actions {
   padding-top: 0.7em;
   border-top: 1px solid var(--rule);

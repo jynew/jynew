@@ -21,6 +21,7 @@ import { useEditorStore } from '../../store/editorStore';
 import { t as tr } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 import { ModelSelectorField } from './ModelAssetLibrary';
+import { SignedNumberInput } from './SignedNumberInput';
 
 export interface WeaponPreviewState {
   weaponCode: number;
@@ -46,25 +47,50 @@ function normalizeVec3Scale(s: WeaponCatalogOverlayMount['scale']): [number, num
 }
 
 export const WeaponMountEditorSection: React.FC<{
-  character: CharacterDef;
+  modelUrl?: string;
+  modelName?: string;
+  character?: CharacterDef;
   attachNodes: AttachNodeInfo[];
   onPreviewChange: (preview: WeaponPreviewState | null) => void;
-}> = ({ character, attachNodes, onPreviewChange }) => {
+  embedded?: boolean;
+}> = ({ modelUrl: propModelUrl, modelName, character: propCharacter, attachNodes, onPreviewChange, embedded = false }) => {
   useLocale();
   const { mod, mutateMod } = useEditorStore();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(embedded);
   const [previewEnabled, setPreviewEnabled] = useState(true);
   const [showSocketAxes, setShowSocketAxes] = useState(true);
-  const [scope, setScope] = useState<MountScope>('byCharacterId');
+  const modelUrl = (propModelUrl ?? propCharacter?.gltfUrl ?? '').trim();
+  const modelKey = extractModelFilenameKey(modelUrl);
+  const linkedCharacters = useMemo(
+    () => (modelUrl ? mod.characters.filter((c) => c.gltfUrl?.trim() === modelUrl) : []),
+    [mod.characters, modelUrl]
+  );
+  const [selectedLinkedCharId, setSelectedLinkedCharId] = useState<string>('');
+  const activeCharacter =
+    propCharacter ??
+    linkedCharacters.find((c) => c.id === selectedLinkedCharId) ??
+    linkedCharacters[0];
+  const [scope, setScope] = useState<MountScope>(
+    propCharacter ? 'byCharacterId' : modelKey ? 'byModel' : 'defaults'
+  );
   const [weaponCode, setWeaponCode] = useState(1);
   const [uniformScale, setUniformScale] = useState(true);
   const [mergedCatalog, setMergedCatalog] = useState<Jyx2WeaponCatalog | null>(null);
   const [newWeaponId, setNewWeaponId] = useState('');
   const [newWeaponUrl, setNewWeaponUrl] = useState('');
-
-  const modelUrl = character.gltfUrl?.trim() ?? '';
-  const modelKey = extractModelFilenameKey(modelUrl);
   const overlay = mod.weaponCatalog;
+
+  useEffect(() => {
+    if (embedded) setOpen(true);
+  }, [embedded]);
+
+  useEffect(() => {
+    if ((scope === 'byCharacterId' || scope === 'byRoleName') && !activeCharacter) {
+      setScope(modelKey ? 'byModel' : 'defaults');
+    } else if (scope === 'byModel' && !modelKey) {
+      setScope(activeCharacter ? 'byCharacterId' : 'defaults');
+    }
+  }, [scope, activeCharacter, modelKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -78,27 +104,27 @@ export const WeaponMountEditorSection: React.FC<{
 
   const scopeKey =
     scope === 'byCharacterId'
-      ? character.id
+      ? activeCharacter?.id ?? ''
       : scope === 'byRoleName'
-        ? character.name
+        ? activeCharacter?.name ?? ''
         : scope === 'byModel'
           ? modelKey
           : String(weaponCode);
 
   const codeStr = String(weaponCode);
   const currentOverrideMount: WeaponCatalogOverlayMount | undefined = useMemo(() => {
-    if (scope === 'defaults') return undefined;
+    if (scope === 'defaults' || !scopeKey) return undefined;
     return overlay?.[scope]?.[scopeKey]?.[codeStr];
   }, [overlay, scope, scopeKey, codeStr]);
 
   const resolvedAuto = useMemo(() => {
     if (!mergedCatalog) return null;
     return resolveWeaponMountWithSource(mergedCatalog, weaponCode, {
-      characterId: character.id,
-      roleName: character.name,
+      characterId: activeCharacter?.id,
+      roleName: activeCharacter?.name ?? modelName,
       modelUrl,
     });
-  }, [mergedCatalog, weaponCode, character.id, character.name, modelUrl]);
+  }, [mergedCatalog, weaponCode, activeCharacter?.id, activeCharacter?.name, modelName, modelUrl]);
 
   const weaponIds = useMemo(() => {
     const ids = Object.keys(mergedCatalog?.weapons ?? {});
@@ -149,8 +175,8 @@ export const WeaponMountEditorSection: React.FC<{
       weaponCode,
       specOverride,
       catalogOverlay: overlay,
-      roleName: character.name,
-      characterId: character.id,
+      roleName: activeCharacter?.name ?? modelName,
+      characterId: activeCharacter?.id,
       showSocketAxes,
     });
   }, [
@@ -161,8 +187,9 @@ export const WeaponMountEditorSection: React.FC<{
     currentOverrideMount,
     weaponCode,
     overlay,
-    character.name,
-    character.id,
+    activeCharacter?.name,
+    activeCharacter?.id,
+    modelName,
     showSocketAxes,
     onPreviewChange,
   ]);
@@ -219,31 +246,56 @@ export const WeaponMountEditorSection: React.FC<{
     kind === 'bone' ? tr('骨骼') : kind === 'empty' ? tr('空物体') : tr('网格');
 
   return (
-    <div className="rounded-2xl border border-stone-800 bg-stone-900">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-4 py-3 text-left transition hover:bg-stone-800/60"
-      >
-        <div className="flex items-center gap-2">
-          {open ? (
-            <ChevronDown className="h-4 w-4 text-amber-400" />
-          ) : (
-            <ChevronRight className="h-4 w-4 text-stone-400" />
+    <div className={embedded ? 'space-y-3 text-[11px]' : 'rounded-2xl border border-stone-800 bg-stone-900'}>
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Swords className="h-4 w-4 text-amber-400" />
+            <span className="font-bold text-amber-200">{tr('武器挂载与目录 (weaponCatalog)')}</span>
+            <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
+              {attachNodes.length} {tr('个节点')} · {customWeapons.length} {tr('件自定义武器')}
+            </span>
+          </div>
+          {!propCharacter && linkedCharacters.length > 0 && (
+            <select
+              value={activeCharacter?.id ?? ''}
+              onChange={(e) => setSelectedLinkedCharId(e.target.value)}
+              className="rounded border border-stone-700 bg-stone-950 px-2 py-0.5 text-[10px] text-stone-200"
+            >
+              {linkedCharacters.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {tr('关联角色：')}{c.name} ({c.id})
+                </option>
+              ))}
+            </select>
           )}
-          <Swords className="h-4 w-4 text-amber-400" />
-          <span className="font-bold text-amber-200">{tr('武器挂载与目录 (weaponCatalog)')}</span>
-          <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
-            {attachNodes.length} {tr('个节点')} · {customWeapons.length} {tr('件自定义武器')}
-          </span>
         </div>
-        <span className="text-[10px] text-stone-400">
-          {tr('挂点可选骨骼或空物体，实时预览并保存在 data/weapon-catalog.json')}
-        </span>
-      </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex w-full items-center justify-between px-4 py-3 text-left transition hover:bg-stone-800/60"
+        >
+          <div className="flex items-center gap-2">
+            {open ? (
+              <ChevronDown className="h-4 w-4 text-amber-400" />
+            ) : (
+              <ChevronRight className="h-4 w-4 text-stone-400" />
+            )}
+            <Swords className="h-4 w-4 text-amber-400" />
+            <span className="font-bold text-amber-200">{tr('武器挂载与目录 (weaponCatalog)')}</span>
+            <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[10px] text-stone-300">
+              {attachNodes.length} {tr('个节点')} · {customWeapons.length} {tr('件自定义武器')}
+            </span>
+          </div>
+          <span className="text-[10px] text-stone-400">
+            {tr('挂点可选骨骼或空物体，实时预览并保存在 data/weapon-catalog.json')}
+          </span>
+        </button>
+      )}
 
-      {open && (
-        <div className="space-y-4 border-t border-stone-800 p-4 text-[11px]">
+      {(embedded || open) && (
+        <div className={embedded ? 'space-y-4 text-[11px]' : 'space-y-4 border-t border-stone-800 p-4 text-[11px]'}>
           {/* Preview & Scope bar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-3">
@@ -300,10 +352,14 @@ export const WeaponMountEditorSection: React.FC<{
                 onChange={(e) => setScope(e.target.value as MountScope)}
                 className="w-full rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-100"
               >
-                <option value="byCharacterId">{tr('按角色 ID')} ({character.id})</option>
-                <option value="byRoleName">{tr('按角色名')} ({character.name})</option>
                 <option value="byModel" disabled={!modelKey}>
                   {tr('按模型文件')} ({modelKey || tr('未设置模型')})
+                </option>
+                <option value="byCharacterId" disabled={!activeCharacter}>
+                  {tr('按角色 ID')} ({activeCharacter?.id || tr('无关联角色')})
+                </option>
+                <option value="byRoleName" disabled={!activeCharacter}>
+                  {tr('按角色名')} ({activeCharacter?.name || tr('无关联角色')})
                 </option>
                 <option value="defaults">{tr('兵器类别默认')} (code={weaponCode})</option>
               </select>
@@ -402,18 +458,21 @@ export const WeaponMountEditorSection: React.FC<{
                     <div className="text-[10px] text-stone-400">{tr('位置偏移 (m)')}</div>
                     <div className="grid grid-cols-3 gap-1">
                       {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                        <input
+                        <SignedNumberInput
                           key={`pos-${axis}`}
-                          type="number"
+                          min={-10}
+                          max={10}
                           step={0.01}
+                          precision={3}
+                          emptyFallback={0}
                           aria-label={`pos-${axis}`}
-                          value={Number(activePos[idx].toFixed(3))}
-                          onChange={(e) => {
+                          value={activePos[idx]}
+                          onChange={(val) => {
                             const next: [number, number, number] = [...activePos];
-                            next[idx] = Number(e.target.value) || 0;
+                            next[idx] = val ?? 0;
                             mutateMount({ position: next });
                           }}
-                          className="w-full rounded border border-stone-700 bg-stone-950 px-1 py-0.5 font-mono text-[10px] text-stone-100"
+                          className="w-full rounded border border-stone-700 bg-stone-950 px-1 py-0.5 text-right font-mono text-[10px] text-stone-100"
                         />
                       ))}
                     </div>
@@ -422,18 +481,21 @@ export const WeaponMountEditorSection: React.FC<{
                     <div className="text-[10px] text-stone-400">{tr('旋转偏移 (°)')}</div>
                     <div className="grid grid-cols-3 gap-1">
                       {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                        <input
+                        <SignedNumberInput
                           key={`rot-${axis}`}
-                          type="number"
+                          min={-180}
+                          max={180}
                           step={5}
+                          precision={1}
+                          emptyFallback={0}
                           aria-label={`rot-${axis}`}
                           value={activeEuler[idx]}
-                          onChange={(e) => {
+                          onChange={(val) => {
                             const nextE: [number, number, number] = [...activeEuler];
-                            nextE[idx] = Number(e.target.value) || 0;
+                            nextE[idx] = val ?? 0;
                             mutateMount({ quaternion: eulerDegToQuat(nextE[0], nextE[1], nextE[2]) });
                           }}
-                          className="w-full rounded border border-stone-700 bg-stone-950 px-1 py-0.5 font-mono text-[10px] text-stone-100"
+                          className="w-full rounded border border-stone-700 bg-stone-950 px-1 py-0.5 text-right font-mono text-[10px] text-stone-100"
                         />
                       ))}
                     </div>
@@ -478,21 +540,21 @@ export const WeaponMountEditorSection: React.FC<{
           </div>
 
           {/* Per-skill resolved weapon readout */}
-          {character.skills.length > 0 && mergedCatalog && (
+          {activeCharacter && activeCharacter.skills.length > 0 && mergedCatalog && (
             <div className="space-y-1.5 rounded-xl border border-stone-800 bg-stone-950/50 p-3">
               <div className="text-[10px] font-semibold text-stone-300">
                 {tr('该角色武学出手武器解析预览')}
               </div>
               <div className="max-h-36 space-y-1 overflow-y-auto">
-                {character.skills.map((cs) => {
+                {activeCharacter.skills.map((cs) => {
                   const sk = mod.skills.find((s) => s.id === cs.skillId);
                   if (!sk) return null;
                   const effCode = resolveEffectiveWeaponCode(sk.weaponCode, sk.category);
                   const res =
                     effCode > 0
                       ? resolveWeaponMountWithSource(mergedCatalog, effCode, {
-                          characterId: character.id,
-                          roleName: character.name,
+                          characterId: activeCharacter.id,
+                          roleName: activeCharacter.name,
                           modelUrl,
                         })
                       : null;

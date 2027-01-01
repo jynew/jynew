@@ -888,6 +888,7 @@ const messages: TranslationCatalog = {
   "ZIP 压缩包内未找到任何 .csv 配置表文件": "ZIP アーカイブ内に .csv 設定テーブルファイルが見つかりません",
   "ZIP 中央目录第 {val} 项签名无效": "ZIP セントラルディレクトリ {val} 番目の署名が不正です",
   "ZIP 中央目录偏移越界，文件可能不完整": "ZIP セントラルディレクトリのオフセットが範囲外です。ファイルが不完全な可能性があります",
+  "重复的场景 ID：{id}": "重複するシーン ID：{id}",
 };
 
 export default messages;

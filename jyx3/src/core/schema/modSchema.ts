@@ -320,6 +320,8 @@ export const CharacterDefSchema = z.object({
   items: z.array(CharacterItemEntrySchema).default([]),
   leaveEventId: z.string().optional(),
   bio: z.string().default(''),
+  /** Optional one-line dialogue spoken when interacting with an NPC that has no bound event/script. */
+  defaultDialogue: z.string().optional(),
 });
 export type CharacterDef = z.infer<typeof CharacterDefSchema>;
 

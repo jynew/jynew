@@ -62,7 +62,11 @@ import {
 } from './character/NpcBehaviorRunner';
 import { loadJyx2MotionBank } from './character/Jyx2MotionBank';
 import { StoryMotion, type TimelineOptions } from './character/StoryMotion';
-import { CharacterController } from './character/CharacterController';
+import {
+  CharacterController,
+  getHitGeometricNormalY,
+  isWalkableSurfaceMesh,
+} from './character/CharacterController';
 import {
   NavMeshPathfinder,
   NAV_AREA_NORMAL,
@@ -78,6 +82,7 @@ import {
   waitAnimationFrames,
   waitForPendingTextures,
   trackPendingAsset,
+  type SceneTextureReport,
 } from './core/AssetCache';
 import { EngineCore } from './core/EngineCore';
 import { matchesGlbPath, resolveIndexedGlbNode } from './core/glbNodeIndex';
@@ -114,6 +119,7 @@ import type {
   ViewportMode,
   WuxiaEngineCallbacks,
 } from './core/types';
+import { makeWaypointEntityId } from './core/types';
 import { SceneEditorController } from './editor/SceneEditorController';
 import { getMaterialProfileRevision } from '../assets/modelProfiles';
 import { EnvironmentRig } from './pipeline/EnvironmentRig';
@@ -143,12 +149,40 @@ import {
   poseFigure,
   type CharacterRig,
   createChestMesh,
-  createPortalMesh,
   createPropMesh,
   createSpawnPointMarkerMesh,
   createSteleMesh,
   createTriggerMarkerMesh,
+  createWaypointMarkerMesh,
 } from './pipeline/WuxiaPrefabs';
+
+/**
+ * Selects the best ground hit under a pointer raycast, skipping non-walkable canopies,
+ * grass details, foliage scatter, vertical walls, and elevated roofs far above the player.
+ * Exported for deterministic unit testing (Feedback Row 364).
+ */
+export function pickWalkableGroundHit(
+  hits: THREE.Intersection[],
+  opts: {
+    floorTarget?: THREE.Object3D | null;
+    playerY: number;
+    navMesh?: NavMeshPathfinder | null;
+    allowElevatedOnNav?: boolean;
+  }
+): THREE.Intersection | null {
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i];
+    if (!isWalkableSurfaceMesh(h.object, opts.floorTarget ?? null)) continue;
+    if (getHitGeometricNormalY(h) < 0.55) continue;
+    const dy = Math.abs(h.point.y - opts.playerY);
+    if (dy > 3.5) {
+      if (!opts.allowElevatedOnNav || !opts.navMesh || opts.navMesh.isEmpty) continue;
+      if (!opts.navMesh.sampleAt(h.point.x, h.point.z, h.point.y).inside) continue;
+    }
+    return h;
+  }
+  return null;
+}
 
 /**
  * Modular Three.js Native Wuxia Engine orchestrator.
@@ -208,6 +242,8 @@ export class WuxiaEngine {
 
   private backend?: ReturnType<typeof graphicsBackend>;
   private staticTerrainRange = false;
+  private autoCompatFallbackApplied = false;
+  private postFallbackTriggered = false;
 
   public configureGraphicsBudget(requested: GraphicsQuality, automatic: boolean): GraphicsQuality {
     if (!this.backend) {
@@ -321,6 +357,8 @@ export class WuxiaEngine {
   private entityTargetPaths = new Map<string, string[]>();
   private pickableEntities: THREE.Object3D[] = [];
   private interactProxyRings: THREE.Mesh[] = [];
+  private activeWaypointNpcId: string | null = null;
+  private waypointRouteGroup: THREE.Group | null = null;
   private chestLids = new Map<string, THREE.Object3D>();
   private portalsList: Array<{ id: string; obj: THREE.Object3D }> = [];
   private bigMapLabelSprites: Array<{
@@ -476,8 +514,60 @@ export class WuxiaEngine {
     this.cameraRig.orbitControls.connect();
 
     this.bindInputEvents();
+    this.post.onFallbackCallback((reason) => {
+      if (this.disposed) return;
+      this.postFallbackTriggered = true;
+      this.callbacks.onRenderIssue?.({
+        kind: 'shader-or-fbo-error',
+        severity: 'warning',
+        sceneId: this.currentSceneDef?.id,
+        sceneName: this.currentSceneDef?.name,
+        detail: `${reason}\n${this.core.getDiagnosticsSummary()}`,
+        fallbackApplied: true,
+      });
+    });
+    this.core.onShaderError((info) => {
+      if (this.disposed) return;
+      // PostProcessingPipeline switches directly to directRender if the error occurred inside post passes.
+      if (this.postFallbackTriggered && this.post.isDirectRenderFallback()) {
+        this.postFallbackTriggered = false;
+        return;
+      }
+      if (!this.autoCompatFallbackApplied && !this.post.isDirectRenderFallback()) {
+        this.autoCompatFallbackApplied = true;
+        this.enableCompatibilityRenderMode();
+        this.callbacks.onRenderIssue?.({
+          kind: 'shader-or-fbo-error',
+          severity: 'warning',
+          sceneId: this.currentSceneDef?.id,
+          sceneName: this.currentSceneDef?.name,
+          detail: `${info.summary}\n${this.core.getDiagnosticsSummary()}`,
+          fallbackApplied: true,
+        });
+        return;
+      }
+      this.callbacks.onRenderIssue?.({
+        kind: 'shader-or-fbo-error',
+        severity: 'error',
+        sceneId: this.currentSceneDef?.id,
+        sceneName: this.currentSceneDef?.name,
+        detail: `${info.summary}\n${this.core.getDiagnosticsSummary()}`,
+        fallbackApplied: this.post.isDirectRenderFallback(),
+      });
+    });
+    this.core.onContextLost(() => {
+      if (this.disposed) return;
+      this.callbacks.onRenderIssue?.({
+        kind: 'webgl-context-lost',
+        severity: 'error',
+        sceneId: this.currentSceneDef?.id,
+        sceneName: this.currentSceneDef?.name,
+        detail: this.core.getDiagnosticsSummary(),
+      });
+    });
     this.core.onContextRestored(() => {
       if (this.disposed) return;
+      this.callbacks.onRenderIssue?.(null);
       if (this.mode === 'battle') {
         this.env.setOverrides(this.atmosphereFor(this.currentBattleLightingScene, true));
       } else if (this.currentSceneDef) {
@@ -486,6 +576,63 @@ export class WuxiaEngine {
       this.core.requestForceRedraw();
     });
     this.startLoop();
+  }
+
+  public enableCompatibilityRenderMode(): void {
+    this.sceneReturns.clear();
+    if (this.core.getQuality() !== 'low') {
+      this.core.setQuality('low');
+      this.env.setQuality('low');
+      const aniso = this.core.getMaxAnisotropy();
+      this.battleStage.setQuality('low', aniso, 0, true);
+      applySceneQuality(this.worldGroup, 'low', aniso, 0);
+    }
+    this.post.setDirectRenderFallback(true);
+    this.core.requestForceRedraw();
+  }
+
+  public getGraphicsDiagnostics(): string {
+    return this.core.getDiagnosticsSummary();
+  }
+
+  private reportTextureIssue(
+    report: SceneTextureReport,
+    metaError: string | null | undefined,
+    sceneId: string | undefined,
+    sceneName: string | undefined,
+    assetUrl: string | undefined
+  ): void {
+    const failedTotal = report.failed + report.terrainFailed;
+    const allFailed = report.total > 0 && report.failed >= report.total;
+    const ratio = report.total > 0 ? report.failed / report.total : 0;
+    const severe = allFailed || report.terrainFailed > 0 || failedTotal >= 3 || ratio >= 0.25;
+    const lines: string[] = [];
+    if (report.failed > 0) {
+      lines.push(`GLB 贴图失败: ${report.failed}/${report.total}`);
+    }
+    if (report.terrainFailed > 0) {
+      lines.push(`地形贴图失败: ${report.terrainFailed}`);
+    }
+    if (metaError) {
+      lines.push(`场景元数据 (.meta.json) 异常: ${metaError}`);
+    }
+    if (report.failedSamples.length > 0) {
+      lines.push('失败样本:');
+      for (const s of report.failedSamples) {
+        lines.push(`  - ${s.uri} => ${s.reason}`);
+      }
+    }
+    lines.push(this.core.getDiagnosticsSummary());
+    this.callbacks.onRenderIssue?.({
+      kind: 'textures-missing',
+      severity: severe ? 'error' : 'warning',
+      sceneId,
+      sceneName,
+      assetUrl,
+      detail: lines.join('\n'),
+      failedCount: failedTotal,
+      totalCount: report.total + report.terrainFailed,
+    });
   }
 
   private applyCurrentQuality(root: THREE.Object3D): void {
@@ -659,9 +806,12 @@ export class WuxiaEngine {
     this.editor.setMode(isEditor);
 
     for (const entry of this.entityObjects.values()) {
-      if (entry.kind === 'trigger' || entry.kind === 'spawn') {
+      if (entry.kind === 'trigger' || entry.kind === 'spawn' || entry.kind === 'waypoint') {
         entry.obj.visible = isEditor;
       }
+    }
+    if (this.waypointRouteGroup) {
+      this.waypointRouteGroup.visible = isEditor;
     }
     for (const ring of this.interactProxyRings) {
       ring.visible = isEditor;
@@ -2190,6 +2340,10 @@ export class WuxiaEngine {
       this.pendingMovePlayer = null;
     }
 
+    if (!this.core.isContextLost()) {
+      this.callbacks.onRenderIssue?.(null);
+    }
+
     const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
     const hasPlayerGlb = Boolean(protagonistGltfUrl && protagonistGltfUrl !== 'none');
     if (hasRealGlb || hasPlayerGlb) {
@@ -2605,6 +2759,22 @@ export class WuxiaEngine {
           const texReport = composed.textureReport;
           if (texReport && (texReport.failed > 0 || texReport.terrainFailed > 0)) {
             this.sceneReturns.clear();
+            this.reportTextureIssue(
+              texReport,
+              composed.metaError,
+              sceneDef.id,
+              sceneDef.name,
+              sceneDef.sceneGltfUrl
+            );
+          } else if (composed.metaError) {
+            this.callbacks.onRenderIssue?.({
+              kind: 'textures-missing',
+              severity: 'warning',
+              sceneId: sceneDef.id,
+              sceneName: sceneDef.name,
+              assetUrl: sceneDef.sceneMetaUrl,
+              detail: `场景元数据 (.meta.json) 异常: ${composed.metaError}\n${this.core.getDiagnosticsSummary()}`,
+            });
           }
           // A restored scene keeps its linked shaders. Still render a real
           // frame for the new camera, lighting, actors and visibility flags.
@@ -2631,8 +2801,20 @@ export class WuxiaEngine {
         }
       } catch (err) {
         console.warn(`[WuxiaEngine] Scene compose failed for ${sceneDef.id}:`, err);
-        if (hasRealGlb && !this.disposed && this.loadSeq === mySeq) {
-          this.configureSceneLighting(this.currentSceneDef ?? sceneDef);
+        if (!this.disposed && this.loadSeq === mySeq) {
+          if (hasRealGlb) {
+            this.core.scene.background = new THREE.Color('#0c0b0e');
+            this.core.scene.fog = null;
+          }
+          const msg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+          this.callbacks.onRenderIssue?.({
+            kind: 'scene-load-failed',
+            severity: 'error',
+            sceneId: sceneDef.id,
+            sceneName: sceneDef.name,
+            assetUrl: sceneDef.sceneGltfUrl,
+            detail: `${msg}\n${this.core.getDiagnosticsSummary()}`,
+          });
         }
       } finally {
         if (!this.disposed && this.loadSeq === mySeq) {
@@ -2667,6 +2849,24 @@ export class WuxiaEngine {
     return mesh;
   }
 
+  private registerEntityWindRef(
+    entityKey: string,
+    holder: THREE.Object3D,
+    seq: number,
+    ref: { uTime: { value: number }; uWindStrength: { value: number } }
+  ): void {
+    if (this.disposed || this.loadSeq !== seq) return;
+    if (this.entityObjects.get(entityKey)?.obj !== holder) return;
+    let list = this.propWindByKey.get(entityKey);
+    if (!list) {
+      list = [];
+      this.propWindByKey.set(entityKey, list);
+    }
+    if (!list.some((w) => w.uTime === ref.uTime)) {
+      list.push(ref);
+    }
+  }
+
   private createPropObjectForDef(
     prop: SceneDef['props'][number],
     seq: number,
@@ -2689,6 +2889,7 @@ export class WuxiaEngine {
     const actorScale = this.mode === 'editor' ? undefined : this.actorScaleUniform;
     if (prop.gltfUrl) {
       holder.add(this.createLoadingPlaceholderBox(0xfbbf24));
+      let mounted = false;
       const windRefs: Array<{ uTime: { value: number }; uWindStrength: { value: number } }> = [];
       const p = buildScenePropObject(prop.kind, prop.colorTint, prop.gltfUrl, {
         viewTarget,
@@ -2699,7 +2900,13 @@ export class WuxiaEngine {
         materialOverrides: prop.materialOverrides,
         onShaderCreated: (_m, refs) => {
           if (refs.uTime && refs.uWindStrength) {
-            windRefs.push({ uTime: refs.uTime, uWindStrength: refs.uWindStrength });
+            const entry = { uTime: refs.uTime, uWindStrength: refs.uWindStrength };
+            windRefs.push(entry);
+            // Register lazily when Three.js triggers onBeforeCompile on the first render/compile
+            // (possibly long after .then() and after unrelated entitySyncSeq bumps) (#1580).
+            if (mounted) {
+              this.registerEntityWindRef(propKey, holder, seq, entry);
+            }
           }
         },
         onError: (err) => {
@@ -2717,8 +2924,9 @@ export class WuxiaEngine {
         disposeObjectSubtree(holder);
         holder.clear();
         holder.add(obj);
-        if (windRefs.length > 0) {
-          this.propWindByKey.set(propKey, windRefs);
+        mounted = true;
+        for (const entry of windRefs) {
+          this.registerEntityWindRef(propKey, holder, seq, entry);
         }
         this.tagEntitySubtree('prop', prop.id, holder);
         this.rebuildDynamicNavCollisions(this.currentSceneDef);
@@ -2830,7 +3038,10 @@ export class WuxiaEngine {
       !npc.gltfUrl &&
       (Boolean(npc.embeddedInScene) || Boolean(npc.targetNodePaths?.length));
     const rev = isLocalModAssetPath(customUrl) ? getRuntimeAssetContextVersion() : 0;
-    const sig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|rev=${rev}|${
+    const matRev = getMaterialProfileRevision();
+    const npcKey = `npc:${npc.id}`;
+    this.propWindByKey.delete(npcKey);
+    const sig = `npc|${npc.characterId}|${npc.entityKind ?? 'npc'}|${customUrl ?? ''}|rev=${rev}|mat=${matRev}|${
       isBakedInGlb ? 1 : 0
     }|${npc.interactRadius}|${info?.modelStyle ?? 'hero'}`;
 
@@ -2848,7 +3059,16 @@ export class WuxiaEngine {
       // Static prop models (e.g. collectible scrolls/pages) should not receive the 1.15m character shadow disc.
       const holder = new THREE.Group();
       holder.add(this.createLoadingPlaceholderBox(0x38bdf8));
+      let mounted = false;
+      const windRefs: Array<{ uTime: { value: number }; uWindStrength: { value: number } }> = [];
       const p = buildScenePropObject('altar', undefined, npc.gltfUrl, {
+        onShaderCreated: (_m, refs) => {
+          if (refs.uTime && refs.uWindStrength) {
+            const entry = { uTime: refs.uTime, uWindStrength: refs.uWindStrength };
+            windRefs.push(entry);
+            if (mounted) this.registerEntityWindRef(npcKey, holder, seq, entry);
+          }
+        },
         onError: (err) => {
           this.callbacks.onEditorModelError?.(
             `npc:${npc.id}`,
@@ -2865,6 +3085,10 @@ export class WuxiaEngine {
         holder.clear();
         this.applyCurrentQuality(loaded);
         holder.add(loaded);
+        mounted = true;
+        for (const entry of windRefs) {
+          this.registerEntityWindRef(npcKey, holder, seq, entry);
+        }
         this.tagEntitySubtree('npc', npc.id, holder);
         if (
           this.mode === 'editor' &&
@@ -2964,7 +3188,10 @@ export class WuxiaEngine {
       !chest.gltfUrl &&
       (Boolean(chest.embeddedInScene) || Boolean(chest.targetNodePaths?.length));
     const rev = isLocalModAssetPath(chest.gltfUrl) ? getRuntimeAssetContextVersion() : 0;
-    const sig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}|rev=${rev}`;
+    const matRev = getMaterialProfileRevision();
+    const chestKey = `chest:${chest.id}`;
+    this.propWindByKey.delete(chestKey);
+    const sig = `chest|${isBakedInGlb ? 1 : 0}|${chest.gltfUrl ?? ''}|rev=${rev}|mat=${matRev}`;
 
     let group: THREE.Object3D;
     if (isBakedInGlb) {
@@ -2975,7 +3202,16 @@ export class WuxiaEngine {
     } else if (chest.gltfUrl) {
       const holder = new THREE.Group();
       holder.add(this.createLoadingPlaceholderBox(0xf59e0b));
+      let mounted = false;
+      const windRefs: Array<{ uTime: { value: number }; uWindStrength: { value: number } }> = [];
       const p = buildScenePropObject('altar', undefined, chest.gltfUrl, {
+        onShaderCreated: (_m, refs) => {
+          if (refs.uTime && refs.uWindStrength) {
+            const entry = { uTime: refs.uTime, uWindStrength: refs.uWindStrength };
+            windRefs.push(entry);
+            if (mounted) this.registerEntityWindRef(chestKey, holder, seq, entry);
+          }
+        },
         onError: (err) => {
           this.callbacks.onEditorModelError?.(
             `chest:${chest.id}`,
@@ -2991,6 +3227,10 @@ export class WuxiaEngine {
         disposeObjectSubtree(holder);
         holder.clear();
         holder.add(loaded);
+        mounted = true;
+        for (const entry of windRefs) {
+          this.registerEntityWindRef(chestKey, holder, seq, entry);
+        }
         this.tagEntitySubtree('chest', chest.id, holder);
         if (
           this.mode === 'editor' &&
@@ -3050,12 +3290,9 @@ export class WuxiaEngine {
     }
 
     for (const portal of sceneDef.portals) {
-      const mesh = hasRealGlb
-        ? this.createInteractProxyRing(0x22d3ee, Math.min(1.3, portal.radius * 0.45))
-        : createPortalMesh();
+      const mesh = this.createInteractProxyRing(0x22d3ee, Math.min(1.3, portal.radius * 0.45));
       mesh.position.set(portal.position.x, portal.position.y, portal.position.z);
-      if (!hasRealGlb) this.portalsList.push({ id: portal.id, obj: mesh });
-      this.entityVisualSigs.set(`portal:${portal.id}`, `portal|${hasRealGlb ? 1 : 0}|${portal.radius}`);
+      this.entityVisualSigs.set(`portal:${portal.id}`, `portal|${portal.radius}`);
       this.registerEntity('portal', portal.id, mesh);
 
       if (sceneDef.isWorldMap) {
@@ -3238,6 +3475,11 @@ export class WuxiaEngine {
     this.entityTargetPaths.clear();
     this.pickableEntities = [];
     this.interactProxyRings = [];
+    if (this.waypointRouteGroup) {
+      this.waypointRouteGroup.parent?.remove(this.waypointRouteGroup);
+      disposeObjectSubtree(this.waypointRouteGroup);
+      this.waypointRouteGroup = null;
+    }
     this.chestLids.clear();
     this.activeChestAnims = [];
     if (this.ownedBoatNode) {
@@ -3348,6 +3590,33 @@ export class WuxiaEngine {
           // Safe fallback on headless or mock WebGL contexts
         } finally {
           this.core.scene.remove(vfxWarmup);
+        }
+      },
+      onError: (err, url) => {
+        if (this.disposed) return;
+        const msg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+        this.callbacks.onRenderIssue?.({
+          kind: 'battle-scene-load-failed',
+          severity: 'error',
+          sceneId: lightingScene?.id,
+          sceneName: lightingScene?.name,
+          assetUrl: url,
+          detail: `${msg}\n${this.core.getDiagnosticsSummary()}`,
+        });
+      },
+      onTextureIssue: (report, metaError, url) => {
+        if (this.disposed) return;
+        if (report.failed > 0 || report.terrainFailed > 0) {
+          this.reportTextureIssue(report, metaError, lightingScene?.id, lightingScene?.name, url);
+        } else if (metaError) {
+          this.callbacks.onRenderIssue?.({
+            kind: 'textures-missing',
+            severity: 'warning',
+            sceneId: lightingScene?.id,
+            sceneName: lightingScene?.name,
+            assetUrl: metaUrl,
+            detail: `战斗场景元数据 (.meta.json) 异常: ${metaError}\n${this.core.getDiagnosticsSummary()}`,
+          });
         }
       },
     });
@@ -3694,6 +3963,11 @@ export class WuxiaEngine {
           false
         );
       }
+      if (target.id === this.activeWaypointNpcId) {
+        this.refreshWaypointRouteLine(this.currentSceneDef);
+      }
+    } else if (target.kind === 'waypoint') {
+      this.refreshWaypointRouteLine(this.currentSceneDef);
     } else if (target.kind === 'chest') {
       const chest = this.currentSceneDef.chests.find((c) => c.id === target.id);
       if (chest?.targetNodePaths?.length && !chest.gltfUrl) {
@@ -3720,6 +3994,7 @@ export class WuxiaEngine {
         JSON.stringify(previous?.atmosphere) !== JSON.stringify(sceneDef.atmosphere)) {
       this.env.setOverrides(this.atmosphereFor(sceneDef));
     }
+
     const hasRealGlb = Boolean(sceneDef.sceneGltfUrl);
 
     const desiredKeys = new Set<string>();
@@ -3850,15 +4125,13 @@ export class WuxiaEngine {
 
     this.portalsList = [];
     for (const portal of sceneDef.portals) {
-      const nextSig = `portal|${hasRealGlb ? 1 : 0}|${portal.radius}`;
+      const nextSig = `portal|${portal.radius}`;
       rebuildIfChanged(
         `portal:${portal.id}`,
         'portal',
         portal.id,
         () => {
-          const mesh = hasRealGlb
-            ? this.createInteractProxyRing(0x22d3ee, Math.min(1.3, portal.radius * 0.45))
-            : createPortalMesh();
+          const mesh = this.createInteractProxyRing(0x22d3ee, Math.min(1.3, portal.radius * 0.45));
           mesh.position.set(portal.position.x, portal.position.y, portal.position.z);
           return { obj: mesh, sig: nextSig };
         },
@@ -3867,10 +4140,6 @@ export class WuxiaEngine {
           obj.position.set(portal.position.x, portal.position.y, portal.position.z);
         }
       );
-      const pEnt = this.entityObjects.get(`portal:${portal.id}`);
-      if (pEnt && !hasRealGlb) {
-        this.portalsList.push({ id: portal.id, obj: pEnt.obj });
-      }
     }
 
     for (const trig of sceneDef.triggers) {
@@ -3951,6 +4220,7 @@ export class WuxiaEngine {
       }
     );
 
+    this.syncActiveWaypointEntities(sceneDef);
     this.pickableEntities = Array.from(this.entityObjects.values()).map((e) => e.obj);
     this.interactProxyRings = [];
     for (const ent of this.entityObjects.values()) {
@@ -5970,6 +6240,8 @@ export class WuxiaEngine {
   private raycastGroundUnderPointer(): THREE.Vector3 | null {
     this.raycaster.setFromCamera(this.pointer, this.core.camera);
     const floorTarget = this.composedScene?.root ?? this.composedScene?.glbRoot ?? this.composedScene?.terrainMesh;
+    const playerY = this.player.pos.y;
+    const navMesh = this.player.getNavMesh();
     if (floorTarget) {
       const floorMeshes: THREE.Object3D[] = [];
       floorTarget.traverseVisible((o) => {
@@ -5977,6 +6249,9 @@ export class WuxiaEngine {
         if (
           !m.isMesh ||
           (m as THREE.SkinnedMesh).isSkinnedMesh ||
+          m.userData?.isNonWalkableSurface ||
+          m.userData?.isLandscapeDetail ||
+          m.userData?.isFoliageScatter ||
           m.userData?.isJyx2Outline ||
           m.userData?.isJyx2Lightbeam ||
           m.userData?.isJyx2GhostDepth ||
@@ -5994,10 +6269,17 @@ export class WuxiaEngine {
         const entrance = ground && worldCaveTarget(ground);
         if (entrance) return entrance;
       }
-      if (hits.length > 0) return hits[0].point.clone();
+      const walkableHit = pickWalkableGroundHit(hits, {
+        floorTarget,
+        playerY,
+        navMesh,
+        allowElevatedOnNav: true,
+      });
+      if (walkableHit) return walkableHit.point.clone();
     }
     const groundPt = new THREE.Vector3();
-    return this.raycaster.ray.intersectPlane(this.groundPlane, groundPt) ? groundPt : null;
+    const playerPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -playerY);
+    return this.raycaster.ray.intersectPlane(playerPlane, groundPt) ? groundPt : null;
   }
 
   private updatePointerNDC(e: PointerEvent): void {
@@ -6134,13 +6416,13 @@ export class WuxiaEngine {
           this.terrainRevealWeight.value = 0;
           this.mapRevealSetVisible?.(false);
         }
-        if (this.propWindByKey.size > 0) {
-          const wStrength = this.env.getWindStrength();
-          for (const list of this.propWindByKey.values()) {
-            for (const entry of list) {
-              entry.uTime.value = elapsed;
-              entry.uWindStrength.value = wStrength;
-            }
+      }
+      if (this.mode !== 'battle' && this.propWindByKey.size > 0) {
+        const wStrength = this.env.getWindStrength();
+        for (const list of this.propWindByKey.values()) {
+          for (const entry of list) {
+            entry.uTime.value = elapsed;
+            entry.uWindStrength.value = wStrength;
           }
         }
       }
@@ -6165,8 +6447,33 @@ export class WuxiaEngine {
       }
       if (this.mode === 'explore' && this.currentSceneDef) {
         const sceneNpcs = this.currentSceneDef.npcs;
+        const navReady = this.sceneReady && !this.composingWorld;
+        const navForNpc = this.player.getNavMesh();
         this.npcBehaviors.update(dt, {
           isPausedGlobally: this.inputBlocked,
+          isSceneNavReady: navReady,
+          navMesh: navForNpc,
+          getDynamicActors: (selfNpcId) => {
+            const actors: Array<{ id: string; x: number; y: number; z: number; radius: number }> = [
+              {
+                id: 'player',
+                x: this.player.pos.x,
+                y: this.player.pos.y,
+                z: this.player.pos.z,
+                radius: 0.35,
+              },
+            ];
+            const tmp = new THREE.Vector3();
+            for (const other of sceneNpcs) {
+              if (other.id === selfNpcId || other.collidable === false) continue;
+              if ((other.entityKind ?? 'npc') !== 'npc') continue;
+              const entry = this.entityObjects.get(`npc:${other.id}`);
+              if (!entry || !this.isHierarchyVisible(entry.obj)) continue;
+              entry.obj.getWorldPosition(tmp);
+              actors.push({ id: `npc:${other.id}`, x: tmp.x, y: tmp.y, z: tmp.z, radius: 0.32 });
+            }
+            return actors;
+          },
           getEntityObject: (npcId) => this.entityObjects.get(`npc:${npcId}`)?.obj,
           getHandle: (npcId) => this.npcHandlesById.get(npcId),
           sampleGroundY: (x, refY, z) => this.sampleFloorForNav(x, refY, z) ?? refY,
@@ -6855,8 +7162,9 @@ export class WuxiaEngine {
       // don't push hundreds of far-away capsules into NavMesh pathfinding every tick.
       if (dist > 22) continue;
       // Never drop an already-active collider just because the player walked right up to its rim
-      // (~0.60m). Only defer newly appearing colliders when they actually overlap the player.
-      if (!this.activeCharacterColliderUuids.has(body.uuid) && dist < COLLISION_RADIUS - 0.03) continue;
+      // (~0.60m). Defer newly appearing colliders with a generous margin (0.68m) so closing a
+      // dialogue never traps the player inside a 3cm off-mesh band [0.57m, 0.60m).
+      if (!this.activeCharacterColliderUuids.has(body.uuid) && dist < COLLISION_RADIUS + 0.08) continue;
       nextActiveUuids.add(body.uuid);
       obstacles.push({
         nodePath: `character:${body.uuid}`,
@@ -7308,6 +7616,27 @@ export class WuxiaEngine {
           });
         }
       }
+      if (this.activeWaypointNpcId) {
+        const wpNpc = this.currentSceneDef.npcs.find((n) => n.id === this.activeWaypointNpcId);
+        const wps = wpNpc?.behavior?.waypoints ?? [];
+        for (let i = 0; i < wps.length; i++) {
+          const wpId = makeWaypointEntityId(this.activeWaypointNpcId, i);
+          const entry = this.entityObjects.get(`waypoint:${wpId}`);
+          if (!entry || !entry.obj.visible) continue;
+          const sc = proj(entry.obj.position.clone().add(new THREE.Vector3(0, 1.35, 0)));
+          if (!sc) continue;
+          const wp = wps[i];
+          const deg =
+            wp.rotY !== undefined ? ` · ${Math.round((wp.rotY * 180) / Math.PI)}°` : '';
+          labels.push({
+            id: `waypoint:${wpId}`,
+            x: sc.x,
+            y: sc.y,
+            title: `#${i + 1}${deg}`,
+            kind: 'waypoint',
+          });
+        }
+      }
       let emittedProps = 0;
       for (const prop of this.currentSceneDef.props) {
         const isSel =
@@ -7333,6 +7662,146 @@ export class WuxiaEngine {
     if (labels.length === 0 && this.lastEmittedLabelCount === 0) return;
     this.lastEmittedLabelCount = labels.length;
     this.callbacks.onScreenLabels(labels);
+  }
+
+  /** Sets which NPC's behavior waypoints are currently visualized & editable in 3D editor mode (#1586). */
+  public setActiveWaypointNpcId(npcId: string | null): void {
+    if (this.activeWaypointNpcId === npcId) return;
+    this.activeWaypointNpcId = npcId;
+    if (!this.currentSceneDef) return;
+    this.syncActiveWaypointEntities(this.currentSceneDef);
+    this.pickableEntities = Array.from(this.entityObjects.values()).map((e) => e.obj);
+    if (this.mode === 'editor') {
+      this.editor.setSelectionTargets(
+        this.editorSelectedTargets,
+        this.entityObjects,
+        true,
+        (np) => this.resolveSceneNodeObject(np)
+      );
+    }
+  }
+
+  private syncActiveWaypointEntities(sceneDef: SceneDef): void {
+    const keepKeys = new Set<string>();
+    const npc =
+      this.mode === 'editor' && this.activeWaypointNpcId
+        ? sceneDef.npcs.find((n) => n.id === this.activeWaypointNpcId)
+        : undefined;
+    const wps = npc?.behavior?.waypoints ?? [];
+
+    if (npc && wps.length > 0) {
+      for (let i = 0; i < wps.length; i++) {
+        const wp = wps[i];
+        const wpId = makeWaypointEntityId(npc.id, i);
+        const key = `waypoint:${wpId}`;
+        keepKeys.add(key);
+
+        const prevPos = i === 0 ? npc.position : wps[i - 1].position;
+        const autoYaw = Math.atan2(wp.position.x - prevPos.x, wp.position.z - prevPos.z);
+        const hasFacing = wp.rotY !== undefined;
+        const yaw = hasFacing ? wp.rotY! : autoYaw;
+        const selected = this.editorSelectedTargets.some(
+          (t) => t.kind === 'waypoint' && t.id === wpId
+        );
+        const sig = `wp|${hasFacing ? 1 : 0}|${selected ? 1 : 0}`;
+        const existing = this.entityObjects.get(key);
+        if (existing && this.entityVisualSigs.get(key) === sig) {
+          existing.obj.position.set(wp.position.x, wp.position.y, wp.position.z);
+          existing.obj.rotation.y = yaw;
+          existing.obj.visible = this.mode === 'editor';
+        } else {
+          if (existing) {
+            existing.obj.parent?.remove(existing.obj);
+            disposeObjectSubtree(existing.obj);
+            this.entityObjects.delete(key);
+          }
+          const marker = createWaypointMarkerMesh(hasFacing, selected);
+          marker.position.set(wp.position.x, wp.position.y, wp.position.z);
+          marker.rotation.y = yaw;
+          marker.visible = this.mode === 'editor';
+          this.entityVisualSigs.set(key, sig);
+          this.registerEntity('waypoint', wpId, marker);
+        }
+      }
+    }
+
+    for (const [k, ent] of Array.from(this.entityObjects.entries())) {
+      if (ent.kind === 'waypoint' && !keepKeys.has(k)) {
+        ent.obj.parent?.remove(ent.obj);
+        disposeObjectSubtree(ent.obj);
+        this.entityObjects.delete(k);
+        this.entityVisualSigs.delete(k);
+      }
+    }
+
+    this.refreshWaypointRouteLine(sceneDef);
+  }
+
+  private refreshWaypointRouteLine(sceneDef: SceneDef): void {
+    if (this.waypointRouteGroup) {
+      this.waypointRouteGroup.parent?.remove(this.waypointRouteGroup);
+      disposeObjectSubtree(this.waypointRouteGroup);
+      this.waypointRouteGroup = null;
+    }
+    if (this.mode !== 'editor' || !this.activeWaypointNpcId) return;
+    const npc = sceneDef.npcs.find((n) => n.id === this.activeWaypointNpcId);
+    const wps = npc?.behavior?.waypoints ?? [];
+    if (!npc || wps.length === 0) return;
+
+    const group = new THREE.Group();
+    group.name = 'NpcWaypointRouteOverlay';
+    const npcObj = this.entityObjects.get(`npc:${npc.id}`)?.obj;
+    const startPos = npcObj
+      ? new THREE.Vector3(npcObj.position.x, npcObj.position.y + 0.18, npcObj.position.z)
+      : new THREE.Vector3(npc.position.x, npc.position.y + 0.18, npc.position.z);
+    const pts: THREE.Vector3[] = [startPos];
+    for (let i = 0; i < wps.length; i++) {
+      const wpId = makeWaypointEntityId(npc.id, i);
+      const wpObj = this.entityObjects.get(`waypoint:${wpId}`)?.obj;
+      pts.push(
+        wpObj
+          ? new THREE.Vector3(wpObj.position.x, wpObj.position.y + 0.18, wpObj.position.z)
+          : new THREE.Vector3(wps[i].position.x, wps[i].position.y + 0.18, wps[i].position.z)
+      );
+    }
+
+    const loopMode = npc.behavior?.loop ?? 'once';
+    const lineColor = loopMode === 'pingpong' ? 0xf59e0b : 0x38bdf8;
+    const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    const lineMat = new THREE.LineBasicMaterial({ color: lineColor, transparent: true, opacity: 0.9 });
+    group.add(new THREE.Line(lineGeo, lineMat));
+
+    // Mid-segment direction cones showing waypoint order.
+    const coneGeo = new THREE.ConeGeometry(0.11, 0.28, 6);
+    coneGeo.rotateX(Math.PI / 2);
+    const coneMat = new THREE.MeshBasicMaterial({ color: lineColor });
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const len = a.distanceTo(b);
+      if (len < 0.6) continue;
+      const cone = new THREE.Mesh(coneGeo, coneMat);
+      cone.position.lerpVectors(a, b, 0.5);
+      cone.lookAt(b);
+      group.add(cone);
+    }
+
+    // Closing return edge for loop patrol mode.
+    if (loopMode === 'loop' && pts.length >= 2) {
+      const retGeo = new THREE.BufferGeometry().setFromPoints([
+        pts[pts.length - 1],
+        pts.length >= 3 ? pts[1] : pts[0],
+      ]);
+      const retMat = new THREE.LineBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.72,
+      });
+      group.add(new THREE.Line(retGeo, retMat));
+    }
+
+    this.waypointRouteGroup = group;
+    this.worldGroup.add(group);
   }
 
   /** Renders one fresh frame synchronously and returns a scaled JPEG data URL for AI vision / snapshots. */

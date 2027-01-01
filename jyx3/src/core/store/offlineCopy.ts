@@ -157,6 +157,7 @@ export function parseOfflineManifest(raw: unknown): OfflineCopyManifest {
     buildId: m.buildId!,
     totalBytes: m.files!.reduce((n, f) => n + f[1], 0),
     files: m.files!,
+    ...(typeof m.filterKey === 'string' ? { filterKey: m.filterKey } : {}),
   };
 }
 

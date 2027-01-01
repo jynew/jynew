@@ -3,7 +3,7 @@
   --pad-left: max(var(--side), var(--safe-l));
   --pad-right: max(var(--side), var(--safe-r));
   --top: max(var(--safe-t), clamp(8px, 1.5cqh, 23px));
-  --dock: clamp(105px, 15.7cqh, 188px);
+  --dock: clamp(92px, 12.8cqh, 136px);
   --bottom: calc(var(--dock) + var(--safe-b));
   --start: calc(var(--top) + 5.7em);
   --slate: #161516ea;
@@ -355,7 +355,7 @@ html[lang='en'] .battle-actions button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.8em;
+  gap: 1.1em;
   position: absolute;
   inset: auto 0 0 0;
   padding: 0 var(--pad-right) var(--safe-b) var(--pad-left);
@@ -369,17 +369,16 @@ html[lang='en'] .battle-actions button {
   align-items: center;
   align-self: stretch;
   min-height: 0;
-  gap: 1.1em;
-  width: 32%;
-  max-width: 33em;
+  gap: 0.75em;
+  width: clamp(205px, 23%, 24em);
   flex: none;
 }
 .battle-dock.has-mid .battle-actor {
-  width: 27%;
-  max-width: 28em;
+  width: clamp(185px, 20.5%, 21.5em);
 }
 .battle-dock-mid {
-  flex: 1 1 26%;
+  flex: 0 1 17%;
+  max-width: 14em;
   min-width: 0;
   max-height: calc(100% - 0.6em);
   overflow-y: auto;
@@ -388,7 +387,7 @@ html[lang='en'] .battle-actions button {
   flex-direction: column;
   justify-content: center;
   gap: 0.2em;
-  padding: 0.25em 0.85em;
+  padding: 0.25em 0.7em;
   border-left: 1px solid #cfb78738;
   border-right: 1px solid #cfb78738;
   color: #f0e6d2;
@@ -414,7 +413,7 @@ html[lang='en'] .battle-actions button {
   text-align: right;
 }
 .battle-actor > .ink-avatar {
-  width: min(7.1cqw, calc(var(--dock) - 1.48em));
+  width: min(5.4cqw, calc(var(--dock) - 1.1em));
   box-shadow: 0 0 0 2px #efe4cb6b;
   border: 2px solid #bfcde5;
 }
@@ -433,12 +432,12 @@ html[lang='en'] .battle-actions button {
   display: flex;
   align-items: baseline;
   gap: 0.65em;
-  margin-bottom: 0.38em;
+  margin-bottom: 0.2em;
   white-space: nowrap;
 }
 .actor-title > b {
-  font: 700 1.45em/1.3 var(--song);
-  letter-spacing: 0.14em;
+  font: 700 1.25em/1.2 var(--song);
+  letter-spacing: 0.1em;
   text-overflow: ellipsis;
   overflow: hidden;
 }
@@ -479,8 +478,9 @@ html[lang='en'] .battle-actions button {
   white-space: normal;
 }
 .actor-status .ink-vitals {
-  gap: 0.24em;
-  line-height: 1.28;
+  gap: 0.16em;
+  line-height: 1.2;
+  font-size: 0.88em;
 }
 .actor-status .ink-vitals > div:first-child > span:last-child {
   color: var(--hp-ink, #fff9ee);
@@ -489,36 +489,79 @@ html[lang='en'] .battle-actions button {
   color: var(--mp-ink, #fff9ee);
 }
 .actor-status .ink-meter {
-  height: 6px;
+  height: 5px;
   background: #fcf3e72b;
 }
 .actor-status .ink-meter i {
   filter: brightness(1.35) saturate(0.83);
 }
 .battle-skills {
+  flex: 0 1 auto;
   display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
   max-height: 100%;
-  gap: 0.45em;
   min-width: 0;
-  overflow: auto;
-  padding: 0.35em 0.18em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 2px;
   pointer-events: auto;
   scroll-padding: 4px;
+  scrollbar-width: thin;
 }
 .battle-skills button {
   position: relative;
-  padding: 0.65em 1.25em 0.65em 0.72em;
-  text-align: left;
-  gap: 0.73em;
-  border-color: #dbbe865c;
-  background: linear-gradient(110deg, #342f285c, #13110f42);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: clamp(60px, 5.2cqw, 78px);
+  min-width: 0;
+  min-height: 0;
+  padding: 4px 3px 3px;
+  border-radius: 5px;
+  text-align: center;
+  border-color: #dbbe864d;
+  background: linear-gradient(180deg, #2b251e96, #1412109c);
 }
-.battle-skills .ink-art,
+.battle-skills button:disabled {
+  opacity: 0.45;
+  filter: grayscale(0.5);
+}
+.battle-skills .skill-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(44px, 6.2cqh, 58px);
+  height: clamp(44px, 6.2cqh, 58px);
+  border-radius: 6px;
+  border: 1px solid #dbbe8655;
+  background: radial-gradient(circle, #352e2499, #12100ecc);
+  box-shadow: inset 0 0 6px #00000080;
+  flex: none;
+}
+.battle-skills .ink-art {
+  width: 84%;
+  height: 84%;
+  flex: none;
+  box-shadow: 0 1px 4px black;
+}
 .battle-choice .ink-art {
   width: clamp(34px, 3.55cqw, 75px);
   box-shadow: 0 1px 4px black;
 }
-.battle-skills b,
+.battle-skills .skill-name {
+  font: 600 11.5px/1.2 var(--song);
+  display: block;
+  width: 100%;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff6e5;
+}
 .battle-choice b {
   font: 600 1.23em/1.6 var(--song);
   display: inline-block;
@@ -529,17 +572,38 @@ html[lang='en'] .battle-actions button {
   max-width: 8em;
   vertical-align: middle;
 }
-.battle-skills small {
-  display: block;
-}
 .battle-skills .ink-key {
   border: 0;
-  font-size: 0.75em;
   position: absolute;
-  top: 0;
-  right: 0;
-  color: #f3d4ac;
-  background: #eee3ce1c;
+  top: 1px;
+  left: 1px;
+  right: auto;
+  min-width: 0;
+  padding: 1px 3px;
+  font-size: 9.5px;
+  line-height: 1;
+  border-radius: 3px;
+  color: #f8e2b8;
+  background: #120f0dd8;
+}
+.battle-skills .skill-lv,
+.battle-skills .skill-mp {
+  position: absolute;
+  right: 1px;
+  padding: 1px 3px;
+  font: 600 9.5px/1 var(--app-font-sans);
+  border-radius: 3px;
+  pointer-events: none;
+}
+.battle-skills .skill-lv {
+  top: 1px;
+  color: #f4d898;
+  background: #120f0dd0;
+}
+.battle-skills .skill-mp {
+  bottom: 1px;
+  color: #9ad4ff;
+  background: #0b1826d8;
 }
 .battle-tip {
   position: absolute;
@@ -859,7 +923,7 @@ html[data-nav='keys'] .forecast-list {
 @container game (max-width: 1150px) or (max-height: 670px) {
   .tactical-hud {
     --side: 1.6cqw;
-    --dock: 100px;
+    --dock: 84px;
     --start: calc(var(--top) + 4.55em);
     font-size: 13.5px;
   }
@@ -884,7 +948,7 @@ html[data-nav='keys'] .forecast-list {
     height: clamp(42px, 6.6cqh, 63px);
   }
   .battle-actor {
-    width: 31%;
+    width: clamp(190px, 24%, 23em);
     gap: 0.7em;
   }
   .actor-title {
@@ -897,9 +961,16 @@ html[data-nav='keys'] .forecast-list {
     gap: 1em;
   }
   .battle-skills button {
-    padding: 0.55em 1em 0.55em 0.5em;
-    gap: 0.6em;
-    font-size: 0.97em;
+    width: 58px;
+    padding: 3px 2px 2px;
+    gap: 2px;
+  }
+  .battle-skills .skill-slot {
+    width: 40px;
+    height: 40px;
+  }
+  .battle-skills .skill-name {
+    font-size: 11px;
   }
   .battle-skills .ink-key {
     display: none;
@@ -929,7 +1000,7 @@ html[data-nav='keys'] .forecast-list {
 }
 @container game (max-height: 520px) or (max-width: 850px) {
   .tactical-hud {
-    --dock: 73px;
+    --dock: 70px;
     --top: max(3px, var(--safe-t));
     --start: calc(var(--top) + 50px);
     --side: 9px;
@@ -1004,7 +1075,7 @@ html[data-nav='keys'] .forecast-list {
     display: none;
   }
   .battle-actor {
-    width: 29%;
+    width: clamp(148px, 24%, 200px);
     gap: 7px;
   }
   .actor-title {
@@ -1031,24 +1102,36 @@ html[data-nav='keys'] .forecast-list {
     height: 4px;
   }
   .battle-actor > .ink-avatar {
-    width: 44px;
+    width: 42px;
   }
   .battle-dock {
     gap: 7px;
   }
   .battle-skills {
     gap: 4px;
+    padding: 2px 1px;
   }
   .battle-skills button {
-    padding: 0.45em 0.52em;
-    gap: 0.4em;
-    min-height: 51px;
+    width: 52px;
+    padding: 3px 2px 2px;
+    gap: 2px;
+    min-height: 0;
   }
-  .battle-skills .ink-art,
+  .battle-skills .skill-slot {
+    width: 38px;
+    height: 38px;
+  }
   .battle-choice .ink-art {
     width: 32px;
   }
-  .battle-skills b,
+  .battle-skills .skill-name {
+    font-size: 10.5px;
+  }
+  .battle-skills .skill-lv,
+  .battle-skills .skill-mp {
+    font-size: 8.5px;
+    padding: 1px 2px;
+  }
   .battle-choice b {
     font-size: 14px;
     letter-spacing: 0.02em;
@@ -1129,10 +1212,23 @@ html[data-nav='keys'] .forecast-list {
     display: none;
   }
   .battle-actor {
-    width: 27%;
+    width: 23%;
   }
   .battle-dock.has-mid .battle-actor {
-    width: 24%;
+    width: 21%;
+  }
+  .battle-skills {
+    gap: 3px;
+  }
+  .battle-skills button {
+    width: 48px;
+  }
+  .battle-skills .skill-slot {
+    width: 36px;
+    height: 36px;
+  }
+  .battle-skills .skill-name {
+    font-size: 10px;
   }
   .battle-dock-mid {
     padding: 0.15em 0.45em;

@@ -16,7 +16,29 @@ export type RendererMode = EngineMode;
 export type { GraphicsQuality } from '../../core/store/graphicsQuality';
 export type FrameRateMode = 'steady60' | 'high_refresh';
 export type ViewportMode = 'topdown' | 'topdown_close' | 'follow';
-export type EditorEntityKind = 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'light' | 'spawn' | 'sceneNode';
+export type EditorEntityKind =
+  | 'prop'
+  | 'npc'
+  | 'chest'
+  | 'portal'
+  | 'trigger'
+  | 'light'
+  | 'spawn'
+  | 'sceneNode'
+  | 'waypoint';
+
+const WAYPOINT_ID_SEP = '::wp::';
+export function makeWaypointEntityId(npcId: string, index: number): string {
+  return `${npcId}${WAYPOINT_ID_SEP}${index}`;
+}
+export function parseWaypointEntityId(id: string): { npcId: string; index: number } | null {
+  const pos = id.lastIndexOf(WAYPOINT_ID_SEP);
+  if (pos <= 0) return null;
+  const npcId = id.slice(0, pos);
+  const idx = Number(id.slice(pos + WAYPOINT_ID_SEP.length));
+  if (!Number.isInteger(idx) || idx < 0) return null;
+  return { npcId, index: idx };
+}
 
 export interface SelectedEditorTarget {
   kind: EditorEntityKind;
@@ -31,7 +53,7 @@ export interface ScreenLabelItem {
   y: number;
   title: string;
   subtitle?: string;
-  kind: 'npc' | 'chest' | 'portal' | 'unit' | 'trigger' | 'spawn' | 'prop';
+  kind: 'npc' | 'chest' | 'portal' | 'unit' | 'trigger' | 'spawn' | 'prop' | 'waypoint';
   hpPct?: number;
   mpPct?: number;
   team?: 'player' | 'enemy';
@@ -143,7 +165,7 @@ export interface ChestClipData {
 export type ChestClipCatalog = Record<string, ChestClipData>;
 
 export interface EditorPlacementGhostSpec {
-  kind: 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'spawn';
+  kind: 'prop' | 'npc' | 'chest' | 'portal' | 'trigger' | 'spawn' | 'waypoint';
   gltfUrl?: string;
   modelStyle?: string;
   entityKind?: 'npc' | 'bed' | 'object';
@@ -192,6 +214,26 @@ export interface EditorBatchTransformItem {
   position: { x: number; y: number; z: number };
   rotation: { x: number; y: number; z: number };
   scale: { x: number; y: number; z: number };
+}
+
+export type EngineRenderIssueKind =
+  | 'webgl-init'
+  | 'webgl-context-lost'
+  | 'scene-load-failed'
+  | 'battle-scene-load-failed'
+  | 'textures-missing'
+  | 'shader-or-fbo-error';
+
+export interface EngineRenderIssue {
+  kind: EngineRenderIssueKind;
+  severity: 'error' | 'warning';
+  sceneId?: string;
+  sceneName?: string;
+  assetUrl?: string;
+  detail: string;
+  failedCount?: number;
+  totalCount?: number;
+  fallbackApplied?: boolean;
 }
 
 export interface WuxiaEngineCallbacks {
@@ -247,6 +289,7 @@ export interface WuxiaEngineCallbacks {
   onBoatPrompt?: (prompt: BoatPromptInfo | null) => void;
   onBoatStateChange?: (boat: EngineWorldBoatState) => void;
   onCutsceneDone?: (cmdId: number) => void;
+  onRenderIssue?: (issue: EngineRenderIssue | null) => void;
 }
 export type RendererCallbacks = WuxiaEngineCallbacks;
 

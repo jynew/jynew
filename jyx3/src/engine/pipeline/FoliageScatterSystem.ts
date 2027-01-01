@@ -424,6 +424,8 @@ export class FoliageScatterSystem {
     this.unregisterWindRefs();
     for (const mesh of this.layerMeshes) {
       this.group.remove(mesh);
+      if (mesh.customDepthMaterial) mesh.customDepthMaterial.dispose();
+      if (mesh.customDistanceMaterial) mesh.customDistanceMaterial.dispose();
       mesh.dispose();
     }
     this.layerMeshes = [];

@@ -198,6 +198,31 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
   const [rolePickerMode, setRolePickerMode] = useState<'none' | 'heal' | 'depoison'>('none');
   const [equipPickKind, setEquipPickKind] = useState<'weapon' | 'armor' | 'manual' | null>(null);
   const [confirmLeaveIdx, setConfirmLeaveIdx] = useState<number | null>(null);
+  const [isLargeViewport, setIsLargeViewport] = useState(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return true;
+    const root = document.getElementById('root');
+    const w = root?.clientWidth || window.innerWidth;
+    const h = root?.clientHeight || window.innerHeight;
+    return w > 940 && h > 550;
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const root = document.getElementById('root');
+    const update = () => {
+      const w = root?.clientWidth || window.innerWidth;
+      const h = root?.clientHeight || window.innerHeight;
+      setIsLargeViewport(w > 940 && h > 550);
+    };
+    update();
+    const ro = typeof ResizeObserver !== 'undefined' && root ? new ResizeObserver(update) : null;
+    if (ro && root) ro.observe(root);
+    window.addEventListener('resize', update);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, []);
 
   const partyLen = runtime?.party.length ?? 0;
 
@@ -440,7 +465,7 @@ export const TeamModal: React.FC<{ onClose: () => void; initialMemberId?: string
               key={role.characterId}
               skills={role.skills}
               extra={rolePanelExtra}
-              pageSize={12}
+              pageSize={isLargeViewport ? 0 : 12}
               skillsTitle={
                 <>
                   {tr('已习武功')} {role.skills.length}

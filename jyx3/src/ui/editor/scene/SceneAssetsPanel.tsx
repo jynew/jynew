@@ -127,6 +127,7 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
 }) => {
   useLocale();
   const [query, setQuery] = useState('');
+  const [importTriggerTick, setImportTriggerTick] = useState(0);
   const [catFilter, setCatFilter] = useState<'all' | ScenePrefabCategory>('all');
   const [collectionFilter, setCollectionFilter] = useState<string>('ALL');
   const [tileSize, setTileSize] = useState<number>(106);
@@ -552,7 +553,10 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
           <div className="mt-3 border-t border-stone-800 pt-2">
             <button
               type="button"
-              onClick={() => onSetActiveFolder('local_models')}
+              onClick={() => {
+                onSetActiveFolder('local_models');
+                setImportTriggerTick((n) => n + 1);
+              }}
               className="flex w-full items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
             >
               <Upload className="h-3 w-3" /> {t('导入外部 3D 模型')}
@@ -748,6 +752,8 @@ export const SceneAssetsPanel: React.FC<SceneAssetsPanelProps> = ({
                 onGetViewportPoint={onGetViewportPoint}
                 onApplyToSelected={onApplyAssetToSelected}
                 selectedLabel={selectedLabel}
+                searchQuery={query}
+                importTriggerTick={importTriggerTick}
               />
             </div>
           )}

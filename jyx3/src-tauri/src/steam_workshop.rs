@@ -1427,6 +1427,19 @@ fn detect_steam_root_path() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_dir())
 }
 
+/// Infers the owning Steam library root (parent of `steamapps/`) from the running executable path.
+fn steam_library_from_exe_path(exe_path: &Path) -> Option<PathBuf> {
+    for anc in exe_path.ancestors() {
+        if anc
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("steamapps"))
+        {
+            return anc.parent().map(Path::to_path_buf);
+        }
+    }
+    None
+}
+
 fn discover_steam_workshop_dirs(
     app_id: u32,
     custom_dir: Option<&str>,
@@ -1441,6 +1454,13 @@ fn discover_steam_workshop_dirs(
             library_roots.push(p);
         }
     };
+
+    if let Some(exe_lib) = std::env::current_exe()
+        .ok()
+        .and_then(|p| steam_library_from_exe_path(&p))
+    {
+        push_lib(exe_lib);
+    }
 
     if let Some(root) = steam_root.clone() {
         let vdf = root.join("steamapps").join("libraryfolders.vdf");
@@ -2496,7 +2516,31 @@ pub fn is_allowed_external_url(url: &str) -> bool {
 
 /// Steam Workshop content directories for this app, granted read-only by the path guard.
 pub fn workshop_content_dirs() -> Vec<PathBuf> {
-    discover_steam_workshop_dirs(resolve_steam_app_id(), None).1
+    let mut dirs = discover_steam_workshop_dirs(resolve_steam_app_id(), None).1;
+    let mut seen: HashSet<String> = dirs
+        .iter()
+        .map(|p| p.to_string_lossy().replace('\\', "/").to_ascii_lowercase())
+        .collect();
+    // Non-blocking supplement: if the SDK is already connected, include `<content>/<app_id>`
+    // parents of installed items reported by Steamworks (no new init / network calls).
+    let mgr = global_steam_manager();
+    if mgr.sdk_snapshot().1 {
+        for item in mgr.query_subscribed_items() {
+            if let Some(install_dir) = item.install_dir {
+                let p = PathBuf::from(install_dir);
+                if let Some(content_parent) = p.parent() {
+                    let key = content_parent
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .to_ascii_lowercase();
+                    if content_parent.is_dir() && seen.insert(key) {
+                        dirs.push(content_parent.to_path_buf());
+                    }
+                }
+            }
+        }
+    }
+    dirs
 }
 
 pub fn get_status(custom_workshop_dir: Option<&str>) -> SteamWorkshopStatus {
@@ -4263,5 +4307,16 @@ mod tests {
         assert!(res.project_path.unwrap().ends_with("my_mod.zip"));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn infers_steam_library_root_from_exe_path() {
+        let exe = Path::new(r"D:\SteamLibrary\steamapps\common\WuxiaGO\wuxia_launch.exe");
+        assert_eq!(
+            steam_library_from_exe_path(exe),
+            Some(PathBuf::from(r"D:\SteamLibrary"))
+        );
+        let non_steam = Path::new(r"D:\Games\WuxiaGO\wuxia_launch.exe");
+        assert_eq!(steam_library_from_exe_path(non_steam), None);
     }
 }

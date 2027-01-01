@@ -44,6 +44,7 @@ import {
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
 import { DeleteLocalConfirmModal } from '../common/DeleteLocalConfirmModal';
+import { useEscapeKey } from '../common/useEscapeKey';
 import {
   AssetDetailModal,
   getCollectionBadgeClass,
@@ -325,7 +326,16 @@ export const ModelAssetLibrary: React.FC<{
   onGetViewportPoint: () => { x: number; y: number; z: number };
   onApplyToSelected?: (assetPath: string, category: ModAssetCategory) => void;
   selectedLabel?: string | null;
-}> = ({ defaultCharacterId, onGetViewportPoint, onApplyToSelected, selectedLabel }) => {
+  searchQuery?: string;
+  importTriggerTick?: number;
+}> = ({
+  defaultCharacterId,
+  onGetViewportPoint,
+  onApplyToSelected,
+  selectedLabel,
+  searchQuery = '',
+  importTriggerTick = 0,
+}) => {
   useLocale();
   const {
     mod,
@@ -353,7 +363,17 @@ export const ModelAssetLibrary: React.FC<{
   const [pendingDeleteAsset, setPendingDeleteAsset] = useState<ModAssetEntry | null>(null);
   const [deletingAsset, setDeletingAsset] = useState(false);
   const [materialLibraryOpen, setMaterialLibraryOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  useEscapeKey(() => setImportModalOpen(false), importModalOpen);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastImportTickRef = useRef(importTriggerTick);
+
+  useEffect(() => {
+    if (importTriggerTick > lastImportTickRef.current) {
+      lastImportTickRef.current = importTriggerTick;
+      setImportModalOpen(true);
+    }
+  }, [importTriggerTick]);
 
   const allCollections = useMemo(
     () => getAllAssetCollections(mod).filter((c) => c !== DEFAULT_BUILTIN_COLLECTION),
@@ -365,18 +385,24 @@ export const ModelAssetLibrary: React.FC<{
     [mod.assets]
   );
 
-  const assets = useMemo(
-    () =>
-      allModelAssets.filter((a) => {
-        if (collectionFilter !== 'ALL' && getLocalAssetCollection(a.collection) !== collectionFilter) {
-          return false;
-        }
-        if (modelKindFilter === 'character') return a.category === 'character';
-        if (modelKindFilter === 'scene_model') return a.category !== 'character';
-        return true;
-      }),
-    [allModelAssets, collectionFilter, modelKindFilter]
-  );
+  const assets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allModelAssets.filter((a) => {
+      if (collectionFilter !== 'ALL' && getLocalAssetCollection(a.collection) !== collectionFilter) {
+        return false;
+      }
+      if (modelKindFilter === 'character') {
+        if (a.category !== 'character') return false;
+      } else if (modelKindFilter === 'scene_model') {
+        if (a.category === 'character') return false;
+      }
+      if (q) {
+        const hay = `${a.name} ${a.path} ${getLocalAssetCollection(a.collection)} ${a.format}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allModelAssets, collectionFilter, modelKindFilter, searchQuery]);
 
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -400,6 +426,7 @@ export const ModelAssetLibrary: React.FC<{
         t('已导入 {entriesCount} 个 3D 模型到集合「{uploadCollection}」{val}', { entriesCount: res.entries.length, uploadCollection, val: activeProject?.backend === 'disk-path' ? t('（已写入本地工程目录）') : '' }),
         'success'
       );
+      setImportModalOpen(false);
     } finally {
       setImporting(false);
     }
@@ -425,6 +452,7 @@ export const ModelAssetLibrary: React.FC<{
     registerModelAssets([entry]);
     setRemoteUrl('');
     setRemoteName('');
+    setImportModalOpen(false);
     pushToast(t('已登记外部模型 URL【{name}】到「{uploadCollection}」', { name: entry.name, uploadCollection }), 'success');
   };
 
@@ -510,125 +538,10 @@ export const ModelAssetLibrary: React.FC<{
   };
 
   return (
-    <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3 text-xs">
-      {/* Import Category & Dropzone */}
-      <div className="space-y-2 rounded-xl border border-stone-800 bg-stone-950/75 p-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-amber-200">{t('导入外部 3D 模型')}</span>
-            <button
-              type="button"
-              onClick={() => setMaterialLibraryOpen(true)}
-              className="inline-flex items-center gap-1 rounded border border-amber-600/50 bg-amber-950/35 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
-            >
-              <Palette className="h-3 w-3" />
-              {t('共享材质库')}
-            </button>
-          </div>
-          <div className="flex items-center gap-1">
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value as ModAssetCategory)}
-              className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-stone-200"
-            >
-              {MODEL_CATEGORIES.map((k) => (
-                <option key={k} value={k}>
-                  {t('用途：')}{t(CATEGORY_LABELS[k])}
-                </option>
-              ))}
-            </select>
-            <select
-              value={uploadCollection}
-              onChange={(e) => setUploadCollection(e.target.value)}
-              className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[10px] text-amber-200"
-              title={t('导入归属的资产集合')}
-            >
-              {allCollections.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDraggingOver(true);
-          }}
-          onDragLeave={() => setDraggingOver(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDraggingOver(false);
-            const dropped = Array.from(e.dataTransfer.files);
-            void handleFiles(dropped);
-          }}
-          onClick={() => fileInputRef.current?.click()}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-3 py-4 text-center transition ${
-            draggingOver
-              ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-              : 'border-stone-700 bg-stone-900/60 text-stone-300 hover:border-amber-500/70'
-          }`}
-        >
-          <FolderUp className="mb-1.5 h-6 w-6 text-amber-400" />
-          <div className="font-semibold">
-            {importing ? t('正在写入工程资源目录...') : t('点击选择或拖拽模型文件到此处')}
-          </div>
-          <div className="mt-0.5 text-[10px] text-stone-500">
-            {t('支持 .glb / .gltf(+bin/贴图多选) / .fbx / .obj')}
-          </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept=".glb,.gltf,.fbx,.obj,.bin,.mtl,.png,.jpg,.jpeg,.webp,.tga"
-            onChange={(e) => {
-              const list = Array.from(e.target.files ?? []);
-              void handleFiles(list);
-              e.target.value = '';
-            }}
-            className="hidden"
-          />
-        </div>
-
-        {/* Register External URL */}
-        <div className="space-y-1 border-t border-stone-800/80 pt-2">
-          <div className="flex items-center gap-1 text-[10px] text-stone-400">
-            <Globe className="h-3 w-3" /> {t('或添加静态路径 / 远程模型 URL')}
-          </div>
-          <div className="flex gap-1">
-            <input
-              value={remoteName}
-              onChange={(e) => setRemoteName(e.target.value)}
-              placeholder={t('名称(可选)')}
-              className="w-20 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-[11px] text-stone-200"
-            />
-            <input
-              value={remoteUrl}
-              onChange={(e) => setRemoteUrl(e.target.value)}
-              placeholder={t('https://... 或 /assets/...')}
-              className="min-w-0 flex-1 rounded border border-stone-800 bg-stone-900 px-1.5 py-1 text-[11px] text-stone-200"
-            />
-            <button
-              type="button"
-              onClick={handleAddRemoteUrl}
-              className="shrink-0 rounded border border-sky-700/60 bg-sky-950/60 px-2 py-1 text-[11px] text-sky-200 hover:bg-sky-900/60"
-            >
-              <Link2 className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Imported Models List */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-[11px] font-semibold text-stone-400">
-          <span>{t('工程模型库 (')}{assets.length})</span>
-          <span className="text-[10px] text-stone-500">assets/models/</span>
-        </div>
-
-        <div className="flex flex-wrap gap-1 text-[10px]">
+    <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-2.5 text-xs">
+      {/* Compact Filter Bar (#1579: reclaim space for the model grid) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
           {(
             [
               { id: 'all', label: t('全部模型') },
@@ -649,48 +562,89 @@ export const ModelAssetLibrary: React.FC<{
               {tab.label}
             </button>
           ))}
-        </div>
-
-        {allCollections.length > 1 && (
-          <div className="flex flex-wrap gap-1 text-[10px]">
-            <button
-              type="button"
-              onClick={() => setCollectionFilter('ALL')}
-              className={`rounded-full border px-2 py-0.5 ${
-                collectionFilter === 'ALL'
-                  ? 'border-amber-500/70 bg-amber-500/20 text-amber-200'
-                  : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
-              }`}
-            >
-              {t('全部 (')}{allModelAssets.length})
-            </button>
-            {allCollections.map((c) => (
+          {allCollections.length > 1 && (
+            <>
+              <span className="mx-0.5 text-stone-700">|</span>
               <button
-                key={c}
                 type="button"
-                onClick={() => setCollectionFilter(c)}
+                onClick={() => setCollectionFilter('ALL')}
                 className={`rounded-full border px-2 py-0.5 ${
-                  collectionFilter === c
-                    ? getCollectionBadgeClass(c)
+                  collectionFilter === 'ALL'
+                    ? 'border-amber-500/70 bg-amber-500/20 text-amber-200'
                     : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
                 }`}
               >
-                {c}
+                {t('全部 (')}{allModelAssets.length})
               </button>
-            ))}
-          </div>
-        )}
-
-        {assets.length === 0 ? (
-          <div className="rounded-xl border border-stone-800/80 bg-stone-950/50 p-4 text-center text-[11px] text-stone-500">
-            {t('暂无导入的外部模型。上方拖入 .glb / .fbx / .gltf / .obj 后即可直接摆放到场景中。')}
-          </div>
-        ) : (
-          <div
-            className="grid gap-1.5"
-            style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}
+              {allCollections.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCollectionFilter(c)}
+                  className={`rounded-full border px-2 py-0.5 ${
+                    collectionFilter === c
+                      ? getCollectionBadgeClass(c)
+                      : 'border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200'
+                  }`}
+                >
+                  {c}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+        <div className="flex items-center gap-2 text-[10px] text-stone-400">
+          <span className="font-semibold">
+            {t('工程模型库 (')}{assets.length})
+          </span>
+          <button
+            type="button"
+            onClick={() => setMaterialLibraryOpen(true)}
+            className="inline-flex items-center gap-1 rounded border border-amber-600/50 bg-amber-950/35 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
           >
-          {assets.map((entry) => {
+            <Palette className="h-3 w-3" />
+            {t('共享材质库')}
+          </button>
+        </div>
+      </div>
+
+      {/* Model Grid with Compact Import Tile as First Card */}
+      <div
+        className="grid gap-1.5"
+        style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}
+      >
+        <button
+          type="button"
+          data-testid="local-model-import-tile"
+          onClick={() => setImportModalOpen(true)}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDraggingOver(true);
+          }}
+          onDragLeave={() => setDraggingOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDraggingOver(false);
+            const dropped = Array.from(e.dataTransfer.files);
+            void handleFiles(dropped);
+          }}
+          className={`flex min-h-[96px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed p-2.5 text-center transition ${
+            draggingOver
+              ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+              : 'border-stone-700 bg-stone-950/70 text-stone-300 hover:border-amber-500/70 hover:text-amber-200'
+          }`}
+          title={t('点击打开导入弹窗，或直接拖拽模型文件到此卡片')}
+        >
+          <FolderUp className="h-5 w-5 text-amber-400" />
+          <span className="text-[11px] font-semibold">
+            {importing ? t('正在导入...') : t('导入外部模型')}
+          </span>
+          <span className="text-[9px] text-stone-500">
+            {t('点击或拖入 .glb / .fbx / .obj / URL')}
+          </span>
+        </button>
+
+        {assets.map((entry) => {
             const col = getLocalAssetCollection(entry.collection);
             const toInspectable = (): InspectableAsset => ({
               origin: 'local',
@@ -806,9 +760,128 @@ export const ModelAssetLibrary: React.FC<{
             </div>
             );
           })}
-          </div>
-        )}
       </div>
+
+      {importModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setImportModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg space-y-3 rounded-2xl border border-stone-700 bg-stone-900 p-4 text-xs shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-800 pb-2">
+              <div className="flex items-center gap-2 font-bold text-amber-200">
+                <FolderUp className="h-4 w-4 text-amber-400" />
+                {t('导入外部 3D 模型')}
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportModalOpen(false)}
+                className="rounded border border-stone-700 px-2 py-0.5 text-[11px] text-stone-400 hover:text-white"
+              >
+                {t('关闭')}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as ModAssetCategory)}
+                className="rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
+              >
+                {MODEL_CATEGORIES.map((k) => (
+                  <option key={k} value={k}>
+                    {t('用途：')}{t(CATEGORY_LABELS[k])}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={uploadCollection}
+                onChange={(e) => setUploadCollection(e.target.value)}
+                className="rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-amber-200"
+                title={t('导入归属的资产集合')}
+              >
+                {allCollections.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDraggingOver(true);
+              }}
+              onDragLeave={() => setDraggingOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDraggingOver(false);
+                const dropped = Array.from(e.dataTransfer.files);
+                void handleFiles(dropped);
+              }}
+              onClick={() => fileInputRef.current?.click()}
+              className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-3 py-6 text-center transition ${
+                draggingOver
+                  ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                  : 'border-stone-700 bg-stone-950/70 text-stone-300 hover:border-amber-500/70'
+              }`}
+            >
+              <FolderUp className="mb-1.5 h-6 w-6 text-amber-400" />
+              <div className="font-semibold">
+                {importing ? t('正在写入工程资源目录...') : t('点击选择或拖拽模型文件到此处')}
+              </div>
+              <div className="mt-0.5 text-[10px] text-stone-500">
+                {t('支持 .glb / .gltf(+bin/贴图多选) / .fbx / .obj')}
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".glb,.gltf,.fbx,.obj,.bin,.mtl,.png,.jpg,.jpeg,.webp,.tga"
+                onChange={(e) => {
+                  const list = Array.from(e.target.files ?? []);
+                  void handleFiles(list);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </div>
+
+            <div className="space-y-1.5 border-t border-stone-800 pt-2.5">
+              <div className="flex items-center gap-1 text-[10px] text-stone-400">
+                <Globe className="h-3 w-3" /> {t('或添加静态路径 / 远程模型 URL')}
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  value={remoteName}
+                  onChange={(e) => setRemoteName(e.target.value)}
+                  placeholder={t('名称(可选)')}
+                  className="w-24 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
+                />
+                <input
+                  value={remoteUrl}
+                  onChange={(e) => setRemoteUrl(e.target.value)}
+                  placeholder={t('https://... 或 /assets/...')}
+                  className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-200"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddRemoteUrl}
+                  className="shrink-0 rounded border border-sky-700/60 bg-sky-950/60 px-2.5 py-1 text-[11px] text-sky-200 hover:bg-sky-900/60"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {inspectAsset && (
         <AssetDetailModal

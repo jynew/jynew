@@ -4,18 +4,27 @@ import {
   Check,
   Copy,
   Download,
+  Film,
   FolderPlus,
   Image as ImageIcon,
   Layers,
   Link2,
   Music,
+  Palette,
   RefreshCw,
   Sparkles,
+  Swords,
   Tag,
   Trash2,
+  UserCheck,
   Volume2,
+  Wind,
   X,
 } from 'lucide-react';
+import { getMaterialProfileRevision } from '../../assets/modelProfiles';
+import type { CustomAnimationClipDef } from '../../core/schema/modSchema';
+import { HUMANOID_BONE_KEYS } from '../../engine/character/HumanoidRetargeter';
+import type { AttachNodeInfo } from '../../engine/character/WeaponMountManager';
 import { useResolvedAssetUrl } from '../../assets/assetResolver';
 import { audioEngine, isBuiltinMusicUrl, resolveModMusicPrefix } from '../../assets/audioEngine';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
@@ -48,6 +57,17 @@ import {
   Model3DInteractivePreview,
   VfxPrefabPreviewCanvas,
 } from './AssetPreviewWidgets';
+import type { InspectedModelMaterialSlot } from '../../engine/pipeline/NativeMaterialSystem';
+import { ModelMaterialEditorContent } from './ModelMaterialEditorModal';
+import {
+  EMPTY_SPRING_BONES,
+  EMPTY_SPRING_COLLIDERS,
+  ModelClipMappingEditor,
+  ModelHumanoidAvatarEditor,
+  ModelSpringBoneEditor,
+  type InspectedBoneInfo,
+} from './ModelProfileEditors';
+import { WeaponMountEditorSection, type WeaponPreviewState } from './WeaponMountEditorSection';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
 
@@ -165,6 +185,37 @@ export const AssetDetailModal: React.FC<{
   const [imgDims, setImgDims] = useState<{ w: number; h: number } | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Model workbench state (#1578: centralizes materials, avatar, spring bones, clips, weapon mounts)
+  type ModelTabKey = 'info' | 'materials' | 'avatar' | 'spring' | 'animation' | 'weapon';
+  const isModelAsset = asset.previewKind === 'model';
+  const modelUrlKey = isModelAsset ? asset.url.trim() : '';
+  const modelProfile = modelUrlKey ? mod.modelProfiles?.[modelUrlKey] : undefined;
+  const [modelTab, setModelTab] = useState<ModelTabKey>('info');
+  const [inspectedSlots, setInspectedSlots] = useState<InspectedModelMaterialSlot[]>([]);
+  const [materialRevTick, setMaterialRevTick] = useState(() => getMaterialProfileRevision());
+  const [previewWind, setPreviewWind] = useState(1.0);
+  const [inspectedBones, setInspectedBones] = useState<({ url: string } & InspectedBoneInfo) | null>(
+    null
+  );
+  const [inspectedClips, setInspectedClips] = useState<{ url: string; clips: string[] }>({
+    url: '',
+    clips: [],
+  });
+  const [inspectedNodes, setInspectedNodes] = useState<{ url: string; nodes: AttachNodeInfo[] }>({
+    url: '',
+    nodes: [],
+  });
+  const [selectedClipOverride, setSelectedClipOverride] = useState('');
+  const [previewCustomClip, setPreviewCustomClip] = useState<CustomAnimationClipDef | null>(null);
+  const [previewBuiltInClipId, setPreviewBuiltInClipId] = useState<number | null>(null);
+  const [showCalibratedTPose, setShowCalibratedTPose] = useState(false);
+  const [weaponPreview, setWeaponPreview] = useState<WeaponPreviewState | null>(null);
+
+  const activeBoneInfo: InspectedBoneInfo | null =
+    inspectedBones && inspectedBones.url === modelUrlKey ? inspectedBones : null;
+  const activeClipList = inspectedClips.url === modelUrlKey ? inspectedClips.clips : [];
+  const activeAttachNodes = inspectedNodes.url === modelUrlKey ? inspectedNodes.nodes : [];
+
   useEffect(() => {
     setNameInput(liveLocalEntry?.name ?? asset.name);
     setCategoryInput(liveLocalEntry?.category ?? asset.category);
@@ -173,6 +224,30 @@ export const AssetDetailModal: React.FC<{
     setImgDims(null);
     setImgZoom('fit');
   }, [asset.key, liveLocalEntry?.name, liveLocalEntry?.category]);
+
+  useEffect(() => {
+    setModelTab('info');
+    setInspectedSlots([]);
+    setSelectedClipOverride('');
+    setPreviewCustomClip(null);
+    setPreviewBuiltInClipId(null);
+    setShowCalibratedTPose(false);
+    setWeaponPreview(null);
+  }, [asset.key]);
+
+  useEffect(() => {
+    if (modelTab !== 'weapon') {
+      setWeaponPreview(null);
+    }
+    if (modelTab !== 'avatar') {
+      setShowCalibratedTPose(false);
+      setPreviewBuiltInClipId(null);
+    }
+    if (modelTab !== 'animation') {
+      setSelectedClipOverride('');
+      setPreviewCustomClip(null);
+    }
+  }, [modelTab]);
 
   const resolvedMediaUrl = useResolvedAssetUrl(
     asset.previewKind === 'image' || asset.previewKind === 'audio' ? asset.url : ''
@@ -343,7 +418,9 @@ export const AssetDetailModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl"
+        className={`flex w-full flex-col overflow-hidden rounded-2xl border border-stone-700 bg-stone-900 shadow-2xl ${
+          isModelAsset ? 'h-[88vh] max-w-6xl' : 'max-h-[90vh] max-w-4xl'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -388,17 +465,66 @@ export const AssetDetailModal: React.FC<{
         </div>
 
         {/* Body */}
-        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-12">
+        <div
+          className={
+            isModelAsset
+              ? 'grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-12'
+              : 'grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-12'
+          }
+        >
           {/* Left Preview Stage */}
-          <div className="space-y-3 lg:col-span-7">
+          <div
+            className={
+              isModelAsset
+                ? 'flex min-h-0 flex-col gap-3 overflow-y-auto border-b border-stone-800 bg-stone-950/60 p-4 lg:col-span-5 lg:border-r lg:border-b-0'
+                : 'space-y-3 lg:col-span-7'
+            }
+          >
             {asset.previewKind === 'model' && (
-              <Model3DInteractivePreview
-                key={`${asset.url}_${previewVersion}`}
-                url={asset.url}
-                preset={asset.modelPreset ?? (asset.category === 'character' ? 'character' : 'prop')}
-                height={330}
-                title={liveLocalEntry?.name ?? asset.name}
-              />
+              <>
+                <Model3DInteractivePreview
+                  key={`${asset.url}_${previewVersion}`}
+                  url={asset.url}
+                  preset={asset.modelPreset ?? (asset.category === 'character' ? 'character' : 'prop')}
+                  height={380}
+                  title={liveLocalEntry?.name ?? asset.name}
+                  materialProfileRev={materialRevTick}
+                  customMaterialsOverride={mod.materials}
+                  onMaterialsInspected={setInspectedSlots}
+                  previewWindStrength={previewWind}
+                  springBones={modelProfile?.springBones ?? EMPTY_SPRING_BONES}
+                  springColliders={modelProfile?.springColliders ?? EMPTY_SPRING_COLLIDERS}
+                  onBonesInspected={(info) => setInspectedBones({ url: modelUrlKey, ...info })}
+                  onClipsInspected={(clips) => setInspectedClips({ url: modelUrlKey, clips })}
+                  selectedClipOverride={selectedClipOverride}
+                  previewCustomClip={previewCustomClip}
+                  avatarConfig={modelProfile?.humanoidAvatar}
+                  previewBuiltInClipId={previewBuiltInClipId}
+                  showCalibratedTPose={showCalibratedTPose}
+                  onNodesInspected={(nodes) => setInspectedNodes({ url: modelUrlKey, nodes })}
+                  weaponPreview={modelTab === 'weapon' ? weaponPreview : null}
+                />
+                {modelTab === 'materials' && (
+                  <div className="rounded-xl border border-stone-800 bg-stone-900/80 p-3">
+                    <div className="mb-1 flex items-center justify-between text-[11px] text-stone-300">
+                      <span className="flex items-center gap-1.5">
+                        <Wind className="h-3.5 w-3.5 text-emerald-400" />
+                        {t('预览风力强度')}
+                      </span>
+                      <span className="font-mono text-emerald-300">{previewWind.toFixed(1)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2.5}
+                      step={0.1}
+                      value={previewWind}
+                      onChange={(e) => setPreviewWind(Number(e.target.value))}
+                      className="w-full accent-emerald-400"
+                    />
+                  </div>
+                )}
+              </>
             )}
 
             {asset.previewKind === 'vfx_prefab' && asset.vfxPrefabId && (
@@ -561,7 +687,147 @@ export const AssetDetailModal: React.FC<{
           </div>
 
           {/* Right Inspector & Editor Pane */}
-          <div className="space-y-3 text-xs lg:col-span-5">
+          <div
+            className={
+              isModelAsset
+                ? 'flex min-h-0 flex-col text-xs lg:col-span-7'
+                : 'space-y-3 text-xs lg:col-span-5'
+            }
+          >
+            {isModelAsset && (
+              <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-stone-800 bg-stone-950/80 px-3 py-2 text-[11px]">
+                {(
+                  [
+                    { id: 'info', label: t('基础信息'), icon: Layers, count: 0 },
+                    {
+                      id: 'materials',
+                      label: t('材质编辑'),
+                      icon: Palette,
+                      count: Object.keys(modelProfile?.materialOverrides ?? {}).length,
+                    },
+                    {
+                      id: 'avatar',
+                      label: t('骨骼映射'),
+                      icon: UserCheck,
+                      count: Object.keys(modelProfile?.humanoidAvatar?.boneMap ?? {}).length,
+                      badge: `${Object.keys(modelProfile?.humanoidAvatar?.boneMap ?? {}).length}/${HUMANOID_BONE_KEYS.length}`,
+                    },
+                    {
+                      id: 'spring',
+                      label: t('布料物理'),
+                      icon: Wind,
+                      count: (modelProfile?.springBones ?? []).length,
+                    },
+                    {
+                      id: 'animation',
+                      label: t('动画映射'),
+                      icon: Film,
+                      count: Object.keys(modelProfile?.clipMap ?? {}).length,
+                    },
+                    {
+                      id: 'weapon',
+                      label: t('武器挂载'),
+                      icon: Swords,
+                      count: Object.keys(mod.weaponCatalog?.weapons ?? {}).length,
+                    },
+                  ] as const
+                ).map((tabDef) => {
+                  const Icon = tabDef.icon;
+                  const active = modelTab === tabDef.id;
+                  return (
+                    <button
+                      key={tabDef.id}
+                      type="button"
+                      data-testid={`asset-model-tab-${tabDef.id}`}
+                      onClick={() => setModelTab(tabDef.id)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium transition ${
+                        active
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                          : 'border-stone-800 bg-stone-900 text-stone-400 hover:border-stone-600 hover:text-stone-200'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{tabDef.label}</span>
+                      {'badge' in tabDef && tabDef.badge && tabDef.count > 0 ? (
+                        <span className="rounded bg-stone-800 px-1 font-mono text-[9px] text-violet-300">
+                          {tabDef.badge}
+                        </span>
+                      ) : tabDef.count > 0 ? (
+                        <span className="rounded bg-stone-800 px-1 font-mono text-[9px] text-amber-300">
+                          {tabDef.count}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {isModelAsset && modelTab === 'materials' && (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <ModelMaterialEditorContent
+                  modelUrl={modelUrlKey}
+                  inspectedSlots={inspectedSlots}
+                  onMaterialMutated={setMaterialRevTick}
+                />
+              </div>
+            )}
+
+            {isModelAsset && modelTab === 'avatar' && (
+              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                <ModelHumanoidAvatarEditor
+                  modelUrl={modelUrlKey}
+                  boneInfo={activeBoneInfo}
+                  previewBuiltInClipId={previewBuiltInClipId}
+                  onChangePreviewBuiltInClipId={setPreviewBuiltInClipId}
+                  showCalibratedTPose={showCalibratedTPose}
+                  onChangeShowCalibratedTPose={setShowCalibratedTPose}
+                />
+              </div>
+            )}
+
+            {isModelAsset && modelTab === 'spring' && (
+              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                <ModelSpringBoneEditor modelUrl={modelUrlKey} boneInfo={activeBoneInfo} />
+              </div>
+            )}
+
+            {isModelAsset && modelTab === 'animation' && (
+              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                <ModelClipMappingEditor
+                  modelUrl={modelUrlKey}
+                  clipList={activeClipList}
+                  onPreviewGlbClip={(clipName) => {
+                    setShowCalibratedTPose(false);
+                    setPreviewBuiltInClipId(null);
+                    setPreviewCustomClip(null);
+                    setSelectedClipOverride('');
+                    requestAnimationFrame(() => setSelectedClipOverride(clipName));
+                  }}
+                  onPreviewCustomClip={(clip) => {
+                    setShowCalibratedTPose(false);
+                    setPreviewBuiltInClipId(null);
+                    setSelectedClipOverride('');
+                    setPreviewCustomClip(clip);
+                  }}
+                />
+              </div>
+            )}
+
+            {isModelAsset && modelTab === 'weapon' && (
+              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                <WeaponMountEditorSection
+                  embedded
+                  modelUrl={modelUrlKey}
+                  modelName={liveLocalEntry?.name ?? asset.name}
+                  attachNodes={activeAttachNodes}
+                  onPreviewChange={setWeaponPreview}
+                />
+              </div>
+            )}
+
+            {(!isModelAsset || modelTab === 'info') && (
+              <div className={isModelAsset ? 'min-h-0 flex-1 space-y-3 overflow-y-auto p-4' : 'space-y-3'}>
             {/* Asset Collection Assignment */}
             <div className="space-y-2 rounded-xl border border-stone-800 bg-stone-950/80 p-3">
               <div className="flex items-center justify-between">
@@ -786,6 +1052,8 @@ export const AssetDetailModal: React.FC<{
                 </div>
               )}
             </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

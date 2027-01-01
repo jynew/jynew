@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
+  ArrowDown,
   ArrowDownToLine,
+  ArrowUp,
   Box,
   BoxSelect,
   Compass,
@@ -38,7 +40,12 @@ import {
   type SceneLightType,
   type SceneNodeOverride,
 } from '../../../core/schema/modSchema';
-import type { SelectedEditorTarget } from '../../../engine/core/types';
+import {
+  makeWaypointEntityId,
+  parseWaypointEntityId,
+  type SelectedEditorTarget,
+} from '../../../engine/core/types';
+import { SignedNumberInput } from '../SignedNumberInput';
 import { editorTargetKey } from '../../../store/editorStore';
 import { AudioAssetField, ImageAssetField } from '../AssetPreviewWidgets';
 import { ModelSelectorField } from '../ModelAssetLibrary';
@@ -51,6 +58,7 @@ import {
   radToDeg,
   Vec3Fields,
 } from './EditorFieldWidgets';
+import type { SceneIdRenameResult } from '../../../core/editor/sceneRename';
 import { t as tr } from '../../../core/i18n';
 import { useLocale } from '../../common/useI18n';
 interface SceneInspectorPanelProps {
@@ -87,6 +95,9 @@ interface SceneInspectorPanelProps {
   onOpenBattlefieldEditor: () => void;
   onAddSceneLight?: (type: SceneLightType) => void;
   onExtractGlbLights?: () => void;
+  onRenameSceneId?: (oldId: string, newId: string) => SceneIdRenameResult;
+  onStartPlaceWaypoint?: (npcId: string) => void;
+  onSetGizmoMode?: (mode: 'translate' | 'rotate') => void;
 }
 
 export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
@@ -118,10 +129,22 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
   onOpenBattlefieldEditor,
   onAddSceneLight,
   onExtractGlbLights,
+  onRenameSceneId,
+  onStartPlaceWaypoint,
+  onSetGizmoMode,
 }) => {
   useLocale();
   const [uniformPropScale, setUniformPropScale] = useState(false);
   const [customNudge, setCustomNudge] = useState({ x: 0, y: 0, z: 0 });
+  const [sceneIdDraft, setSceneIdDraft] = useState(scene.id);
+  const [sceneIdError, setSceneIdError] = useState('');
+  const [sceneIdNotice, setSceneIdNotice] = useState('');
+
+  React.useEffect(() => {
+    setSceneIdDraft(scene.id);
+    setSceneIdError('');
+    setSceneIdNotice('');
+  }, [scene.id]);
 
   const isMultiSelected = selectedTargets.length > 1;
 
@@ -151,6 +174,15 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
       ? (scene.lights ?? []).find((l) => l.id === selectedTarget.id)
       : undefined;
   const isSpawnSelected = selectedTarget?.kind === 'spawn';
+  const selectedWaypointRef =
+    selectedTarget?.kind === 'waypoint' ? parseWaypointEntityId(selectedTarget.id) : null;
+  const selectedWaypointNpc = selectedWaypointRef
+    ? scene.npcs.find((n) => n.id === selectedWaypointRef.npcId)
+    : undefined;
+  const selectedWaypoint =
+    selectedWaypointNpc?.behavior && selectedWaypointRef
+      ? selectedWaypointNpc.behavior.waypoints[selectedWaypointRef.index]
+      : undefined;
   const selectedSceneNodePath =
     selectedTarget?.kind === 'sceneNode' ? selectedTarget.id : undefined;
   const selectedSceneNodeOverride = selectedSceneNodePath
@@ -189,6 +221,13 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
     }
     if (t.kind === 'spawn') {
       return { tag: tr('出生点'), label: tr('玩家出生点') };
+    }
+    if (t.kind === 'waypoint') {
+      const parsed = parseWaypointEntityId(t.id);
+      return {
+        tag: tr('路点'),
+        label: parsed ? `#${parsed.index + 1}` : t.id,
+      };
     }
     const seg = t.id.split('/').pop() || t.id;
     return { tag: tr('实景'), label: seg };
@@ -1134,7 +1173,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                             />
                           </label>
                         </div>
-                        <div className="flex items-center justify-between text-[10px]">
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
                           <label className="flex cursor-pointer items-center gap-1.5 text-stone-300">
                             <input
                               type="checkbox"
@@ -1152,57 +1191,117 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                             />
                             {tr('移动时自动贴地')}
                           </label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onMutateMod((d) => {
-                                const n = d.scenes
-                                  .find((s) => s.id === scene.id)
-                                  ?.npcs.find((x) => x.id === selectedNpc.id);
-                                if (!n?.behavior) return;
-                                const last = n.behavior.waypoints[n.behavior.waypoints.length - 1];
-                                n.behavior.waypoints = [
-                                  ...n.behavior.waypoints,
-                                  {
-                                    position: last
-                                      ? { x: Number((last.position.x + 2).toFixed(2)), y: last.position.y, z: last.position.z }
-                                      : { x: Number((n.position.x + 3).toFixed(2)), y: n.position.y, z: n.position.z },
-                                    waitSec: 1.5,
-                                  },
-                                ];
-                              });
-                            }}
-                            className="rounded border border-sky-600/60 bg-sky-500/15 px-2 py-0.5 text-sky-200 hover:bg-sky-500/25"
-                          >
-                            + {tr('添加路点')}
-                          </button>
+                          <div className="flex items-center gap-1">
+                            {onStartPlaceWaypoint && (
+                              <button
+                                type="button"
+                                onClick={() => onStartPlaceWaypoint(selectedNpc.id)}
+                                className="flex items-center gap-0.5 rounded border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-amber-200 hover:bg-amber-500/25"
+                                title={tr('点击 3D 场景地面直接添加路点')}
+                              >
+                                <MapPin className="h-2.5 w-2.5" /> {tr('场景选点')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onMutateMod((d) => {
+                                  const n = d.scenes
+                                    .find((s) => s.id === scene.id)
+                                    ?.npcs.find((x) => x.id === selectedNpc.id);
+                                  if (!n?.behavior) return;
+                                  const last = n.behavior.waypoints[n.behavior.waypoints.length - 1];
+                                  n.behavior.waypoints = [
+                                    ...n.behavior.waypoints,
+                                    {
+                                      position: last
+                                        ? { x: Number((last.position.x + 2).toFixed(2)), y: last.position.y, z: last.position.z }
+                                        : { x: Number((n.position.x + 3).toFixed(2)), y: n.position.y, z: n.position.z },
+                                      waitSec: 1.5,
+                                    },
+                                  ];
+                                });
+                              }}
+                              className="rounded border border-sky-600/60 bg-sky-500/15 px-2 py-0.5 text-sky-200 hover:bg-sky-500/25"
+                            >
+                              + {tr('添加路点')}
+                            </button>
+                          </div>
                         </div>
                         {selectedNpc.behavior.waypoints.length > 0 && (
                           <div className="space-y-1.5">
-                            {selectedNpc.behavior.waypoints.map((wp, idx) => (
+                            {selectedNpc.behavior.waypoints.map((wp, idx, arr) => (
                               <div
                                 key={`wp-${idx}`}
                                 className="space-y-1 rounded border border-stone-800 bg-stone-900/70 p-1.5 text-[10px]"
                               >
-                                <div className="flex items-center justify-between text-stone-400">
-                                  <span className="font-mono font-semibold text-sky-300">
-                                    #{idx + 1}
-                                  </span>
+                                <div className="flex items-center justify-between gap-1 text-stone-400">
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      onMutateMod((d) => {
-                                        const n = d.scenes
-                                          .find((s) => s.id === scene.id)
-                                          ?.npcs.find((x) => x.id === selectedNpc.id);
-                                        if (!n?.behavior) return;
-                                        n.behavior.waypoints = n.behavior.waypoints.filter((_, i) => i !== idx);
-                                      });
-                                    }}
-                                    className="text-rose-400 hover:text-rose-200"
+                                    onClick={() =>
+                                      onSelectTarget({
+                                        kind: 'waypoint',
+                                        id: makeWaypointEntityId(selectedNpc.id, idx),
+                                      })
+                                    }
+                                    className="font-mono font-semibold text-sky-300 hover:text-amber-200"
+                                    title={tr('在 3D 场景中选中该路点')}
                                   >
-                                    {tr('删除')}
+                                    #{idx + 1}
                                   </button>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() =>
+                                        onMutateMod((d) => {
+                                          const list = d.scenes
+                                            .find((s) => s.id === scene.id)
+                                            ?.npcs.find((x) => x.id === selectedNpc.id)
+                                            ?.behavior?.waypoints;
+                                          if (!list || idx <= 0) return;
+                                          [list[idx - 1], list[idx]] = [list[idx], list[idx - 1]];
+                                        })
+                                      }
+                                      className="rounded p-0.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-30"
+                                      title={tr('上移')}
+                                    >
+                                      <ArrowUp className="h-2.5 w-2.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx >= arr.length - 1}
+                                      onClick={() =>
+                                        onMutateMod((d) => {
+                                          const list = d.scenes
+                                            .find((s) => s.id === scene.id)
+                                            ?.npcs.find((x) => x.id === selectedNpc.id)
+                                            ?.behavior?.waypoints;
+                                          if (!list || idx >= list.length - 1) return;
+                                          [list[idx], list[idx + 1]] = [list[idx + 1], list[idx]];
+                                        })
+                                      }
+                                      className="rounded p-0.5 text-stone-400 hover:bg-stone-800 hover:text-stone-100 disabled:opacity-30"
+                                      title={tr('下移')}
+                                    >
+                                      <ArrowDown className="h-2.5 w-2.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onMutateMod((d) => {
+                                          const n = d.scenes
+                                            .find((s) => s.id === scene.id)
+                                            ?.npcs.find((x) => x.id === selectedNpc.id);
+                                          if (!n?.behavior) return;
+                                          n.behavior.waypoints = n.behavior.waypoints.filter((_, i) => i !== idx);
+                                        });
+                                      }}
+                                      className="text-rose-400 hover:text-rose-200"
+                                    >
+                                      {tr('删除')}
+                                    </button>
+                                  </div>
                                 </div>
                                 <div className="grid grid-cols-4 gap-1">
                                   {(['x', 'y', 'z'] as const).map((axis) => (
@@ -1244,6 +1343,68 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                                     placeholder={tr('停留s')}
                                     className="rounded border border-stone-700 bg-stone-950 px-1 py-0.5 font-mono text-stone-100"
                                   />
+                                </div>
+                                <div className="flex items-center gap-1.5 pt-0.5 text-[10px]">
+                                  <label className="flex shrink-0 cursor-pointer items-center gap-1 text-stone-300">
+                                    <input
+                                      type="checkbox"
+                                      checked={wp.rotY !== undefined}
+                                      onChange={(e) => {
+                                        const checked = e.target.checked;
+                                        onMutateMod((d) => {
+                                          const targetWp = d.scenes
+                                            .find((s) => s.id === scene.id)
+                                            ?.npcs.find((x) => x.id === selectedNpc.id)
+                                            ?.behavior?.waypoints[idx];
+                                          if (!targetWp) return;
+                                          if (checked) targetWp.rotY = 0;
+                                          else delete targetWp.rotY;
+                                        });
+                                      }}
+                                      className="accent-amber-400"
+                                    />
+                                    {tr('到达朝向')}
+                                  </label>
+                                  {wp.rotY !== undefined ? (
+                                    <>
+                                      <input
+                                        type="range"
+                                        min={-180}
+                                        max={180}
+                                        value={radToDeg(wp.rotY)}
+                                        onChange={(e) => {
+                                          const rad = degToRad(Number(e.target.value));
+                                          onMutateMod((d) => {
+                                            const targetWp = d.scenes
+                                              .find((s) => s.id === scene.id)
+                                              ?.npcs.find((x) => x.id === selectedNpc.id)
+                                              ?.behavior?.waypoints[idx];
+                                            if (targetWp) targetWp.rotY = Number(rad.toFixed(4));
+                                          });
+                                        }}
+                                        className="min-w-0 flex-1 accent-amber-400"
+                                      />
+                                      <SignedNumberInput
+                                        value={radToDeg(wp.rotY)}
+                                        min={-180}
+                                        max={180}
+                                        step={1}
+                                        onChange={(deg) => {
+                                          if (deg === undefined) return;
+                                          onMutateMod((d) => {
+                                            const targetWp = d.scenes
+                                              .find((s) => s.id === scene.id)
+                                              ?.npcs.find((x) => x.id === selectedNpc.id)
+                                              ?.behavior?.waypoints[idx];
+                                            if (targetWp) targetWp.rotY = Number(degToRad(deg).toFixed(4));
+                                          });
+                                        }}
+                                        className="w-12 rounded border border-stone-700 bg-stone-950 px-1 py-0.5 text-center font-mono text-[10px] text-amber-200"
+                                      />
+                                    </>
+                                  ) : (
+                                    <span className="truncate text-stone-500">{tr('沿行进方向')}</span>
+                                  )}
                                 </div>
                               </div>
                             ))}
@@ -1364,7 +1525,7 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                     <div className="space-y-1.5">
                       <EventSelect
                         value={selectedNpc.eventId ?? ''}
-                        emptyLabel={tr('（默认简介对话）')}
+                        emptyLabel={tr('（默认对话 / 简介）')}
                         events={mod.events}
                         luaKeys={luaScriptKeys}
                         onChange={(val) =>
@@ -1376,6 +1537,21 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                           })
                         }
                       />
+                      {!selectedNpc.eventId && (() => {
+                        const linkedChar = mod.characters.find(
+                          (c) => c.id === selectedNpc.characterId
+                        );
+                        const line = linkedChar?.defaultDialogue?.trim();
+                        return line ? (
+                          <div className="rounded border border-emerald-500/30 bg-emerald-950/30 px-2 py-1 text-[10px] leading-relaxed text-emerald-200">
+                            {tr('将使用角色默认台词：')}「{line}」
+                          </div>
+                        ) : (
+                          <div className="rounded border border-stone-700/70 bg-stone-900/60 px-2 py-1 text-[10px] leading-relaxed text-stone-400">
+                            {tr('仅一句台词时，可直接前往「角色」面板填写默认交互台词，无需新建脚本。')}
+                          </div>
+                        );
+                      })()}
                       <button
                         type="button"
                         onClick={() => onCreateQuickLuaScriptForNpc(selectedNpc.id)}
@@ -1417,6 +1593,206 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                       }
                     />
                   </Field>
+                </ComponentSection>
+              </>
+            )}
+
+            {/* === NPC BEHAVIOR WAYPOINT (#1586) === */}
+            {selectedWaypointRef && selectedWaypointNpc && selectedWaypoint && (
+              <>
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-700/50 bg-sky-950/35 p-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => onSelectTarget({ kind: 'npc', id: selectedWaypointNpc.id })}
+                    className="font-semibold text-sky-200 hover:text-amber-200"
+                  >
+                    ← {selectedWaypointNpc.displayName || selectedWaypointNpc.characterId}
+                  </button>
+                  {onStartPlaceWaypoint && (
+                    <button
+                      type="button"
+                      onClick={() => onStartPlaceWaypoint(selectedWaypointNpc.id)}
+                      className="flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <MapPin className="h-3 w-3" /> {tr('继续场景选点')}
+                    </button>
+                  )}
+                </div>
+
+                <ComponentSection
+                  title={`${tr('NPC 行为路点')} #${selectedWaypointRef.index + 1}`}
+                  icon={<MapPin className="h-3.5 w-3.5 text-sky-400" />}
+                  accent="sky"
+                >
+                  <Vec3Fields
+                    label="Position"
+                    val={selectedWaypoint.position}
+                    onChange={(v) =>
+                      onMutateMod((d) => {
+                        const targetWp = d.scenes
+                          .find((s) => s.id === scene.id)
+                          ?.npcs.find((x) => x.id === selectedWaypointNpc.id)
+                          ?.behavior?.waypoints[selectedWaypointRef.index];
+                        if (targetWp) targetWp.position = v;
+                      })
+                    }
+                  />
+                  <div className="space-y-1.5 rounded border border-stone-800 bg-stone-950/60 p-2 text-[10px]">
+                    <div className="flex items-center justify-between">
+                      <label className="flex cursor-pointer items-center gap-1.5 text-stone-200">
+                        <input
+                          type="checkbox"
+                          checked={selectedWaypoint.rotY !== undefined}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            onMutateMod((d) => {
+                              const targetWp = d.scenes
+                                .find((s) => s.id === scene.id)
+                                ?.npcs.find((x) => x.id === selectedWaypointNpc.id)
+                                ?.behavior?.waypoints[selectedWaypointRef.index];
+                              if (!targetWp) return;
+                              if (checked) targetWp.rotY = 0;
+                              else delete targetWp.rotY;
+                            });
+                          }}
+                          className="accent-amber-400"
+                        />
+                        {tr('指定到达朝向')}
+                      </label>
+                      {onSetGizmoMode && (
+                        <button
+                          type="button"
+                          onClick={() => onSetGizmoMode('rotate')}
+                          className="rounded border border-stone-700 px-1.5 py-0.5 text-stone-300 hover:border-amber-400 hover:text-amber-200"
+                        >
+                          {tr('旋转工具 (E)')}
+                        </button>
+                      )}
+                    </div>
+                    {selectedWaypoint.rotY !== undefined ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min={-180}
+                          max={180}
+                          value={radToDeg(selectedWaypoint.rotY)}
+                          onChange={(e) => {
+                            const rad = degToRad(Number(e.target.value));
+                            onMutateMod((d) => {
+                              const targetWp = d.scenes
+                                .find((s) => s.id === scene.id)
+                                ?.npcs.find((x) => x.id === selectedWaypointNpc.id)
+                                ?.behavior?.waypoints[selectedWaypointRef.index];
+                              if (targetWp) targetWp.rotY = Number(rad.toFixed(4));
+                            });
+                          }}
+                          className="min-w-0 flex-1 accent-amber-400"
+                        />
+                        <SignedNumberInput
+                          value={radToDeg(selectedWaypoint.rotY)}
+                          min={-180}
+                          max={180}
+                          step={1}
+                          onChange={(deg) => {
+                            if (deg === undefined) return;
+                            onMutateMod((d) => {
+                              const targetWp = d.scenes
+                                .find((s) => s.id === scene.id)
+                                ?.npcs.find((x) => x.id === selectedWaypointNpc.id)
+                                ?.behavior?.waypoints[selectedWaypointRef.index];
+                              if (targetWp) targetWp.rotY = Number(degToRad(deg).toFixed(4));
+                            });
+                          }}
+                          className="w-14 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-center font-mono text-amber-200"
+                        />
+                      </div>
+                    ) : (
+                      <div className="text-stone-500">{tr('未指定时到达后保持行进方向')}</div>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                    <Field label={tr('停留秒数')}>
+                      <input
+                        type="number"
+                        min={0}
+                        max={300}
+                        step={0.5}
+                        value={selectedWaypoint.waitSec ?? 0}
+                        onChange={(e) => {
+                          const v = Math.max(0, Number(e.target.value) || 0);
+                          onMutateMod((d) => {
+                            const targetWp = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.npcs.find((x) => x.id === selectedWaypointNpc.id)
+                              ?.behavior?.waypoints[selectedWaypointRef.index];
+                            if (targetWp) targetWp.waitSec = v;
+                          });
+                        }}
+                        className="w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-1 font-mono text-stone-100"
+                      />
+                    </Field>
+                    <Field label={tr('移动动作')}>
+                      <input
+                        value={selectedWaypoint.moveAnimation ?? ''}
+                        placeholder={selectedWaypointNpc.behavior?.moveAnimation || 'walk'}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          onMutateMod((d) => {
+                            const targetWp = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.npcs.find((x) => x.id === selectedWaypointNpc.id)
+                              ?.behavior?.waypoints[selectedWaypointRef.index];
+                            if (!targetWp) return;
+                            if (val) targetWp.moveAnimation = val;
+                            else delete targetWp.moveAnimation;
+                          });
+                        }}
+                        className="w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-1 font-mono text-stone-100"
+                      />
+                    </Field>
+                    <Field label={tr('到达动作')}>
+                      <input
+                        value={selectedWaypoint.arriveAnimation ?? ''}
+                        placeholder={selectedWaypointNpc.behavior?.arriveAnimation || 'idle'}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          onMutateMod((d) => {
+                            const targetWp = d.scenes
+                              .find((s) => s.id === scene.id)
+                              ?.npcs.find((x) => x.id === selectedWaypointNpc.id)
+                              ?.behavior?.waypoints[selectedWaypointRef.index];
+                            if (!targetWp) return;
+                            if (val) targetWp.arriveAnimation = val;
+                            else delete targetWp.arriveAnimation;
+                          });
+                        }}
+                        className="w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-1 font-mono text-stone-100"
+                      />
+                    </Field>
+                  </div>
+                  {(selectedWaypointNpc.behavior?.waypoints.length ?? 0) > 1 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {selectedWaypointNpc.behavior!.waypoints.map((_, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() =>
+                            onSelectTarget({
+                              kind: 'waypoint',
+                              id: makeWaypointEntityId(selectedWaypointNpc.id, i),
+                            })
+                          }
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                            i === selectedWaypointRef.index
+                              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                              : 'border-stone-700 bg-stone-900 text-stone-400 hover:text-stone-100'
+                          }`}
+                        >
+                          #{i + 1}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </ComponentSection>
               </>
             )}
@@ -2448,6 +2824,102 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 )
               }
             >
+              <Field label={tr('场景 ID')}>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1">
+                    <input
+                      data-testid="scene-id-input"
+                      value={sceneIdDraft}
+                      onChange={(e) => {
+                        setSceneIdDraft(e.target.value);
+                        if (sceneIdError) setSceneIdError('');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && onRenameSceneId && sceneIdDraft.trim() !== scene.id) {
+                          e.preventDefault();
+                          const res = onRenameSceneId(scene.id, sceneIdDraft);
+                          if (!res.ok) {
+                            setSceneIdError(res.error || tr('重命名场景 ID 失败'));
+                          } else {
+                            setSceneIdError('');
+                            if (res.scriptWarnings.length > 0) {
+                              setSceneIdNotice(
+                                tr('已更新 {count} 处引用；请检查脚本中的硬编码 ID：{scripts}', {
+                                  count: res.updatedRefs,
+                                  scripts: res.scriptWarnings.slice(0, 3).join(', '),
+                                })
+                              );
+                            } else if (res.matchingShopIds.length > 0) {
+                              setSceneIdNotice(
+                                tr('已更新 {count} 处引用；发现同名商店 ID ({shops}) 未自动改动', {
+                                  count: res.updatedRefs,
+                                  shops: res.matchingShopIds.join(', '),
+                                })
+                              );
+                            } else {
+                              setSceneIdNotice(tr('已重命名为 {id}（同步更新 {count} 处引用）', { id: res.newId, count: res.updatedRefs }));
+                            }
+                          }
+                        } else if (e.key === 'Escape') {
+                          setSceneIdDraft(scene.id);
+                          setSceneIdError('');
+                        }
+                      }}
+                      className="inp min-w-0 flex-1 font-mono"
+                    />
+                    {onRenameSceneId && sceneIdDraft.trim() !== scene.id && (
+                      <button
+                        type="button"
+                        data-testid="scene-id-apply-btn"
+                        onClick={() => {
+                          const res = onRenameSceneId(scene.id, sceneIdDraft);
+                          if (!res.ok) {
+                            setSceneIdError(res.error || tr('重命名场景 ID 失败'));
+                          } else {
+                            setSceneIdError('');
+                            if (res.scriptWarnings.length > 0) {
+                              setSceneIdNotice(
+                                tr('已更新 {count} 处引用；请检查脚本中的硬编码 ID：{scripts}', {
+                                  count: res.updatedRefs,
+                                  scripts: res.scriptWarnings.slice(0, 3).join(', '),
+                                })
+                              );
+                            } else if (res.matchingShopIds.length > 0) {
+                              setSceneIdNotice(
+                                tr('已更新 {count} 处引用；发现同名商店 ID ({shops}) 未自动改动', {
+                                  count: res.updatedRefs,
+                                  shops: res.matchingShopIds.join(', '),
+                                })
+                              );
+                            } else {
+                              setSceneIdNotice(tr('已重命名为 {id}（同步更新 {count} 处引用）', { id: res.newId, count: res.updatedRefs }));
+                            }
+                          }
+                        }}
+                        className="shrink-0 rounded border border-amber-500/70 bg-amber-500/20 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                      >
+                        {tr('应用')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(scene.id);
+                      }}
+                      title={tr('复制场景 ID')}
+                      className="shrink-0 rounded border border-stone-700 bg-stone-900 p-1 text-stone-400 hover:border-amber-500 hover:text-amber-200"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  </div>
+                  {sceneIdError && (
+                    <div className="text-[10px] text-rose-400">{sceneIdError}</div>
+                  )}
+                  {sceneIdNotice && !sceneIdError && (
+                    <div className="text-[10px] text-amber-300/90">{sceneIdNotice}</div>
+                  )}
+                </div>
+              </Field>
               <Field label={tr('场景名称')}>
                 <input
                   value={scene.name}

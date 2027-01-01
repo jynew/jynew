@@ -458,3 +458,77 @@ export function createSpawnPointMarkerMesh(): THREE.Group {
   g.add(arrow);
   return g;
 }
+
+/**
+ * Editor-only 3D marker for an NPC behavior script waypoint (#1586).
+ * Points along local +Z so `rotation.y = rotY` matches runtime `Math.atan2(dx, dz)`.
+ */
+export function createWaypointMarkerMesh(hasFacing: boolean, selected = false): THREE.Group {
+  const g = new THREE.Group();
+  const mainColor = selected ? 0xfef08a : 0x38bdf8;
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.42, 0.05, 8, 24),
+    new THREE.MeshBasicMaterial({ color: mainColor })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.08;
+  g.add(ring);
+
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(0.36, 20),
+    new THREE.MeshBasicMaterial({
+      color: mainColor,
+      transparent: true,
+      opacity: selected ? 0.42 : 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.y = 0.06;
+  g.add(disc);
+
+  const pole = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.035, 0.035, 0.88, 8),
+    new THREE.MeshBasicMaterial({ color: mainColor })
+  );
+  pole.position.y = 0.48;
+  g.add(pole);
+
+  const gem = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.18, 0),
+    new THREE.MeshBasicMaterial({ color: selected ? 0xfde047 : 0x7dd3fc })
+  );
+  gem.position.y = 0.98;
+  g.add(gem);
+
+  // Facing indicator (+Z): bright amber when `rotY` is explicitly set, muted when auto-facing travel direction.
+  const arrowGroup = new THREE.Group();
+  arrowGroup.name = 'WaypointFacingArrow';
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.04, 0.04, 0.46, 8),
+    new THREE.MeshBasicMaterial({
+      color: hasFacing ? 0xfbbf24 : 0x94a3b8,
+      transparent: !hasFacing,
+      opacity: hasFacing ? 0.95 : 0.45,
+    })
+  );
+  shaft.rotation.x = Math.PI / 2;
+  shaft.position.set(0, 0.3, 0.32);
+  arrowGroup.add(shaft);
+
+  const head = new THREE.Mesh(
+    new THREE.ConeGeometry(0.14, 0.34, 8),
+    new THREE.MeshBasicMaterial({
+      color: hasFacing ? 0xfbbf24 : 0x94a3b8,
+      transparent: !hasFacing,
+      opacity: hasFacing ? 1 : 0.45,
+    })
+  );
+  head.rotation.x = Math.PI / 2;
+  head.position.set(0, 0.3, 0.68);
+  arrowGroup.add(head);
+
+  g.add(arrowGroup);
+  return g;
+}

@@ -21,6 +21,10 @@ import { useGameStore } from '../../store/gameStore';
 import { collectEnabledStoreMods, useModStore } from '../../store/modStore';
 import { LocalProjectModal } from '../store/LocalProjectModal';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
+import {
+  setEditorMaterialLibrarySource,
+  setEditorModelProfileSource,
+} from '../../assets/modelProfiles';
 import { ModAssetsOverviewPanel } from './ModAssetsOverviewPanel';
 import { t } from '../../core/i18n';
 import { useLocale } from '../common/useI18n';
@@ -59,6 +63,17 @@ export const GlobalAssetCenterView: React.FC = () => {
   useEffect(() => {
     setActiveModAssetContext(activeProject, mod.meta.id);
   }, [activeProject, mod.meta.id]);
+
+  // Register live model-profile and shared material-library sources so Asset Center
+  // 3D previews immediately reflect material edits (#1578).
+  useEffect(() => {
+    setEditorModelProfileSource(() => useEditorStore.getState().mod?.modelProfiles);
+    setEditorMaterialLibrarySource(() => useEditorStore.getState().mod?.materials);
+    return () => {
+      setEditorModelProfileSource(() => undefined);
+      setEditorMaterialLibrarySource(() => undefined);
+    };
+  }, []);
 
   const saveCountsByModId = useMemo(() => {
     const counts: Record<string, number> = {};

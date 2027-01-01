@@ -888,6 +888,7 @@ const messages: TranslationCatalog = {
   "ZIP 压缩包内未找到任何 .csv 配置表文件": "No .csv config table files found in ZIP archive",
   "ZIP 中央目录第 {val} 项签名无效": "ZIP central directory entry #{val} has invalid signature",
   "ZIP 中央目录偏移越界，文件可能不完整": "ZIP central directory offset out of bounds; file may be incomplete",
+  "重复的场景 ID：{id}": "Duplicate scene ID: {id}",
 };
 
 export default messages;

@@ -95,7 +95,7 @@ export function isWalkableSurfaceMesh(
   return false;
 }
 
-function getHitGeometricNormalY(hit: THREE.Intersection): number {
+export function getHitGeometricNormalY(hit: THREE.Intersection): number {
   if (!hit.face) return 1;
   const obj = hit.object;
   if ((obj as THREE.InstancedMesh).isInstancedMesh && hit.instanceId !== undefined) {
@@ -178,6 +178,10 @@ export class CharacterController {
   private areaMask = NAV_AREA_NORMAL;
 
   private waypoints: THREE.Vector3[] = [];
+  private finalGoal: THREE.Vector3 | null = null;
+  private navStuckTimer = 0;
+  private navLastDist = Infinity;
+  private navRepathCount = 0;
   private isScriptedAutoWalk = false;
   private destRing: THREE.Mesh | null = null;
   private navPointerTimer = 0;
@@ -216,6 +220,10 @@ export class CharacterController {
     opts: { visible: boolean; isCancelled: () => boolean; onModelReady?: (group: THREE.Group) => void }
   ): Promise<void> {
     this.waypoints = [];
+    this.finalGoal = null;
+    this.navStuckTimer = 0;
+    this.navLastDist = Infinity;
+    this.navRepathCount = 0;
     this.isScriptedAutoWalk = false;
     this.navMesh = null;
     this.bigMapIdleTimer = 0;
@@ -468,6 +476,10 @@ export class CharacterController {
       return;
     }
     this.waypoints = [];
+    this.finalGoal = null;
+    this.navStuckTimer = 0;
+    this.navLastDist = Infinity;
+    this.navRepathCount = 0;
     this.isScriptedAutoWalk = false;
     this.navPointerTimer = 0;
     this.onArriveCallback = undefined;
@@ -529,6 +541,10 @@ export class CharacterController {
       this.targetRotY = pos.rotY;
     }
     this.waypoints = [];
+    this.finalGoal = null;
+    this.navStuckTimer = 0;
+    this.navLastDist = Infinity;
+    this.navRepathCount = 0;
     this.isScriptedAutoWalk = false;
     this.refreshPathVisual();
     this.syncTransform();
@@ -569,19 +585,26 @@ export class CharacterController {
   }
 
   public navigateTo(goal: THREE.Vector3, showIndicator = true): void {
+    const nextWaypoints =
+      this.navMesh && !this.navMesh.isEmpty
+        ? this.navMesh.findPath(
+            this.pos,
+            goal,
+            this.isWorldMapScene ? 12000 : 4000,
+            this.areaMask
+          )
+        : [goal.clone()];
+    if (!showIndicator && nextWaypoints.length === 0 && this.waypoints.length > 0) {
+      return;
+    }
     this.isScriptedAutoWalk = false;
     this.onArriveCallback = undefined;
-    this.arriveThreshold = 0.28;
-    if (this.navMesh && !this.navMesh.isEmpty) {
-      this.waypoints = this.navMesh.findPath(
-        this.pos,
-        goal,
-        this.isWorldMapScene ? 12000 : 4000,
-        this.areaMask
-      );
-    } else {
-      this.waypoints = [goal.clone()];
-    }
+    this.arriveThreshold = 0.22;
+    this.finalGoal = goal.clone();
+    this.navStuckTimer = 0;
+    this.navLastDist = Infinity;
+    this.navRepathCount = 0;
+    this.waypoints = nextWaypoints;
     this.refreshPathVisual(showIndicator, goal.y);
   }
 
@@ -594,6 +617,10 @@ export class CharacterController {
     this.isScriptedAutoWalk = scripted;
     this.onArriveCallback = onArrive;
     this.arriveThreshold = arriveDist;
+    this.finalGoal = goal.clone();
+    this.navStuckTimer = 0;
+    this.navLastDist = Infinity;
+    this.navRepathCount = 0;
     if (this.navMesh && !this.navMesh.isEmpty) {
       this.waypoints = this.navMesh.findPath(
         this.pos,
@@ -808,6 +835,10 @@ export class CharacterController {
     if (Math.abs(moveX) > 0.05 || Math.abs(moveZ) > 0.05) {
       if (this.waypoints.length > 0 || this.onArriveCallback) {
         this.waypoints = [];
+        this.finalGoal = null;
+        this.navStuckTimer = 0;
+        this.navLastDist = Infinity;
+        this.navRepathCount = 0;
         this.isScriptedAutoWalk = false;
         this.onArriveCallback = undefined;
         this.arriveThreshold = 0.28;
@@ -826,11 +857,13 @@ export class CharacterController {
     } else if (this.waypoints.length > 0) {
       const wp = this.waypoints[0];
       const isFinal = this.waypoints.length === 1;
-      const thresh = isFinal && this.onArriveCallback ? this.arriveThreshold : 0.28;
+      const thresh = isFinal ? (this.onArriveCallback ? this.arriveThreshold : 0.22) : 0.35;
       const dx = wp.x - this.pos.x;
       const dz = wp.z - this.pos.z;
       const dist = Math.hypot(dx, dz);
       if (dist > thresh) {
+        const prevX = this.pos.x;
+        const prevZ = this.pos.z;
         const step = Math.min(dist, speed * dt);
         const didMove = this.tryMoveXZ(
           this.pos.x + (dx / dist) * step,
@@ -838,21 +871,78 @@ export class CharacterController {
           dt
         );
         this.targetRotY = Math.atan2(dx, dz);
-        if (didMove) {
+        const newDist = Math.hypot(wp.x - this.pos.x, wp.z - this.pos.z);
+        const movedDist = Math.hypot(this.pos.x - prevX, this.pos.z - prevZ);
+        if (didMove && movedDist > 1e-4) {
           moving = true;
+          if (newDist < this.navLastDist - 0.04) {
+            this.navLastDist = newDist;
+            this.navStuckTimer = 0;
+          } else {
+            this.navStuckTimer += dt;
+          }
         } else {
-          const cb = this.onArriveCallback;
-          const withinArrive = dist <= this.arriveThreshold + 0.5;
-          this.waypoints = [];
-          this.isScriptedAutoWalk = false;
-          this.refreshPathVisual(false);
-          this.onArriveCallback = undefined;
-          this.arriveThreshold = 0.28;
-          if (withinArrive) cb?.();
+          this.navStuckTimer += dt;
+        }
+
+        // Handle blocked step or sliding-in-place stall: skip near corner waypoint or repath (up to 2x)
+        if (!didMove || this.navStuckTimer > 0.35) {
+          if (!isFinal && dist < 0.65) {
+            this.waypoints.shift();
+            this.navStuckTimer = 0;
+            this.navLastDist = Infinity;
+            moving = true;
+          } else if (this.navMesh && !this.navMesh.isEmpty && this.finalGoal && this.navRepathCount < 2) {
+            this.navRepathCount += 1;
+            const fresh = this.navMesh.findPath(
+              this.pos,
+              this.finalGoal,
+              this.isWorldMapScene ? 12000 : 4000,
+              this.areaMask
+            );
+            this.navStuckTimer = 0;
+            this.navLastDist = Infinity;
+            if (fresh.length > 0) {
+              this.waypoints = fresh;
+              moving = true;
+            } else {
+              const cb = this.onArriveCallback;
+              const withinArrive =
+                Math.hypot(this.finalGoal.x - this.pos.x, this.finalGoal.z - this.pos.z) <=
+                this.arriveThreshold + 0.5;
+              this.waypoints = [];
+              this.finalGoal = null;
+              this.isScriptedAutoWalk = false;
+              this.refreshPathVisual(false);
+              this.onArriveCallback = undefined;
+              this.arriveThreshold = 0.28;
+              if (withinArrive) cb?.();
+            }
+          } else {
+            const cb = this.onArriveCallback;
+            const goalDist = this.finalGoal
+              ? Math.hypot(this.finalGoal.x - this.pos.x, this.finalGoal.z - this.pos.z)
+              : dist;
+            const withinArrive = goalDist <= this.arriveThreshold + 0.5;
+            this.waypoints = [];
+            this.finalGoal = null;
+            this.navStuckTimer = 0;
+            this.navLastDist = Infinity;
+            this.navRepathCount = 0;
+            this.isScriptedAutoWalk = false;
+            this.refreshPathVisual(false);
+            this.onArriveCallback = undefined;
+            this.arriveThreshold = 0.28;
+            if (withinArrive) cb?.();
+          }
         }
       } else {
         this.waypoints.shift();
+        this.navStuckTimer = 0;
+        this.navLastDist = Infinity;
         if (this.waypoints.length === 0) {
+          this.finalGoal = null;
+          this.navRepathCount = 0;
           this.isScriptedAutoWalk = false;
           this.refreshPathVisual(false);
           const cb = this.onArriveCallback;

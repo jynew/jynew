@@ -87,8 +87,7 @@ function main(): void {
   if (fs.existsSync(sampleScenesDir)) {
     const glbs = fs
       .readdirSync(sampleScenesDir)
-      // The Yilin HD file is a runtime texture variant of the same scene.
-      .filter((f) => f !== '05_yilinlou.hd.glb' && f.endsWith('.glb') && !f.includes('Battle') && !f.includes('daditu'))
+      .filter((f) => f.endsWith('.glb') && !f.includes('Battle') && !f.includes('daditu'))
       .sort();
 
     for (const file of glbs) {
@@ -238,9 +237,8 @@ function main(): void {
     '/assets/jyx2-vfx'
   );
   const scenesRoot = path.join(rootDir, 'public', 'assets', 'jyx2-3d', 'scenes');
-  const allSceneGlbs = listFilesSorted(scenesRoot, ['.glb'], '/assets/jyx2-3d/scenes')
-    .filter(url => !url.endsWith('/sample/05_yilinlou.hd.glb'))
-    .map((gltfUrl) => {
+  const allSceneGlbs = listFilesSorted(scenesRoot, ['.glb'], '/assets/jyx2-3d/scenes').map(
+    (gltfUrl) => {
       const metaCandidate = gltfUrl.replace(/\.glb$/i, '.meta.json');
       const absMeta = path.join(rootDir, 'public', metaCandidate.replace(/^\/+/, ''));
       const fileName = gltfUrl.split('/').pop() ?? gltfUrl;
@@ -250,7 +248,8 @@ function main(): void {
         metaUrl: fs.existsSync(absMeta) ? metaCandidate : undefined,
         isBattle: /battle/i.test(fileName),
       };
-    });
+    }
+  );
 
   const payload = {
     schemaVersion: '1.0.0',

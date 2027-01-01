@@ -636,6 +636,11 @@ export function optimizeStaticSceneBatches(
     inst.renderOrder = b.meshes[0].renderOrder;
     inst.castShadow = b.meshes[0].castShadow;
     inst.receiveShadow = b.meshes[0].receiveShadow;
+    if (b.meshes[0].customDepthMaterial) inst.customDepthMaterial = b.meshes[0].customDepthMaterial;
+    if (b.meshes[0].customDistanceMaterial) inst.customDistanceMaterial = b.meshes[0].customDistanceMaterial;
+    if (b.meshes[0].onBeforeShadow !== THREE.Object3D.prototype.onBeforeShadow) {
+      inst.onBeforeShadow = b.meshes[0].onBeforeShadow;
+    }
     if (b.meshes[0].userData?.isNonWalkableSurface) inst.userData.isNonWalkableSurface = true;
     const inkSource = b.meshes[0].userData._jyx2OutlineMesh as THREE.Mesh | undefined;
     let inkMesh: THREE.InstancedMesh | null = null;

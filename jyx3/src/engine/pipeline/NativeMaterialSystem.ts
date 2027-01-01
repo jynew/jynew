@@ -765,9 +765,15 @@ export function patchStylizedWuxiaLambert(
     opts.windBaseY ?? 0.0,
     Math.max(0.5, opts.windHeightScale ?? 4.0)
   );
+  const sharedTime = { value: 0 };
+  const sharedWindStrength = { value: 1.0 };
+  if (windSway || cylindricalBillboard) {
+    mat.userData._jyx3WindUniforms = { uTime: sharedTime, uWindStrength: sharedWindStrength };
+    mat.userData._jyx3WindParams = windValues;
+  }
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = { value: 0 };
-    shader.uniforms.uWindStrength = { value: 1.0 };
+    shader.uniforms.uTime = sharedTime;
+    shader.uniforms.uWindStrength = sharedWindStrength;
     shader.uniforms.uWindBaseY = { value: windValues.baseY };
     shader.uniforms.uWindMode = { value: windValues.mode };
     shader.uniforms.uWindAmp = { value: windValues.amp };
@@ -932,13 +938,18 @@ ${canopy ? `
       const pigment = canopy ? paintedLeaves : isTerrain
         ? weatherBlend + `diffuseColor.rgb = paintGround(diffuseColor.rgb, vJyxPaintPos.xz * ${opts.worldScale ? '0.50' : '1.0'}, jyxGrassCover);`
         : /* glsl */ `
-  vec3 stone = diffuseColor.rgb;
+  #ifdef JYX_SCENE_PALETTE
+    const vec3 jyxArchTint = vec3(1.0);
+  #else
+    vec3 jyxArchTint = max(diffuse, vec3(0.0));
+  #endif
+  vec3 stone = diffuseColor.rgb / max(jyxArchTint, vec3(0.001));
   // Cool coloured tiles and lift dark carved wood without bleaching the plaster.
   vec2 grain = texture2D(uBrush, (vJyxPaintPos.xz + vJyxPaintPos.y * vec2(0.74, -0.5)) * 0.24).rg;
   float moss = smoothstep(0.012, 0.062, stone.g - max(stone.r, stone.b));
   stone = mix(stone, vec3(0.45, 0.86, 0.96) * stone.g, moss);
   diffuseColor.rgb = (stone * 1.12 + 0.105 * sqrt(max(stone, vec3(0.))))
-      * (0.89 + grain.r * 0.14 + grain.g * 0.08);
+      * (0.89 + grain.r * 0.14 + grain.g * 0.08) * jyxArchTint;
 `;
       const wgDecls = isTerrain
         ? `uniform float uWeatherGroundCover; uniform vec3 uWeatherGroundTint; uniform float uWeatherGroundTileScale; uniform vec4 uWeatherGroundShelter; ${weatherGroundHasMap ? 'uniform sampler2D uWeatherGroundMap;' : ''}\n`
@@ -1607,7 +1618,11 @@ export function applySceneQuality(
       if (m.userData.isJyx2Outline && !m.userData.isTempHighlightOutline && !mat.userData.interacting) {
         applyOutlineQuality(mat, quality);
       }
-      if (mat.alphaTest > 0 && ['grass', 'leaf', 'billboard'].includes(mat.userData.jyx2Converted)) {
+      if (
+        mat.alphaTest > 0 &&
+        !mat.transparent &&
+        ['grass', 'leaf', 'foliage', 'billboard'].includes(mat.userData.jyx2Converted)
+      ) {
         const coverage = samples > 0;
         if (mat.alphaToCoverage !== coverage) {
           mat.alphaToCoverage = coverage;
@@ -1899,10 +1914,14 @@ export function applyNativeWuxiaMaterials(
         });
         if (customWindEnabled) {
           const wv = resolveWindUniformValues(customWind, customWind?.baseY ?? 0, customAutoHeight);
+          const sharedTime = { value: 0 };
+          const sharedWindStrength = { value: 1 };
+          um.userData._jyx3WindUniforms = { uTime: sharedTime, uWindStrength: sharedWindStrength };
+          um.userData._jyx3WindParams = wv;
           um.customProgramCacheKey = () => 'jyx3:unlit:wind:1';
           um.onBeforeCompile = (shader) => {
-            shader.uniforms.uTime = { value: 0 };
-            shader.uniforms.uWindStrength = { value: 1 };
+            shader.uniforms.uTime = sharedTime;
+            shader.uniforms.uWindStrength = sharedWindStrength;
             shader.uniforms.uWindBaseY = { value: wv.baseY };
             shader.uniforms.uWindMode = { value: wv.mode };
             shader.uniforms.uWindAmp = { value: wv.amp };
@@ -2002,7 +2021,7 @@ export function applyNativeWuxiaMaterials(
             windHeightScale: customAutoHeight,
             onUniforms: (refs) => options.onShaderCreated?.(gm, refs),
           });
-          if (!customWindEnabled && enableGrassWind && blade) {
+          if (!isCustomPrepared && !customWindEnabled && enableGrassWind && blade) {
             const baseCompile = gm.onBeforeCompile;
             gm.customProgramCacheKey = () => 'jyx3:painted_blades:2';
             gm.onBeforeCompile = (shader, renderer) => {
@@ -2021,10 +2040,14 @@ export function applyNativeWuxiaMaterials(
           const gm = new THREE.MeshBasicMaterial(params);
           if (enableGrassWind) {
             const wv = resolveWindUniformValues(customWind, grassWindBaseY, customAutoHeight);
+            const sharedTime = { value: 0 };
+            const sharedWindStrength = { value: 1 };
+            gm.userData._jyx3WindUniforms = { uTime: sharedTime, uWindStrength: sharedWindStrength };
+            gm.userData._jyx3WindParams = wv;
             gm.customProgramCacheKey = () => 'jyx3:v9:grass_unlit_wind';
             gm.onBeforeCompile = (shader) => {
-              shader.uniforms.uTime = { value: 0 };
-              shader.uniforms.uWindStrength = { value: 1 };
+              shader.uniforms.uTime = sharedTime;
+              shader.uniforms.uWindStrength = sharedWindStrength;
               shader.uniforms.uWindBaseY = { value: wv.baseY };
               shader.uniforms.uWindMode = { value: wv.mode };
               shader.uniforms.uWindAmp = { value: wv.amp };
@@ -2081,6 +2104,14 @@ export function applyNativeWuxiaMaterials(
             : hasBrightEmission(emissive)
               ? 1.15
               : 1.0;
+        const explicitTransparent = Boolean(ud.jyx3ExplicitTransparent);
+        const effectiveLeafTransparent = isCustomPrepared
+          ? explicitTransparent
+            ? transparent
+            : alphaTest > 0.01
+              ? false
+              : transparent
+          : false;
         const lm = new THREE.MeshLambertMaterial({
           name: std.name,
           map,
@@ -2089,8 +2120,8 @@ export function applyNativeWuxiaMaterials(
           emissiveMap,
           emissiveIntensity: effectiveEmissiveIntensity,
           side: isCustomPrepared ? side : THREE.DoubleSide,
-          transparent: isCustomPrepared ? transparent : false,
-          depthWrite: isCustomPrepared ? !transparent : true,
+          transparent: effectiveLeafTransparent,
+          depthWrite: !effectiveLeafTransparent,
           opacity: isCustomPrepared ? opacity : 1,
           alphaTest: isCustomPrepared && alphaTest > 0
             ? alphaTest
@@ -2104,7 +2135,7 @@ export function applyNativeWuxiaMaterials(
           wrap: isFoliageLeaf ? 0.3 : 0.1,
           brightness: 1.0,
           normalLift: customNormalLift ?? (isFoliageLeaf ? 0.61 : 0),
-          surface: isFoliageLeaf ? 'canopy' : 'architecture',
+          surface: isCustomPrepared ? undefined : isFoliageLeaf ? 'canopy' : 'architecture',
           worldScale: options.isWorldMap,
           windSway: customWindEnabled,
           windBaseY: customWind?.baseY ?? 0,
@@ -2144,7 +2175,7 @@ export function applyNativeWuxiaMaterials(
         });
         patchStylizedWuxiaLambert(mkm, {
           mode: 'mktoon',
-          surface: 'architecture',
+          surface: isCustomPrepared ? undefined : 'architecture',
           lightThreshold: ud.lightThreshold !== undefined ? Number(ud.lightThreshold) : 0.3,
           lightSmoothness: ud.lightSmoothness !== undefined ? Number(ud.lightSmoothness) : 0.029,
           shadowIntensity: ud.shadowIntensity !== undefined ? Number(ud.shadowIntensity) : 0.8,
@@ -2193,7 +2224,7 @@ export function applyNativeWuxiaMaterials(
         });
         patchStylizedWuxiaLambert(cm, {
           mode: 'cartoon',
-          surface: kind === 'character' ? 'character' : 'architecture',
+          surface: kind === 'character' ? 'character' : isCustomPrepared ? undefined : 'architecture',
           steps: ud.steps !== undefined ? Number(ud.steps) : 3,
           toonEffect: ud.toonEffect !== undefined ? Number(ud.toonEffect) : 0.5,
           brightness: 1.0,
@@ -2237,7 +2268,11 @@ export function applyNativeWuxiaMaterials(
           vertexColors,
         });
         patchStylizedWuxiaLambert(pm, {
-          surface: customNormalLift && customNormalLift > 0.05 ? 'canopy' : 'architecture',
+          surface: isCustomPrepared
+            ? undefined
+            : customNormalLift && customNormalLift > 0.05
+              ? 'canopy'
+              : 'architecture',
           mode: 'lambert',
           wrap: customNormalLift && customNormalLift > 0.05 ? 0.25 : 0.1,
           brightness: 1.0,
@@ -2291,12 +2326,131 @@ export function applyNativeWuxiaMaterials(
         disposedSrc.add(rawMat);
         rawMat.dispose();
       }
+      const matWithShadow = replacement as THREE.MeshLambertMaterial;
+      if (
+        meshCastShadow &&
+        (matWithShadow.transparent || matWithShadow.alphaTest > 0.01) &&
+        Boolean(matWithShadow.map || matWithShadow.alphaMap)
+      ) {
+        replacement.shadowSide = THREE.DoubleSide;
+      }
       nextList.push(replacement);
     }
 
     mesh.castShadow = meshCastShadow;
     mesh.receiveShadow = meshReceiveShadow;
     mesh.material = Array.isArray(mesh.material) ? nextList : (nextList[0] ?? mesh.material);
+    if (meshCastShadow && nextList.length > 0) {
+      const hasAlphaBlendTextured = nextList.some((m) => {
+        const sm = m as THREE.MeshLambertMaterial;
+        return sm.transparent && sm.alphaTest <= 0.01 && Boolean(sm.map || sm.alphaMap);
+      });
+      const hasAnyWind = nextList.some((m) => Boolean(m.userData?.jyx2WindSway));
+      if (hasAlphaBlendTextured || hasAnyWind) {
+        const patchShadowWind = (
+          mat: THREE.MeshDepthMaterial | THREE.MeshDistanceMaterial,
+          isDistance: boolean
+        ) => {
+          const uTime = { value: 0 };
+          const uWindStrength = { value: 1 };
+          const uWindBaseY = { value: 0 };
+          const uWindMode = { value: 0 };
+          const uWindAmp = { value: 0 };
+          const uWindFreq = { value: 1 };
+          const uWindLeafFlutter = { value: 0.35 };
+          const uWindHeightScale = { value: 4 };
+          mat.userData._jyx3ShadowWindUniforms = {
+            uTime,
+            uWindStrength,
+            uWindBaseY,
+            uWindMode,
+            uWindAmp,
+            uWindFreq,
+            uWindLeafFlutter,
+            uWindHeightScale,
+          };
+          mat.customProgramCacheKey = () => (isDistance ? 'jyx3:dist:wind:1' : 'jyx3:depth:wind:1');
+          mat.onBeforeCompile = (shader) => {
+            shader.uniforms.uTime = uTime;
+            shader.uniforms.uWindStrength = uWindStrength;
+            shader.uniforms.uWindBaseY = uWindBaseY;
+            shader.uniforms.uWindMode = uWindMode;
+            shader.uniforms.uWindAmp = uWindAmp;
+            shader.uniforms.uWindFreq = uWindFreq;
+            shader.uniforms.uWindLeafFlutter = uWindLeafFlutter;
+            shader.uniforms.uWindHeightScale = uWindHeightScale;
+            shader.vertexShader = applyWindVertex(shader.vertexShader);
+            if (isDistance) {
+              shader.vertexShader = shader.vertexShader.replace(
+                'vWorldPosition = worldPosition.xyz;',
+                'vWorldPosition = jyxWindW.xyz;'
+              );
+            }
+          };
+        };
+        const depthMat = new THREE.MeshDepthMaterial({
+          depthPacking: THREE.RGBADepthPacking,
+          side: hasAlphaBlendTextured ? THREE.DoubleSide : THREE.FrontSide,
+        });
+        const distMat = new THREE.MeshDistanceMaterial({
+          side: hasAlphaBlendTextured ? THREE.DoubleSide : THREE.FrontSide,
+        });
+        if (hasAnyWind) {
+          patchShadowWind(depthMat, false);
+          patchShadowWind(distMat, true);
+        }
+        mesh.customDepthMaterial = depthMat;
+        mesh.customDistanceMaterial = distMat;
+        mesh.onBeforeShadow = (_r, _obj, _cam, _shadowCam, _geom, activeDepthMat, group) => {
+          const idx = (group as { materialIndex?: number } | undefined)?.materialIndex ?? 0;
+          const activeMat = (
+            Array.isArray(mesh.material) ? mesh.material[idx] ?? mesh.material[0] : mesh.material
+          ) as THREE.MeshLambertMaterial | undefined;
+          if (!activeMat) return;
+          // Three.js r174 WebGLShadowMap.getDepthMaterial resets alphaTest from activeMat right
+          // before onBeforeShadow, so re-apply cutout alphaTest for BLEND leaf textures here (#1582).
+          if (
+            activeMat.transparent &&
+            activeMat.alphaTest <= 0.01 &&
+            Boolean(activeMat.map || activeMat.alphaMap)
+          ) {
+            activeDepthMat.alphaTest = 0.35;
+            activeDepthMat.side = THREE.DoubleSide;
+          }
+          const shadowWind = activeDepthMat.userData?._jyx3ShadowWindUniforms as
+            | Record<string, { value: number }>
+            | undefined;
+          if (shadowWind) {
+            const srcU = activeMat.userData?._jyx3WindUniforms as
+              | { uTime: { value: number }; uWindStrength: { value: number } }
+              | undefined;
+            const srcP = activeMat.userData?._jyx3WindParams as
+              | {
+                  mode: number;
+                  amp: number;
+                  freq: number;
+                  leafFlutter: number;
+                  baseY: number;
+                  heightScale: number;
+                }
+              | undefined;
+            if (srcU && srcP && activeMat.userData?.jyx2WindSway) {
+              shadowWind.uTime.value = srcU.uTime.value;
+              shadowWind.uWindStrength.value = srcU.uWindStrength.value;
+              shadowWind.uWindMode.value = srcP.mode;
+              shadowWind.uWindAmp.value = srcP.amp;
+              shadowWind.uWindFreq.value = srcP.freq;
+              shadowWind.uWindLeafFlutter.value = srcP.leafFlutter;
+              shadowWind.uWindBaseY.value = srcP.baseY;
+              shadowWind.uWindHeightScale.value = srcP.heightScale;
+            } else {
+              shadowWind.uWindAmp.value = 0;
+              shadowWind.uWindStrength.value = 0;
+            }
+          }
+        };
+      }
+    }
     if (mesh.userData?.isShadowsOnly) {
       mesh.raycast = NOOP_RAYCAST;
     }
@@ -2816,6 +2970,7 @@ export async function resolveAndPrepareModelMaterials(
       }
       if (spec.transparent !== undefined) {
         next.transparent = spec.transparent;
+        next.userData.jyx3ExplicitTransparent = true;
       }
       if (spec.opacity !== undefined) {
         next.opacity = spec.opacity;

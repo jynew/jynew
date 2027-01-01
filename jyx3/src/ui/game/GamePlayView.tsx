@@ -33,9 +33,10 @@ import {
 import { useResolvedAsset } from '../../assets/assetResolver';
 import { expNeededForLevel } from '../../core/rpg/roleLogic';
 import { SceneRenderer } from '../../engine/SceneRenderer';
-import { primeSceneRequests } from '../../engine/core/AssetCache';
+import { invalidateModelAssetCache, primeSceneRequests } from '../../engine/core/AssetCache';
 import { loadJyx2MotionBank } from '../../engine/character/Jyx2MotionBank';
 import { canPreloadScene } from '../../platform/modLoadMode';
+import { copyTextToClipboard } from '../../platform/clipboard';
 import { setActiveModAssetContext } from '../../platform/localWorkspace';
 import { useEditorStore } from '../../store/editorStore';
 import { useGameStore } from '../../store/gameStore';
@@ -61,7 +62,7 @@ import {
   SystemModal,
   TeamModal,
 } from './GameModals';
-import type { BoatPromptInfo } from '../../engine/core/types';
+import type { BoatPromptInfo, EngineRenderIssue } from '../../engine/core/types';
 import { t as tr, tMod } from '../../core/i18n';
 import { sceneEntryBlock } from '../../core/rpg/sceneEntry';
 import { useLocale } from '../common/useI18n';
@@ -369,6 +370,8 @@ export const GamePlayView: React.FC = () => {
   const [battleLoading, setBattleLoading] = useState(false);
   const [readySceneKey, setReadySceneKey] = useState<string | null>(null);
   const [readyBattleKey, setReadyBattleKey] = useState<string | null>(null);
+  const [renderIssue, setRenderIssue] = useState<EngineRenderIssue | null>(null);
+  const [engineRetrySeq, setEngineRetrySeq] = useState(0);
   const activeSceneKeyRef = useRef<string | null>(null);
   const activeBattleKeyRef = useRef<string | null>(null);
   const lastLoadedBattleKeyRef = useRef<string | null>(null);
@@ -432,82 +435,97 @@ export const GamePlayView: React.FC = () => {
 
     primeSceneRequests(effectiveScene?.sceneGltfUrl, effectiveScene?.sceneMetaUrl);
     void loadJyx2MotionBank();
-    const renderer = new SceneRenderer(
-      el,
-      {
-        onPlayerMove: (pos) => callbacksRef.current.updatePlayerPos(pos),
-        // Fires every ~80 ms; keep the previous object when nothing changed so the HUD doesn't re-render (that made walking feel laggy while a 对话 prompt was up).
-        onNearInteractable: (target) =>
-          setNearTarget((prev) =>
-            prev && target && prev.kind === target.kind && prev.id === target.id && prev.label === target.label &&
-            prev.hasInteractive === target.hasInteractive && prev.hasUseItem === target.hasUseItem
-              ? prev
-              : target
-          ),
-        onBoatPrompt: (prompt) => setBoatPrompt(prompt),
-        onBoatStateChange: (boat) => callbacksRef.current.setWorldBoatState(boat),
-        onCutsceneDone: (cmdId) => callbacksRef.current.resolveCutsceneCommand(cmdId),
-        onInteractClick: (target) => {
-          const st = useGameStore.getState();
-          const sc = st.getCurrentScene();
-          if (st.runtime && sc && (target.kind === 'npc' || target.kind === 'chest' || target.kind === 'trigger')) {
-            const list = target.kind === 'npc' ? sc.npcs : target.kind === 'chest' ? sc.chests : sc.triggers;
-            const ent = list.find((e) => e.id === target.id);
-            if (ent && ent.eventIndex !== undefined) {
-              const ov = st.runtime.eventOverrides[`${sc.id}:${ent.eventIndex}`];
-              const ev1 = ov?.interactiveEventId ?? (target.kind === 'trigger' ? undefined : ent.eventId);
-              const ev2 = ov?.useItemEventId ?? ('useItemEventId' in ent ? ent.useItemEventId : undefined);
-              const hasInt = Boolean(ev1 && ev1 !== '-1' && ev1 !== 'lua:-1');
-              const hasUse = Boolean(ev2 && ev2 !== '-1' && ev2 !== 'lua:-1');
-              if (!hasInt && hasUse) {
-                const lbl =
-                  'displayName' in ent && ent.displayName
-                    ? ent.displayName
-                    : 'name' in ent && ent.name
-                      ? ent.name
-                      : target.id;
-                setNearTarget({
-                  kind: target.kind,
-                  id: target.id,
-                  label: String(lbl),
-                  hasInteractive: false,
-                  hasUseItem: true,
-                });
-                setModal(target);
-                return;
+    let renderer: SceneRenderer;
+    try {
+      renderer = new SceneRenderer(
+        el,
+        {
+          onPlayerMove: (pos) => callbacksRef.current.updatePlayerPos(pos),
+          // Fires every ~80 ms; keep the previous object when nothing changed so the HUD doesn't re-render (that made walking feel laggy while a 对话 prompt was up).
+          onNearInteractable: (target) =>
+            setNearTarget((prev) =>
+              prev && target && prev.kind === target.kind && prev.id === target.id && prev.label === target.label &&
+              prev.hasInteractive === target.hasInteractive && prev.hasUseItem === target.hasUseItem
+                ? prev
+                : target
+            ),
+          onBoatPrompt: (prompt) => setBoatPrompt(prompt),
+          onBoatStateChange: (boat) => callbacksRef.current.setWorldBoatState(boat),
+          onCutsceneDone: (cmdId) => callbacksRef.current.resolveCutsceneCommand(cmdId),
+          onInteractClick: (target) => {
+            const st = useGameStore.getState();
+            const sc = st.getCurrentScene();
+            if (st.runtime && sc && (target.kind === 'npc' || target.kind === 'chest' || target.kind === 'trigger')) {
+              const list = target.kind === 'npc' ? sc.npcs : target.kind === 'chest' ? sc.chests : sc.triggers;
+              const ent = list.find((e) => e.id === target.id);
+              if (ent && ent.eventIndex !== undefined) {
+                const ov = st.runtime.eventOverrides[`${sc.id}:${ent.eventIndex}`];
+                const ev1 = ov?.interactiveEventId ?? (target.kind === 'trigger' ? undefined : ent.eventId);
+                const ev2 = ov?.useItemEventId ?? ('useItemEventId' in ent ? ent.useItemEventId : undefined);
+                const hasInt = Boolean(ev1 && ev1 !== '-1' && ev1 !== 'lua:-1');
+                const hasUse = Boolean(ev2 && ev2 !== '-1' && ev2 !== 'lua:-1');
+                if (!hasInt && hasUse) {
+                  const lbl =
+                    'displayName' in ent && ent.displayName
+                      ? ent.displayName
+                      : 'name' in ent && ent.name
+                        ? ent.name
+                        : target.id;
+                  setNearTarget({
+                    kind: target.kind,
+                    id: target.id,
+                    label: String(lbl),
+                    hasInteractive: false,
+                    hasUseItem: true,
+                  });
+                  setModal(target);
+                  return;
+                }
               }
             }
-          }
-          setNearTarget(null);
-          void callbacksRef.current.interactWithTarget(target);
+            setNearTarget(null);
+            void callbacksRef.current.interactWithTarget(target);
+          },
+          onTriggerEnter: (trigId) => {
+            const st = useGameStore.getState();
+            if (!st.runtime || st.isEventRunning || st.battle) return false;
+            void callbacksRef.current.triggerSceneEventById(trigId);
+            return true;
+          },
+          onBattleCellHover: (coord) => callbacksRef.current.tactics.hover(coord),
+          onBattleCellClick: (coord, source) => callbacksRef.current.tactics.click(coord, source),
+          onBattleRightClick: () => callbacksRef.current.tactics.cancel(),
+          onScreenLabels: (next) => labelFeed.set(next),
+          onSceneLoading: (loading) => {
+            setSceneLoading(loading);
+            if (!loading && activeSceneKeyRef.current && !activeBattleKeyRef.current) {
+              setReadySceneKey(activeSceneKeyRef.current);
+            }
+          },
+          onBattleLoading: (loading, battleSessionKey) => {
+            setBattleLoading(loading);
+            if (!loading && battleSessionKey) {
+              setReadyBattleKey(battleSessionKey);
+              callbacksRef.current.notifyBattleVisualReady(battleSessionKey);
+            }
+          },
+          onRenderIssue: (issue) => setRenderIssue(issue),
         },
-        onTriggerEnter: (trigId) => {
-          const st = useGameStore.getState();
-          if (!st.runtime || st.isEventRunning || st.battle) return false;
-          void callbacksRef.current.triggerSceneEventById(trigId);
-          return true;
-        },
-        onBattleCellHover: (coord) => callbacksRef.current.tactics.hover(coord),
-        onBattleCellClick: (coord, source) => callbacksRef.current.tactics.click(coord, source),
-        onBattleRightClick: () => callbacksRef.current.tactics.cancel(),
-        onScreenLabels: (next) => labelFeed.set(next),
-        onSceneLoading: (loading) => {
-          setSceneLoading(loading);
-          if (!loading && activeSceneKeyRef.current && !activeBattleKeyRef.current) {
-            setReadySceneKey(activeSceneKeyRef.current);
-          }
-        },
-        onBattleLoading: (loading, battleSessionKey) => {
-          setBattleLoading(loading);
-          if (!loading && battleSessionKey) {
-            setReadyBattleKey(battleSessionKey);
-            callbacksRef.current.notifyBattleVisualReady(battleSessionKey);
-          }
-        },
-      },
-      useGameStore.getState().graphicsQuality
-    );
+        useGameStore.getState().graphicsQuality
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? 'WebGL unavailable');
+      setRenderIssue({
+        kind: 'webgl-init',
+        severity: 'error',
+        sceneId: effectiveScene?.id,
+        sceneName: effectiveScene?.name,
+        detail: `${msg}\nUA: ${typeof navigator !== 'undefined' ? navigator.userAgent : ''}`,
+      });
+      return;
+    }
 
+    setRenderIssue((prev) => (prev?.kind === 'webgl-init' ? null : prev));
     rendererRef.current = renderer;
     setActiveGameRenderer(renderer);
     renderer.setViewportMode(useGameStore.getState().viewportMode);
@@ -518,7 +536,7 @@ export const GamePlayView: React.FC = () => {
       renderer.dispose();
       rendererRef.current = null;
     };
-  }, []);
+  }, [engineRetrySeq]);
 
   useEffect(() => {
     const engine = rendererRef.current;
@@ -1382,6 +1400,149 @@ export const GamePlayView: React.FC = () => {
             : currentSceneKey ?? undefined
         }
       />
+
+      {renderIssue && (() => {
+        const titleMap: Record<EngineRenderIssue['kind'], string> = {
+          'webgl-init': tr('WebGL 图形初始化失败'),
+          'webgl-context-lost': tr('图形设备上下文已丢失'),
+          'scene-load-failed': tr('地图场景加载失败'),
+          'battle-scene-load-failed': tr('战斗场景加载失败'),
+          'textures-missing': tr('地图贴图资源缺失或加载失败'),
+          'shader-or-fbo-error': tr('画面渲染管线异常'),
+        };
+        const hintMap: Record<EngineRenderIssue['kind'], string> = {
+          'webgl-init': tr('当前显卡驱动或系统环境无法创建 WebGL 画布。请更新显卡驱动、开启硬件加速，或确认 WebView2 运行库正常。'),
+          'webgl-context-lost': tr('显卡驱动重置或显存不足导致渲染中断。请尝试重新加载地图或切换兼容模式。'),
+          'scene-load-failed': tr('未能加载当前地图的 3D 模型文件，请重新加载；若使用 Steam 或创意工坊 MOD，请验证游戏文件完整性或重新订阅 MOD。'),
+          'battle-scene-load-failed': tr('未能加载当前战斗场景模型，已阻止空场景白屏显示。请尝试重新加载或返回首页。'),
+          'textures-missing': tr('部分或全部地图贴图加载失败，可能导致模型或地面显示为纯白。请验证游戏文件完整性、重新订阅工坊 MOD，或复制诊断信息反馈。'),
+          'shader-or-fbo-error': renderIssue.fallbackApplied
+            ? tr('当前显卡在高级后处理或着色器上不兼容，已自动切换为兼容直出渲染模式。如画面仍异常请复制诊断信息反馈。')
+            : tr('当前显卡在渲染着色器时报错。请尝试切换兼容模式或更新显卡驱动。'),
+        };
+        const diagText = [
+          `Client: v${APP_META.version}`,
+          `MOD: ${activeMod.meta.name} (${activeMod.meta.id}) v${activeMod.meta.version}`,
+          `Issue: ${renderIssue.kind} (${renderIssue.severity})`,
+          renderIssue.sceneId ? `Scene: ${renderIssue.sceneId} ${renderIssue.sceneName ?? ''}`.trim() : '',
+          renderIssue.assetUrl ? `Asset: ${renderIssue.assetUrl}` : '',
+          renderIssue.failedCount !== undefined
+            ? `FailedTextures: ${renderIssue.failedCount}${renderIssue.totalCount !== undefined ? `/${renderIssue.totalCount}` : ''}`
+            : '',
+          renderIssue.detail,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        const handleReloadMap = () => {
+          setRenderIssue(null);
+          if (renderIssue.kind === 'webgl-init' || !rendererRef.current) {
+            setEngineRetrySeq((n) => n + 1);
+            return;
+          }
+          invalidateModelAssetCache();
+          if (battle && renderIssue.kind === 'battle-scene-load-failed') {
+            lastLoadedBattleKeyRef.current = null;
+            const bDef = activeBattleDef ?? activeMod.battles.find((b) => b.id === battle.battleId);
+            const bScene = bDef ? activeMod.scenes.find((s) => s.id === bDef.sceneId) : undefined;
+            void rendererRef.current.setBattleSceneAssets(
+              bDef?.battleSceneGltfUrl ?? bScene?.sceneGltfUrl,
+              bDef?.battleSceneMetaUrl ?? (bScene?.isBattleScene ? bScene.sceneMetaUrl : undefined),
+              `${battle.battleId}:${battle.sessionId ?? 0}`,
+              bDef?.shadowOnlyNodePaths ?? (bScene?.isBattleScene ? bScene.shadowOnlyNodePaths : undefined),
+              bScene?.isBattleScene || !bDef?.battleSceneGltfUrl || bDef.battleSceneGltfUrl === bScene?.sceneGltfUrl
+                ? bScene
+                : undefined
+            );
+            return;
+          }
+          if (effectiveScene) {
+            const prot = getPartyLeader(runtime.party, activeMod.protagonistId);
+            const protDef = activeMod.characters.find((c) => c.id === prot?.characterId);
+            rendererRef.current.loadScene(effectiveScene, prot?.modelStyle ?? 'hero', protDef?.gltfUrl);
+          }
+        };
+        const handleCompatMode = () => {
+          rendererRef.current?.enableCompatibilityRenderMode();
+          useGameStore.setState({ graphicsQuality: 'low', automaticGraphics: false });
+          pushToast(tr('已切换至兼容直出渲染模式'), 'info');
+          if (renderIssue.kind === 'shader-or-fbo-error') {
+            setRenderIssue(null);
+          }
+        };
+        const handleCopyDiag = () => {
+          void copyTextToClipboard(diagText).then((ok) => {
+            pushToast(ok ? tr('诊断信息已复制到剪贴板') : tr('复制失败，请手动选中文本框复制'), ok ? 'success' : 'warn');
+          });
+        };
+        return (
+          <div
+            data-testid="render-issue-overlay"
+            data-issue-kind={renderIssue.kind}
+            data-game-scope="render-issue"
+            role="alertdialog"
+            aria-modal={renderIssue.severity === 'error'}
+            className={`fixed inset-0 z-[130] flex items-center justify-center p-4 ${
+              renderIssue.severity === 'warning' ? 'pointer-events-none items-end justify-end' : 'bg-black/75 backdrop-blur-sm'
+            }`}
+          >
+            <div
+              className={`pointer-events-auto w-full ${
+                renderIssue.severity === 'warning' ? 'max-w-md' : 'max-w-lg'
+              } rounded-lg border border-amber-500/45 bg-stone-950/95 p-5 text-stone-100 shadow-2xl`}
+            >
+              <div className="mb-2 flex items-center gap-2.5">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-red-400/60 bg-red-900/60 text-xs font-bold text-red-100">
+                  !
+                </span>
+                <h2 className="text-base font-bold text-amber-200">{titleMap[renderIssue.kind]}</h2>
+              </div>
+              <p className="mb-3 text-xs leading-relaxed text-stone-300">{hintMap[renderIssue.kind]}</p>
+              <pre className="mb-4 max-h-40 overflow-auto rounded border border-stone-700/80 bg-black/70 p-2.5 font-mono text-[11px] leading-snug text-stone-300 whitespace-pre-wrap break-all select-text">
+                {diagText}
+              </pre>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleReloadMap}
+                  className="rounded border border-amber-400/70 bg-amber-700/85 px-3 py-1.5 text-xs font-medium text-amber-50 hover:bg-amber-600"
+                >
+                  {tr('重新加载地图')}
+                </button>
+                {renderIssue.kind !== 'webgl-init' && rendererRef.current && (
+                  <button
+                    type="button"
+                    onClick={handleCompatMode}
+                    className="rounded border border-stone-600 bg-stone-800 px-3 py-1.5 text-xs font-medium text-stone-100 hover:bg-stone-700"
+                  >
+                    {tr('切换兼容模式')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCopyDiag}
+                  className="rounded border border-stone-600 bg-stone-800 px-3 py-1.5 text-xs font-medium text-stone-100 hover:bg-stone-700"
+                >
+                  {tr('复制诊断信息')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRenderIssue(null)}
+                  className="rounded border border-stone-700 bg-stone-900 px-3 py-1.5 text-xs text-stone-300 hover:bg-stone-800"
+                >
+                  {tr('忽略提示')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => useGameStore.getState().exitToStore()}
+                  className="rounded border border-stone-700 bg-stone-900 px-3 py-1.5 text-xs text-stone-300 hover:bg-stone-800"
+                >
+                  {tr('返回首页')}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ScreenVignette & DarkScence */}
       {returnToEditorAfterTest && (

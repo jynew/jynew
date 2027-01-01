@@ -203,6 +203,7 @@ export const BUILTIN_TABLE_CSV_SPECS: {
       { key: 'gltfUrl', label: '自定义模型', kind: 'string', optional: true },
       { key: 'leaveEventId', label: '离队事件', kind: 'string', optional: true },
       { key: 'bio', label: '人物小传', kind: 'string' },
+      { key: 'defaultDialogue', label: '默认交互台词', kind: 'string', optional: true },
     ],
     validateRow: (row) => {
       const res = CharacterDefSchema.safeParse(row);

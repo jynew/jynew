@@ -576,28 +576,44 @@ export interface ModelMaterialEditorModalProps {
   onClose: () => void;
 }
 
-export const ModelMaterialEditorModal: React.FC<ModelMaterialEditorModalProps> = ({
+export interface ModelMaterialEditorContentProps {
+  modelUrl?: string;
+  inspectedSlots: InspectedModelMaterialSlot[];
+  instanceOverrides?: Record<string, MaterialSlotOverride>;
+  onChangeInstanceOverrides?: (next: Record<string, MaterialSlotOverride> | undefined) => void;
+  scope?: EditScope;
+  onChangeScope?: (next: EditScope) => void;
+  tab?: MaterialEditorTab;
+  onChangeTab?: (next: MaterialEditorTab) => void;
+  onMaterialMutated?: (rev: number) => void;
+  compact?: boolean;
+}
+
+export const ModelMaterialEditorContent: React.FC<ModelMaterialEditorContentProps> = ({
   modelUrl,
-  modelTitle,
-  preset = 'prop',
+  inspectedSlots,
   instanceOverrides,
   onChangeInstanceOverrides,
-  onClose,
+  scope: controlledScope,
+  onChangeScope,
+  tab: controlledTab,
+  onChangeTab,
+  onMaterialMutated,
 }) => {
   useLocale();
-  useEscapeKey(onClose, true);
   const { mod, mutateMod } = useEditorStore();
+  const [innerTab, setInnerTab] = useState<MaterialEditorTab>(modelUrl ? 'model' : 'library');
+  const [innerScope, setInnerScope] = useState<EditScope>('profile');
+  const tab = controlledTab ?? innerTab;
+  const setTab = onChangeTab ?? setInnerTab;
+  const scope = controlledScope ?? innerScope;
+  const setScope = onChangeScope ?? setInnerScope;
 
-  const [tab, setTab] = useState<MaterialEditorTab>(modelUrl ? 'model' : 'library');
-  const [scope, setScope] = useState<EditScope>('profile');
-  const [inspectedSlots, setInspectedSlots] = useState<InspectedModelMaterialSlot[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<string>('*');
   const [selectedMatId, setSelectedMatId] = useState<string>(() => {
     const first = Object.keys(mod.materials ?? {})[0];
     return first ?? '';
   });
-  const [previewWind, setPreviewWind] = useState(1.0);
-  const [revTick, setRevTick] = useState(() => getMaterialProfileRevision());
 
   const materials = mod.materials ?? {};
   const materialList = useMemo(() => Object.values(materials), [materials]);
@@ -610,7 +626,8 @@ export const ModelMaterialEditorModal: React.FC<ModelMaterialEditorModalProps> =
   const currentSlotOverride: MaterialSlotOverride = activeOverridesMap[selectedSlot] ?? {};
 
   const bumpAndSync = () => {
-    setRevTick(bumpMaterialProfileRevision());
+    const next = bumpMaterialProfileRevision();
+    onMaterialMutated?.(next);
   };
 
   const updateSlotOverride = (slotKey: string, patch: Partial<MaterialSlotOverride>) => {
@@ -766,6 +783,363 @@ export const ModelMaterialEditorModal: React.FC<ModelMaterialEditorModalProps> =
   const activeMat = selectedMatId ? materials[selectedMatId] : undefined;
 
   return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {!controlledTab && modelUrl && (
+        <div className="flex items-center justify-between border-b border-stone-800 bg-stone-950/60 px-3 py-2 text-[11px]">
+          <div className="flex rounded-lg border border-stone-700 bg-stone-900 p-0.5">
+            <button
+              type="button"
+              onClick={() => setTab('model')}
+              className={`rounded-md px-2.5 py-1 font-medium transition ${
+                tab === 'model'
+                  ? 'bg-amber-500/20 text-amber-200'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              {tr('模型分材质编辑')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('library')}
+              className={`rounded-md px-2.5 py-1 font-medium transition ${
+                tab === 'library'
+                  ? 'bg-amber-500/20 text-amber-200'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              {tr('共享材质库')} ({materialList.length})
+            </button>
+          </div>
+          <span className="text-[10px] text-stone-500">
+            {tr('共 {count} 个共享材质，保存工程后自动写入 data/materials.json', {
+              count: materialList.length,
+            })}
+          </span>
+        </div>
+      )}
+
+      {tab === 'model' && modelUrl ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {onChangeInstanceOverrides && (
+            <div className="flex items-center gap-2 border-b border-stone-800 bg-stone-950/60 px-4 py-2 text-[11px]">
+              <span className="text-stone-400">{tr('修改作用范围')}:</span>
+              <button
+                type="button"
+                onClick={() => setScope('profile')}
+                className={`rounded border px-2 py-0.5 transition ${
+                  scope === 'profile'
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                    : 'border-stone-700 bg-stone-900 text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                {tr('模型通用配置（影响所有使用者）')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('instance')}
+                className={`rounded border px-2 py-0.5 transition ${
+                  scope === 'instance'
+                    ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                    : 'border-stone-700 bg-stone-900 text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                {tr('仅当前摆件覆盖（不影响其他模型）')}
+              </button>
+            </div>
+          )}
+
+          <div className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-12">
+            {/* Slot List */}
+            <div className="space-y-1 overflow-y-auto border-b border-stone-800 bg-stone-950/40 p-2.5 sm:col-span-4 sm:border-r sm:border-b-0">
+              <div className="mb-1.5 flex items-center gap-1 px-1 text-[11px] font-semibold text-stone-400">
+                <Layers className="h-3.5 w-3.5" />
+                {tr('模型材质槽位')}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSlot('*')}
+                className={`flex w-full items-center justify-between rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                  selectedSlot === '*'
+                    ? 'border-amber-400 bg-amber-500/15 text-amber-100'
+                    : 'border-stone-800 bg-stone-900 text-stone-300 hover:border-stone-600'
+                }`}
+              >
+                <span className="truncate font-medium">{tr('全部材质（全局覆盖）')}</span>
+                {activeOverridesMap['*'] && (
+                  <span className="ml-1 shrink-0 rounded bg-amber-500/25 px-1 text-[9px] text-amber-300">
+                    {tr('已改')}
+                  </span>
+                )}
+              </button>
+              {inspectedSlots.map((slot) => {
+                const slotKey = slot.name || '(default)';
+                const hasOv = Boolean(activeOverridesMap[slot.name]);
+                return (
+                  <button
+                    key={slotKey}
+                    type="button"
+                    onClick={() => setSelectedSlot(slot.name || '*')}
+                    className={`flex w-full flex-col rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                      selectedSlot === slot.name
+                        ? 'border-amber-400 bg-amber-500/15 text-amber-100'
+                        : 'border-stone-800 bg-stone-900 text-stone-300 hover:border-stone-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate font-mono">
+                        {slot.name || tr('(默认未命名材质)')}
+                      </span>
+                      {hasOv && (
+                        <span className="shrink-0 rounded bg-emerald-500/25 px-1 text-[9px] text-emerald-300">
+                          {tr('已改')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-2 text-[9px] text-stone-500">
+                      <span
+                        className="inline-block h-2.5 w-2.5 rounded-sm border border-white/20"
+                        style={{ backgroundColor: slot.colorHex }}
+                      />
+                      <span>
+                        {slot.meshCount} {tr('网格')}
+                      </span>
+                      {slot.hasMap && <span>{tr('含贴图')}</span>}
+                      {slot.alphaTest > 0.01 && <span>α:{slot.alphaTest.toFixed(2)}</span>}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Slot Inspector */}
+            <div className="min-h-0 space-y-3 overflow-y-auto p-4 sm:col-span-8">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-2">
+                <div className="text-xs font-bold text-amber-200">
+                  {selectedSlot === '*' ? tr('全部材质（全局覆盖）') : selectedSlot}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleSaveSlotAsSharedMaterial}
+                    className="flex items-center gap-1 rounded border border-amber-600/50 bg-amber-950/40 px-2 py-1 text-[10px] font-medium text-amber-200 hover:bg-amber-900/50"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {tr('另存为共享材质')}
+                  </button>
+                  {activeOverridesMap[selectedSlot] && (
+                    <button
+                      type="button"
+                      onClick={() => clearSlotOverride(selectedSlot)}
+                      className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[10px] text-stone-300 hover:border-rose-500 hover:text-rose-300"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      {tr('清除此槽位覆盖')}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Shared Material Binding */}
+              <div className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-950/50 p-2.5">
+                <label className="block text-[11px] font-medium text-amber-200">
+                  {tr('套用共享自定义材质 (materialId)')}
+                </label>
+                <div className="flex gap-1.5">
+                  <select
+                    value={currentSlotOverride.materialId ?? ''}
+                    onChange={(e) =>
+                      updateSlotOverride(selectedSlot, {
+                        materialId: e.target.value || undefined,
+                      })
+                    }
+                    className="flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1.5 text-xs text-stone-100"
+                  >
+                    <option value="">{tr('（不套用共享材质）')}</option>
+                    {materialList.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.id})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newId = handleCreateMaterial('tree_leaf');
+                      updateSlotOverride(selectedSlot, { materialId: newId });
+                    }}
+                    className="shrink-0 rounded border border-emerald-600/60 bg-emerald-950/40 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/50"
+                  >
+                    + {tr('新建树叶风摆')}
+                  </button>
+                </div>
+                <p className="text-[10px] text-stone-500">
+                  {tr('先套用共享材质参数，下方任意修改将作为该槽位的局部覆盖。')}
+                </p>
+              </div>
+
+              <MaterialFieldsEditor
+                value={currentSlotOverride}
+                showInheritHint
+                onChange={(patch) => updateSlotOverride(selectedSlot, patch)}
+              />
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Shared Custom Material Library */
+        <div className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-12">
+          <div className="flex min-h-0 flex-col border-b border-stone-800 bg-stone-950/40 p-2.5 sm:col-span-4 sm:border-r sm:border-b-0">
+            <div className="mb-2 grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => handleCreateMaterial('generic')}
+                className="flex items-center justify-center gap-1 rounded border border-amber-600/60 bg-amber-950/40 px-2 py-1.5 text-[10px] font-medium text-amber-200 hover:bg-amber-900/50"
+              >
+                <Plus className="h-3 w-3" />
+                {tr('通用材质')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCreateMaterial('tree_leaf')}
+                className="flex items-center justify-center gap-1 rounded border border-emerald-600/60 bg-emerald-950/40 px-2 py-1.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/50"
+              >
+                <Wind className="h-3 w-3" />
+                {tr('树叶风摆')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCreateMaterial('tree_trunk')}
+                className="flex items-center justify-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[10px] text-stone-200 hover:border-emerald-500"
+              >
+                <Plus className="h-3 w-3" />
+                {tr('树干轻晃')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCreateMaterial('translucent')}
+                className="flex items-center justify-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[10px] text-stone-200 hover:border-sky-500"
+              >
+                <Plus className="h-3 w-3" />
+                {tr('半透明')}
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+              {materialList.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-stone-700 p-4 text-center text-[11px] text-stone-500">
+                  {tr('暂无共享材质，点击上方按钮新建可复用的自定义材质。')}
+                </div>
+              ) : (
+                materialList.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSelectedMatId(m.id)}
+                    className={`flex w-full items-center justify-between rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                      selectedMatId === m.id
+                        ? 'border-amber-400 bg-amber-500/15 text-amber-100'
+                        : 'border-stone-800 bg-stone-900 text-stone-300 hover:border-stone-600'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium">{m.name}</div>
+                      <div className="truncate font-mono text-[9px] text-stone-500">{m.id}</div>
+                    </div>
+                    <div className="ml-1 flex shrink-0 items-center gap-1">
+                      {m.wind?.enabled && <Wind className="h-3 w-3 text-emerald-400" />}
+                      <span className="rounded bg-stone-800 px-1 text-[9px] text-stone-400">
+                        {usageCountByMat[m.id] ?? 0}
+                      </span>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="min-h-0 overflow-y-auto p-4 sm:col-span-8">
+            {activeMat ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <input
+                      value={activeMat.name}
+                      onChange={(e) => handleUpdateMaterial(activeMat.id, { name: e.target.value })}
+                      className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-xs font-semibold text-amber-100"
+                    />
+                    <span className="font-mono text-[10px] text-stone-500">{activeMat.id}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {modelUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateSlotOverride(selectedSlot, { materialId: activeMat.id });
+                          setTab('model');
+                        }}
+                        className="rounded border border-emerald-600/60 bg-emerald-950/40 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/50"
+                      >
+                        {tr('套用到当前槽位')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicateMaterial(activeMat.id)}
+                      className="rounded border border-stone-700 bg-stone-900 p-1 text-stone-300 hover:border-amber-500"
+                      title={tr('复制材质')}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteMaterial(activeMat.id)}
+                      className="rounded border border-rose-900/60 bg-rose-950/40 p-1 text-rose-300 hover:bg-rose-900/60"
+                      title={tr('删除材质')}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <MaterialFieldsEditor
+                  value={activeMat}
+                  onChange={(patch) => handleUpdateMaterial(activeMat.id, patch)}
+                />
+              </div>
+            ) : (
+              <div className="flex h-full items-center justify-center text-xs text-stone-500">
+                {tr('请从左侧选择或新建一个共享自定义材质')}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const ModelMaterialEditorModal: React.FC<ModelMaterialEditorModalProps> = ({
+  modelUrl,
+  modelTitle,
+  preset = 'prop',
+  instanceOverrides,
+  onChangeInstanceOverrides,
+  onClose,
+}) => {
+  useLocale();
+  useEscapeKey(onClose, true);
+  const { mod } = useEditorStore();
+
+  const [tab, setTab] = useState<MaterialEditorTab>(modelUrl ? 'model' : 'library');
+  const [scope, setScope] = useState<EditScope>('profile');
+  const [inspectedSlots, setInspectedSlots] = useState<InspectedModelMaterialSlot[]>([]);
+  const [previewWind, setPreviewWind] = useState(1.0);
+  const [revTick, setRevTick] = useState(() => getMaterialProfileRevision());
+
+  const materials = mod.materials ?? {};
+  const materialList = useMemo(() => Object.values(materials), [materials]);
+
+  return (
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       onClick={onClose}
@@ -829,314 +1203,18 @@ export const ModelMaterialEditorModal: React.FC<ModelMaterialEditorModalProps> =
 
         {/* Body */}
         <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-12">
-          {/* Left Panel */}
           <div className="flex min-h-0 flex-col border-b border-stone-800 lg:col-span-7 lg:border-r lg:border-b-0">
-            {tab === 'model' && modelUrl ? (
-              <div className="flex min-h-0 flex-1 flex-col">
-                {onChangeInstanceOverrides && (
-                  <div className="flex items-center gap-2 border-b border-stone-800 bg-stone-950/60 px-4 py-2 text-[11px]">
-                    <span className="text-stone-400">{tr('修改作用范围')}:</span>
-                    <button
-                      type="button"
-                      onClick={() => setScope('profile')}
-                      className={`rounded border px-2 py-0.5 transition ${
-                        scope === 'profile'
-                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                          : 'border-stone-700 bg-stone-900 text-stone-400 hover:text-stone-200'
-                      }`}
-                    >
-                      {tr('模型通用配置（影响所有使用者）')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setScope('instance')}
-                      className={`rounded border px-2 py-0.5 transition ${
-                        scope === 'instance'
-                          ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                          : 'border-stone-700 bg-stone-900 text-stone-400 hover:text-stone-200'
-                      }`}
-                    >
-                      {tr('仅当前摆件覆盖（不影响其他模型）')}
-                    </button>
-                  </div>
-                )}
-
-                <div className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-12">
-                  {/* Slot List */}
-                  <div className="space-y-1 overflow-y-auto border-b border-stone-800 bg-stone-950/40 p-2.5 sm:col-span-4 sm:border-r sm:border-b-0">
-                    <div className="mb-1.5 flex items-center gap-1 px-1 text-[11px] font-semibold text-stone-400">
-                      <Layers className="h-3.5 w-3.5" />
-                      {tr('模型材质槽位')}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSlot('*')}
-                      className={`flex w-full items-center justify-between rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
-                        selectedSlot === '*'
-                          ? 'border-amber-400 bg-amber-500/15 text-amber-100'
-                          : 'border-stone-800 bg-stone-900 text-stone-300 hover:border-stone-600'
-                      }`}
-                    >
-                      <span className="truncate font-medium">{tr('全部材质（全局覆盖）')}</span>
-                      {activeOverridesMap['*'] && (
-                        <span className="ml-1 shrink-0 rounded bg-amber-500/25 px-1 text-[9px] text-amber-300">
-                          {tr('已改')}
-                        </span>
-                      )}
-                    </button>
-                    {inspectedSlots.map((slot) => {
-                      const slotKey = slot.name || '(default)';
-                      const hasOv = Boolean(activeOverridesMap[slot.name]);
-                      return (
-                        <button
-                          key={slotKey}
-                          type="button"
-                          onClick={() => setSelectedSlot(slot.name || '*')}
-                          className={`flex w-full flex-col rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
-                            selectedSlot === slot.name
-                              ? 'border-amber-400 bg-amber-500/15 text-amber-100'
-                              : 'border-stone-800 bg-stone-900 text-stone-300 hover:border-stone-600'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="truncate font-mono">
-                              {slot.name || tr('(默认未命名材质)')}
-                            </span>
-                            {hasOv && (
-                              <span className="shrink-0 rounded bg-emerald-500/25 px-1 text-[9px] text-emerald-300">
-                                {tr('已改')}
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-2 text-[9px] text-stone-500">
-                            <span
-                              className="inline-block h-2.5 w-2.5 rounded-sm border border-white/20"
-                              style={{ backgroundColor: slot.colorHex }}
-                            />
-                            <span>
-                              {slot.meshCount} {tr('网格')}
-                            </span>
-                            {slot.hasMap && <span>{tr('含贴图')}</span>}
-                            {slot.alphaTest > 0.01 && <span>α:{slot.alphaTest.toFixed(2)}</span>}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Slot Inspector */}
-                  <div className="min-h-0 space-y-3 overflow-y-auto p-4 sm:col-span-8">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-2">
-                      <div className="text-xs font-bold text-amber-200">
-                        {selectedSlot === '*'
-                          ? tr('全部材质（全局覆盖）')
-                          : selectedSlot}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleSaveSlotAsSharedMaterial}
-                          className="flex items-center gap-1 rounded border border-amber-600/50 bg-amber-950/40 px-2 py-1 text-[10px] font-medium text-amber-200 hover:bg-amber-900/50"
-                        >
-                          <Sparkles className="h-3 w-3" />
-                          {tr('另存为共享材质')}
-                        </button>
-                        {activeOverridesMap[selectedSlot] && (
-                          <button
-                            type="button"
-                            onClick={() => clearSlotOverride(selectedSlot)}
-                            className="flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[10px] text-stone-300 hover:border-rose-500 hover:text-rose-300"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                            {tr('清除此槽位覆盖')}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Shared Material Binding */}
-                    <div className="space-y-1.5 rounded-lg border border-stone-800 bg-stone-950/50 p-2.5">
-                      <label className="block text-[11px] font-medium text-amber-200">
-                        {tr('套用共享自定义材质 (materialId)')}
-                      </label>
-                      <div className="flex gap-1.5">
-                        <select
-                          value={currentSlotOverride.materialId ?? ''}
-                          onChange={(e) =>
-                            updateSlotOverride(selectedSlot, {
-                              materialId: e.target.value || undefined,
-                            })
-                          }
-                          className="flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1.5 text-xs text-stone-100"
-                        >
-                          <option value="">{tr('（不套用共享材质）')}</option>
-                          {materialList.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name} ({m.id})
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const newId = handleCreateMaterial('tree_leaf');
-                            updateSlotOverride(selectedSlot, { materialId: newId });
-                          }}
-                          className="shrink-0 rounded border border-emerald-600/60 bg-emerald-950/40 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/50"
-                        >
-                          + {tr('新建树叶风摆')}
-                        </button>
-                      </div>
-                      <p className="text-[10px] text-stone-500">
-                        {tr('先套用共享材质参数，下方任意修改将作为该槽位的局部覆盖。')}
-                      </p>
-                    </div>
-
-                    <MaterialFieldsEditor
-                      value={currentSlotOverride}
-                      showInheritHint
-                      onChange={(patch) => updateSlotOverride(selectedSlot, patch)}
-                    />
-                  </div>
-                </div>
-              </div>
-            ) : (
-              /* Tab 2: Shared Custom Material Library */
-              <div className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-12">
-                <div className="flex min-h-0 flex-col border-b border-stone-800 bg-stone-950/40 p-2.5 sm:col-span-4 sm:border-r sm:border-b-0">
-                  <div className="mb-2 grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleCreateMaterial('generic')}
-                      className="flex items-center justify-center gap-1 rounded border border-amber-600/60 bg-amber-950/40 px-2 py-1.5 text-[10px] font-medium text-amber-200 hover:bg-amber-900/50"
-                    >
-                      <Plus className="h-3 w-3" />
-                      {tr('通用材质')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCreateMaterial('tree_leaf')}
-                      className="flex items-center justify-center gap-1 rounded border border-emerald-600/60 bg-emerald-950/40 px-2 py-1.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/50"
-                    >
-                      <Wind className="h-3 w-3" />
-                      {tr('树叶风摆')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCreateMaterial('tree_trunk')}
-                      className="flex items-center justify-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[10px] text-stone-200 hover:border-emerald-500"
-                    >
-                      <Plus className="h-3 w-3" />
-                      {tr('树干轻晃')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCreateMaterial('translucent')}
-                      className="flex items-center justify-center gap-1 rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[10px] text-stone-200 hover:border-sky-500"
-                    >
-                      <Plus className="h-3 w-3" />
-                      {tr('半透明')}
-                    </button>
-                  </div>
-
-                  <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-                    {materialList.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-stone-700 p-4 text-center text-[11px] text-stone-500">
-                        {tr('暂无共享材质，点击上方按钮新建可复用的自定义材质。')}
-                      </div>
-                    ) : (
-                      materialList.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setSelectedMatId(m.id)}
-                          className={`flex w-full items-center justify-between rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
-                            selectedMatId === m.id
-                              ? 'border-amber-400 bg-amber-500/15 text-amber-100'
-                              : 'border-stone-800 bg-stone-900 text-stone-300 hover:border-stone-600'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="truncate font-medium">{m.name}</div>
-                            <div className="truncate font-mono text-[9px] text-stone-500">
-                              {m.id}
-                            </div>
-                          </div>
-                          <div className="ml-1 flex shrink-0 items-center gap-1">
-                            {m.wind?.enabled && (
-                              <Wind className="h-3 w-3 text-emerald-400" />
-                            )}
-                            <span className="rounded bg-stone-800 px-1 text-[9px] text-stone-400">
-                              {usageCountByMat[m.id] ?? 0}
-                            </span>
-                          </div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-
-                <div className="min-h-0 overflow-y-auto p-4 sm:col-span-8">
-                  {activeMat ? (
-                    <div className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-2">
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <input
-                            value={activeMat.name}
-                            onChange={(e) =>
-                              handleUpdateMaterial(activeMat.id, { name: e.target.value })
-                            }
-                            className="min-w-0 flex-1 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-xs font-semibold text-amber-100"
-                          />
-                          <span className="font-mono text-[10px] text-stone-500">
-                            {activeMat.id}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          {modelUrl && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                updateSlotOverride(selectedSlot, { materialId: activeMat.id });
-                                setTab('model');
-                              }}
-                              className="rounded border border-emerald-600/60 bg-emerald-950/40 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/50"
-                            >
-                              {tr('套用到当前槽位')}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleDuplicateMaterial(activeMat.id)}
-                            className="rounded border border-stone-700 bg-stone-900 p-1 text-stone-300 hover:border-amber-500"
-                            title={tr('复制材质')}
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteMaterial(activeMat.id)}
-                            className="rounded border border-rose-900/60 bg-rose-950/40 p-1 text-rose-300 hover:bg-rose-900/60"
-                            title={tr('删除材质')}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <MaterialFieldsEditor
-                        value={activeMat}
-                        onChange={(patch) => handleUpdateMaterial(activeMat.id, patch)}
-                      />
-                    </div>
-                  ) : (
-                    <div className="flex h-full items-center justify-center text-xs text-stone-500">
-                      {tr('请从左侧选择或新建一个共享自定义材质')}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
+            <ModelMaterialEditorContent
+              modelUrl={modelUrl}
+              inspectedSlots={inspectedSlots}
+              instanceOverrides={instanceOverrides}
+              onChangeInstanceOverrides={onChangeInstanceOverrides}
+              scope={scope}
+              onChangeScope={setScope}
+              tab={tab}
+              onChangeTab={setTab}
+              onMaterialMutated={setRevTick}
+            />
           </div>
 
           {/* Right Panel: Live Preview */}

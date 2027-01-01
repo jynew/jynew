@@ -168,6 +168,8 @@ export const ModAssetsOverviewPanel: React.FC = () => {
   const {
     mod,
     activeProject,
+    pendingInspectAssetUrl,
+    clearPendingInspectAsset,
     registerModelAssets,
     removeModelAsset,
     addAssetCollection,
@@ -403,6 +405,34 @@ export const ModAssetsOverviewPanel: React.FC = () => {
 
     return out;
   }, [mod, builtinCatalog, vfxCatalog, headPrefix, musicPrefix]);
+
+  // Auto-open a specific model when jumped from Character Library (#1578).
+  useEffect(() => {
+    if (!pendingInspectAssetUrl) return;
+    const raw = pendingInspectAssetUrl.trim();
+    const base = raw.split('#')[0];
+    const match =
+      unifiedItems.find((it) => it.url === raw) ??
+      unifiedItems.find((it) => it.url === base);
+    if (match) {
+      setInspectingAsset(match);
+    } else {
+      const name = base.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') || raw;
+      const ext = normalizeAssetExtension(undefined, base) || 'glb';
+      setInspectingAsset({
+        origin: /^\/?assets\/jyx2/i.test(base) ? 'builtin' : 'local',
+        key: raw,
+        name,
+        previewKind: 'model',
+        modelPreset: 'character',
+        url: raw,
+        category: 'character',
+        format: ext,
+      });
+    }
+    clearPendingInspectAsset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingInspectAssetUrl, unifiedItems.length]);
 
   const countsByCollection = useMemo(() => {
     const map = new Map<string, number>();

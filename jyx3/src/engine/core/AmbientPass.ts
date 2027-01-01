@@ -16,8 +16,9 @@ export const ambientPass = /* glsl */ `
   #endif
 
   vec3 viewPoint(vec2 uv) {
-    float z = -perspectiveDepthToViewZ(textureLod(tDepth, uv, 0.).r, uCamera.x, uCamera.y);
-    return vec3((uv - .5) / (uPixel * uCamera.z), -1.) * z;
+    float rawDepth = clamp(textureLod(tDepth, uv, 0.).r, 0., 1.);
+    float z = -perspectiveDepthToViewZ(rawDepth, uCamera.x, uCamera.y);
+    return vec3((uv - .5) / (uPixel * uCamera.z), -1.) * max(z, 1e-4);
   }
 
   // Choose the neighbour on the same surface. Using dFdx alone at silhouettes
@@ -85,7 +86,7 @@ export const ambientPass = /* glsl */ `
     #if SHAFT_STEPS > 0
       light = sunlight(p, jitter);
     #endif
-    gl_FragColor = vec4(ao, light, log2(-p.z) * .10 + .20);
+    gl_FragColor = vec4(ao, light, log2(max(-p.z, 1e-4)) * .10 + .20);
   }
 `;
 

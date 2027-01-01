@@ -137,6 +137,8 @@ export class ChunkErrorBoundary extends React.Component<
 
   override render() {
     if (this.state.error) {
+      const chunkErr = isChunkLoadError(this.state.error);
+      const errDetail = this.state.error?.message?.trim();
       return (
         <div
           className="ink-boot ink-boot-page"
@@ -150,8 +152,17 @@ export class ChunkErrorBoundary extends React.Component<
             <div className="ink-boot-brand">
               <span className="ink-seal">{t('江湖')}</span>
               <div>
-                <strong>{t('资源加载失败')}</strong>
-                <p>{t('网络连接不稳定或静态资源已更新，请重试加载或强制刷新页面。')}</p>
+                <strong>{chunkErr ? t('资源加载失败') : t('画面或程序运行异常')}</strong>
+                <p>
+                  {chunkErr
+                    ? t('网络连接不稳定或静态资源已更新，请重试加载或强制刷新页面。')
+                    : t('渲染器或当前界面遇到意外错误，请尝试重新进入或返回首页。')}
+                </p>
+                {!chunkErr && errDetail && (
+                  <p className="mt-2 break-all rounded bg-black/5 px-2 py-1 font-mono text-[11px] opacity-80">
+                    {errDetail.slice(0, 320)}
+                  </p>
+                )}
               </div>
             </div>
             <div className="ink-boot-actions">
@@ -160,7 +171,7 @@ export class ChunkErrorBoundary extends React.Component<
                 className="ink-btn ink-boot-primary"
                 onClick={this.handleRetry}
               >
-                {t('重新连接')}
+                {chunkErr ? t('重新连接') : t('重新加载')}
               </button>
               <button
                 type="button"

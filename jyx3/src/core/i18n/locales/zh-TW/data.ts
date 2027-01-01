@@ -888,6 +888,7 @@ const messages: TranslationCatalog = {
   "ZIP 压缩包内未找到任何 .csv 配置表文件": "ZIP 壓縮檔內找不到任何 .csv 設定表檔案",
   "ZIP 中央目录第 {val} 项签名无效": "ZIP 中央目錄第 {val} 項簽章無效",
   "ZIP 中央目录偏移越界，文件可能不完整": "ZIP 中央目錄偏移超出範圍，檔案可能不完整",
+  "重复的场景 ID：{id}": "重複的場景 ID：{id}",
 };
 
 export default messages;

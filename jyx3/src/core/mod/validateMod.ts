@@ -36,7 +36,19 @@ export function validateMod(rawMod: unknown): ModValidationResult {
   const charIds = new Set(mod.characters.map((c) => c.id));
   const skillIds = new Set(mod.skills.map((s) => s.id));
   const itemIds = new Set(mod.items.map((i) => i.id));
-  const sceneIds = new Set(mod.scenes.map((s) => s.id));
+  const sceneIds = new Set<string>();
+  for (let i = 0; i < mod.scenes.length; i++) {
+    const sid = mod.scenes[i].id;
+    if (sceneIds.has(sid)) {
+      errors.push({
+        level: 'error',
+        path: `scenes[${i}].id`,
+        message: t('重复的场景 ID：{id}', { id: sid }),
+      });
+    } else {
+      sceneIds.add(sid);
+    }
+  }
   const battleIds = new Set(mod.battles.map((b) => b.id));
   const shopIds = new Set(mod.shops.map((s) => s.id));
   const eventIds = new Set(mod.events.map((e) => e.id));

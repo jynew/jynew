@@ -21,6 +21,12 @@ import {
   type WaterBrushMode,
   type WaterElevationMode,
 } from '../core/editor/waterBrush';
+import {
+  nextReadableSceneId,
+  renameSceneIdInMod,
+  validateSceneId,
+  type SceneIdRenameResult,
+} from '../core/editor/sceneRename';
 import { sortScriptKeys } from '../core/editor/scriptWorkspace';
 import { normalizeBattleScenesInMod } from '../core/mod/normalizeBattleScenes';
 import { validateMod, type ModValidationResult } from '../core/mod/validateMod';
@@ -50,10 +56,12 @@ import {
 } from '../core/schema/modSchema';
 import { createBlankMod } from '../data/blankMod';
 import { bumpMaterialProfileRevision } from '../assets/modelProfiles';
-import type {
-  EditorBatchTransformItem,
-  EditorWalkablePaintMode,
-  SelectedEditorTarget,
+import {
+  makeWaypointEntityId,
+  parseWaypointEntityId,
+  type EditorBatchTransformItem,
+  type EditorWalkablePaintMode,
+  type SelectedEditorTarget,
 } from '../engine/core/types';
 import type { LocalProjectBinding } from '../platform/localWorkspace';
 import { t as tr } from '../core/i18n';
@@ -124,7 +132,8 @@ export type EditorPlacementTool =
   | { kind: 'chest'; name?: string; silver?: number; gltfUrl?: string }
   | { kind: 'portal'; targetSceneId: string }
   | { kind: 'trigger'; eventId: string }
-  | { kind: 'spawn' };
+  | { kind: 'spawn' }
+  | { kind: 'waypoint'; npcId: string };
 
 interface EditorStoreState {
   mod: ModPackage;
@@ -187,6 +196,10 @@ interface EditorStoreState {
   activeDataTable: DataConfigTableKey;
   selectedCustomRowId: string;
   battlefieldTargetMode: BattlefieldTargetMode;
+  pendingInspectAssetUrl: string | null;
+
+  openAssetInCenter: (url: string) => void;
+  clearPendingInspectAsset: () => void;
 
   loadModIntoEditor: (mod: ModPackage) => void;
   loadProjectIntoEditor: (mod: ModPackage, binding: LocalProjectBinding | null) => void;
@@ -341,8 +354,9 @@ interface EditorStoreState {
   clearTerrainHeightEdits: () => void;
   clearTerrainPaintEdits: () => void;
   clearAllTerrainEdits: () => void;
-  createNewScene: () => void;
-  createNewBattleScene: () => string;
+  createNewScene: (opts?: { id?: string; name?: string }) => string;
+  createNewBattleScene: (opts?: { id?: string; name?: string }) => string;
+  renameSceneId: (oldId: string, newId: string) => SceneIdRenameResult;
   promoteBattleArenaToScene: (battleId: string) => string | null;
   extractBattleScenesFromBattles: () => number;
   duplicateScene: (sceneId: string) => void;
@@ -448,6 +462,12 @@ function clampSelectionsAfterHistoryStep(
         if (t.kind === 'chest') return activeScene.chests.some((c) => c.id === t.id);
         if (t.kind === 'portal') return activeScene.portals.some((p) => p.id === t.id);
         if (t.kind === 'trigger') return activeScene.triggers.some((tr) => tr.id === t.id);
+        if (t.kind === 'waypoint') {
+          const parsed = parseWaypointEntityId(t.id);
+          if (!parsed) return false;
+          const npc = activeScene.npcs.find((n) => n.id === parsed.npcId);
+          return Boolean(npc?.behavior && parsed.index < npc.behavior.waypoints.length);
+        }
         return false;
       })
     : [];
@@ -551,6 +571,14 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     selectedNodeId: null,
     eventViewMode: 'graph',
     battlefieldTargetMode: 'battle',
+    pendingInspectAssetUrl: null,
+
+    openAssetInCenter: (url) =>
+      set({
+        activeTab: 'assets',
+        pendingInspectAssetUrl: url,
+      }),
+    clearPendingInspectAsset: () => set({ pendingInspectAssetUrl: null }),
 
     loadModIntoEditor: (mod) => {
       get().loadProjectIntoEditor(mod, null);
@@ -686,13 +714,23 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       lastCoalesceKey = null;
       lastCoalesceAt = 0;
       bumpMaterialProfileRevision();
+      const clamped = clampSelectionsAfterHistoryStep(previous, s);
+      if (
+        !previous.scenes.some((x) => x.id === s.selectedSceneId) &&
+        previous.scenes.length === s.mod.scenes.length
+      ) {
+        const curIdx = s.mod.scenes.findIndex((x) => x.id === s.selectedSceneId);
+        if (curIdx >= 0 && previous.scenes[curIdx]) {
+          clamped.selectedSceneId = previous.scenes[curIdx].id;
+        }
+      }
       set({
         mod: previous,
         history: s.history.slice(0, -1),
         future: [s.mod, ...s.future.slice(0, MAX_UNDO_HISTORY - 1)],
         validation: validateMod(previous),
         dirty: true,
-        ...clampSelectionsAfterHistoryStep(previous, s),
+        ...clamped,
       });
       return true;
     },
@@ -704,13 +742,23 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       lastCoalesceKey = null;
       lastCoalesceAt = 0;
       bumpMaterialProfileRevision();
+      const clamped = clampSelectionsAfterHistoryStep(next, s);
+      if (
+        !next.scenes.some((x) => x.id === s.selectedSceneId) &&
+        next.scenes.length === s.mod.scenes.length
+      ) {
+        const curIdx = s.mod.scenes.findIndex((x) => x.id === s.selectedSceneId);
+        if (curIdx >= 0 && next.scenes[curIdx]) {
+          clamped.selectedSceneId = next.scenes[curIdx].id;
+        }
+      }
       set({
         mod: next,
         history: [...s.history.slice(-(MAX_UNDO_HISTORY - 1)), s.mod],
         future: s.future.slice(1),
         validation: validateMod(next),
         dirty: true,
-        ...clampSelectionsAfterHistoryStep(next, s),
+        ...clamped,
       });
       return true;
     },
@@ -1018,6 +1066,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     updateMultiEntityTransforms: (items, recordHistory = false) => {
       if (!items || items.length === 0) return;
       const sceneId = get().selectedSceneId;
+      const gizmoMode = get().gizmoMode;
       get().mutateMod((draft) => {
         const scene = draft.scenes.find((s) => s.id === sceneId);
         if (!scene) return;
@@ -1078,6 +1127,24 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
               z: position.z,
               rotY: rotation.y,
             };
+          } else if (target.kind === 'waypoint') {
+            const parsed = parseWaypointEntityId(target.id);
+            if (!parsed) continue;
+            const npc = scene.npcs.find((n) => n.id === parsed.npcId);
+            const wp = npc?.behavior?.waypoints[parsed.index];
+            if (!npc || !wp) continue;
+            wp.position = position;
+            // Only persist explicit `rotY` when rotating or already set / clearly turned,
+            // so pure translate drags never freeze an auto-facing waypoint angle.
+            const prevPos =
+              parsed.index === 0 ? npc.position : npc.behavior!.waypoints[parsed.index - 1].position;
+            const autoYaw = Math.atan2(wp.position.x - prevPos.x, wp.position.z - prevPos.z);
+            const angleDiff = Math.abs(
+              Math.atan2(Math.sin(rotation.y - autoYaw), Math.cos(rotation.y - autoYaw))
+            );
+            if (gizmoMode === 'rotate' || wp.rotY !== undefined || angleDiff > 0.02) {
+              wp.rotY = Number(rotation.y.toFixed(4));
+            }
           } else if (target.kind === 'sceneNode') {
             scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
             const prev = scene.sceneNodeOverrides[target.id] ?? {};
@@ -1137,6 +1204,17 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             const x = (scene.lights ?? []).find((l) => l.id === t.id);
             if (x) {
               x.position = { x: r2(x.position.x + delta.x), y: r2(x.position.y + delta.y), z: r2(x.position.z + delta.z) };
+            }
+          } else if (t.kind === 'waypoint') {
+            const parsed = parseWaypointEntityId(t.id);
+            if (!parsed) continue;
+            const wp = scene.npcs.find((n) => n.id === parsed.npcId)?.behavior?.waypoints[parsed.index];
+            if (wp) {
+              wp.position = {
+                x: r2(wp.position.x + delta.x),
+                y: r2(wp.position.y + delta.y),
+                z: r2(wp.position.z + delta.z),
+              };
             }
           } else if (t.kind === 'spawn') {
             scene.spawnPoint = {
@@ -1274,6 +1352,19 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
               position: offset(src.position),
             });
             created.push({ kind: 'trigger', id: newId });
+          } else if (t.kind === 'waypoint') {
+            const parsed = parseWaypointEntityId(t.id);
+            if (!parsed) continue;
+            const npc = scene.npcs.find((n) => n.id === parsed.npcId);
+            const wps = npc?.behavior?.waypoints;
+            if (!npc || !wps || parsed.index >= wps.length) continue;
+            const src = wps[parsed.index];
+            const copy = {
+              ...deepClone(src),
+              position: offset(src.position),
+            };
+            wps.splice(parsed.index + 1, 0, copy);
+            created.push({ kind: 'waypoint', id: makeWaypointEntityId(parsed.npcId, parsed.index + 1) });
           } else if (t.kind === 'light') {
             const src = (scene.lights ?? []).find((l) => l.id === t.id);
             if (!src) continue;
@@ -1307,10 +1398,17 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       ).filter((t) => t.kind !== 'spawn');
       if (targets.length === 0) return;
 
+      let fallbackTarget: SelectedEditorTarget | null = null;
       mutateMod((draft) => {
         const scene = draft.scenes.find((s) => s.id === selectedSceneId);
         if (!scene) return;
+        const waypointDeletes: Array<{ npcId: string; index: number }> = [];
         for (const t of targets) {
+          if (t.kind === 'waypoint') {
+            const parsed = parseWaypointEntityId(t.id);
+            if (parsed) waypointDeletes.push(parsed);
+            continue;
+          }
           if (t.kind === 'sceneNode') {
             scene.sceneNodeOverrides = scene.sceneNodeOverrides ?? {};
             scene.sceneNodeOverrides[t.id] = {
@@ -1351,8 +1449,29 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             scene.lights = (scene.lights ?? []).filter((l) => l.id !== t.id);
           }
         }
+        // Delete waypoints from highest index down so indices never shift prematurely.
+        waypointDeletes.sort((a, b) => (a.npcId === b.npcId ? b.index - a.index : 0));
+        for (const del of waypointDeletes) {
+          const npc = scene.npcs.find((n) => n.id === del.npcId);
+          if (!npc?.behavior) continue;
+          npc.behavior.waypoints.splice(del.index, 1);
+          fallbackTarget =
+            npc.behavior.waypoints.length > 0
+              ? {
+                  kind: 'waypoint',
+                  id: makeWaypointEntityId(
+                    del.npcId,
+                    Math.min(del.index, npc.behavior.waypoints.length - 1)
+                  ),
+                }
+              : { kind: 'npc', id: del.npcId };
+        }
       });
-      set({ selectedTarget: null, selectedTargets: [] });
+      set(
+        fallbackTarget
+          ? { selectedTarget: fallbackTarget, selectedTargets: [fallbackTarget] }
+          : { selectedTarget: null, selectedTargets: [] }
+      );
     },
 
     renameEntity: (target, nextName) => {
@@ -1840,12 +1959,14 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       });
     },
 
-    createNewScene: () => {
-      const id = makeEntityId('scene');
+    createNewScene: (opts) => {
+      const existingIds = get().mod.scenes.map((s) => s.id);
+      const customCheck = opts?.id ? validateSceneId(opts.id, existingIds) : null;
+      const id = customCheck?.ok ? customCheck.id : nextReadableSceneId(existingIds, 'scene');
       get().mutateMod((draft) => {
         const scene: SceneDef = {
           id,
-          name: tr('新场景 {val}', { val: draft.scenes.length + 1 }),
+          name: opts?.name?.trim() || tr('新场景 {val}', { val: draft.scenes.length + 1 }),
           subtitle: tr('自定义3D江湖场景'),
           isWorldMap: false,
           theme: 'village',
@@ -1871,10 +1992,15 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         draft.scenes.push(scene);
       });
       set({ selectedSceneId: id, selectedTarget: null, selectedTargets: [] });
+      return id;
     },
 
-    createNewBattleScene: () => {
-      const id = makeEntityId('battle_scene');
+    createNewBattleScene: (opts) => {
+      const existingIds = get().mod.scenes.map((s) => s.id);
+      const customCheck = opts?.id ? validateSceneId(opts.id, existingIds) : null;
+      const id = customCheck?.ok
+        ? customCheck.id
+        : nextReadableSceneId(existingIds, 'battle_scene');
       get().mutateMod((draft) => {
         const battleCount = draft.scenes.filter((s) => s.isBattleScene).length;
         const cells: SceneDef['battleGrid']['cells'] = {};
@@ -1888,7 +2014,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         cells['9,5'] = 'enemy_spawn';
         const scene: SceneDef = {
           id,
-          name: tr('战斗场景 {val}', { val: battleCount + 1 }),
+          name: opts?.name?.trim() || tr('战斗场景 {val}', { val: battleCount + 1 }),
           subtitle: tr('3D 战棋战斗场景'),
           isWorldMap: false,
           isBattleScene: true,
@@ -1916,6 +2042,39 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       });
       set({ selectedSceneId: id, selectedTarget: null, selectedTargets: [] });
       return id;
+    },
+
+    renameSceneId: (oldId, newId) => {
+      let result: SceneIdRenameResult = {
+        ok: false,
+        error: tr('未找到要重命名的场景：{id}', { id: oldId }),
+        oldId,
+        newId: newId.trim(),
+        updatedRefs: 0,
+        breakdown: {
+          startScene: false,
+          worldMap: false,
+          portals: 0,
+          battles: 0,
+          teleports: 0,
+          customTableRefs: 0,
+        },
+        scriptWarnings: [],
+        matchingShopIds: [],
+      };
+      get().mutateMod((draft) => {
+        result = renameSceneIdInMod(draft, oldId, newId);
+      });
+      if (result.ok && result.newId !== oldId) {
+        set((s) => ({
+          selectedSceneId: s.selectedSceneId === oldId ? result.newId : s.selectedSceneId,
+          placementTool:
+            s.placementTool?.kind === 'portal' && s.placementTool.targetSceneId === oldId
+              ? { ...s.placementTool, targetSceneId: result.newId }
+              : s.placementTool,
+        }));
+      }
+      return result;
     },
 
     promoteBattleArenaToScene: (battleId) => {
@@ -2082,6 +2241,40 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         get().addPortalToScene(placementTool.targetSceneId, pos);
       } else if (placementTool.kind === 'trigger') {
         get().addTriggerToScene(placementTool.eventId, pos);
+      } else if (placementTool.kind === 'waypoint') {
+        const npcId = placementTool.npcId;
+        let newWpId: string | null = null;
+        get().mutateMod((draft) => {
+          const scene = draft.scenes.find((s) => s.id === selectedSceneId);
+          const npc = scene?.npcs.find((n) => n.id === npcId);
+          if (!npc) return;
+          npc.behavior = npc.behavior
+            ? { ...npc.behavior, enabled: true }
+            : {
+                enabled: true,
+                trigger: 'auto',
+                loop: 'once',
+                speed: 2.2,
+                moveAnimation: 'walk',
+                snapToGround: true,
+                waypoints: [],
+              };
+          const newIdx = npc.behavior.waypoints.length;
+          npc.behavior.waypoints.push({
+            position: { x: pos.x, y: pos.y, z: pos.z },
+            ...(Math.abs(rotY) > 0.001 ? { rotY: Number(rotY.toFixed(4)) } : {}),
+            waitSec: 1.5,
+          });
+          newWpId = makeWaypointEntityId(npcId, newIdx);
+        });
+        if (newWpId && !continuousPlace) {
+          set({
+            selectedTarget: { kind: 'waypoint', id: newWpId },
+            selectedTargets: [{ kind: 'waypoint', id: newWpId }],
+            placementTool: null,
+          });
+          return;
+        }
       } else if (placementTool.kind === 'spawn') {
         get().mutateMod((draft) => {
           const scene = draft.scenes.find((s) => s.id === selectedSceneId);
