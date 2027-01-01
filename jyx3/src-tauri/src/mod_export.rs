@@ -2498,6 +2498,25 @@ fn extract_mod_id_from_base_json(base_json: &str, fallback_path: &Path) -> Strin
         {
             return id.to_string();
         }
+        if val.get("__jyx3ProjectFiles").and_then(|v| v.as_bool()) == Some(true) {
+            if let Some(manifest_raw) = val
+                .get("files")
+                .and_then(|f| f.get("mod.manifest.json"))
+                .and_then(|v| v.as_str())
+            {
+                if let Ok(mval) = serde_json::from_str::<serde_json::Value>(manifest_raw) {
+                    if let Some(id) = mval
+                        .get("meta")
+                        .and_then(|m| m.get("id"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        return id.to_string();
+                    }
+                }
+            }
+        }
     }
     fallback_path
         .file_stem()
@@ -2505,6 +2524,33 @@ fn extract_mod_id_from_base_json(base_json: &str, fallback_path: &Path) -> Strin
         .map(|s| s.strip_suffix(".jyx3mod").unwrap_or(&s).to_string())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "mod".to_string())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchiveCacheMarker {
+    source_path: String,
+    file_size: u64,
+    mtime_ms: u64,
+    mod_id: String,
+    asset_count: usize,
+    total_bytes: u64,
+    base_json: String,
+}
+
+fn file_fingerprint(path: &Path) -> (String, u64, u64) {
+    let canonical = fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_string();
+    let meta = fs::metadata(path).ok();
+    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mtime_ms = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    (canonical, size, mtime_ms)
 }
 
 #[tauri::command]
@@ -2529,8 +2575,48 @@ pub async fn load_portable_mod_from_path(
     let resolved_for_task = resolved.clone();
 
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<LoadPortableModFromPathResponse, String> {
-        let (base_json, asset_count, total_bytes, rejected) =
-            stream_import_portable_mod_impl(&resolved_for_task, &staging_for_task, |_r, _t, _c| {})?;
+        let archive_kind = detect_archive_kind(&resolved_for_task)?;
+        let cache_key_hash = if archive_kind.is_some() {
+            let (canon, size, mtime_ms) = file_fingerprint(&resolved_for_task);
+            let mut h: u64 = 0xcbf29ce484222325;
+            for b in canon.as_bytes() {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x100000001b3);
+            }
+            let cache_file = crate::mod_assets_root(&app_for_commit)?
+                .join(format!(".archive-cache-{h:016x}.json"));
+            if let Ok(raw) = fs::read_to_string(&cache_file) {
+                if let Ok(marker) = serde_json::from_str::<ArchiveCacheMarker>(&raw) {
+                    if marker.source_path == canon
+                        && marker.file_size == size
+                        && marker.mtime_ms == mtime_ms
+                    {
+                        let mod_assets_ok = marker.asset_count == 0
+                            || crate::mod_assets_dir_for(&app_for_commit, &marker.mod_id)
+                                .map(|d| d.join("assets").is_dir())
+                                .unwrap_or(false);
+                        if mod_assets_ok {
+                            return Ok(LoadPortableModFromPathResponse {
+                                base_json: marker.base_json,
+                                mod_id: marker.mod_id,
+                                asset_count: marker.asset_count,
+                                total_bytes: marker.total_bytes,
+                                rejected: Vec::new(),
+                            });
+                        }
+                    }
+                }
+            }
+            Some((cache_file, canon, size, mtime_ms))
+        } else {
+            None
+        };
+
+        let (base_json, asset_count, total_bytes, rejected) = if let Some(kind) = archive_kind {
+            stream_import_archive_mod_impl(&resolved_for_task, kind, &staging_for_task, |_r, _t, _c| {})?
+        } else {
+            stream_import_portable_mod_impl(&resolved_for_task, &staging_for_task, |_r, _t, _c| {})?
+        };
         let mod_id = extract_mod_id_from_base_json(&base_json, &resolved_for_task);
         let staging_assets = staging_for_task.join("assets");
         if asset_count > 0 && staging_assets.is_dir() {
@@ -2545,6 +2631,23 @@ pub async fn load_portable_mod_from_path(
             }
         }
         let _ = fs::remove_dir_all(&staging_for_task);
+        if let Some((cache_file, source_path, file_size, mtime_ms)) = cache_key_hash {
+            if let Some(parent) = cache_file.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let marker = ArchiveCacheMarker {
+                source_path,
+                file_size,
+                mtime_ms,
+                mod_id: mod_id.clone(),
+                asset_count,
+                total_bytes,
+                base_json: base_json.clone(),
+            };
+            if let Ok(json_str) = serde_json::to_string(&marker) {
+                let _ = fs::write(&cache_file, json_str);
+            }
+        }
         Ok(LoadPortableModFromPathResponse {
             base_json,
             mod_id,
@@ -2609,6 +2712,47 @@ pub async fn pick_project_directory(
         return Ok(None);
     };
     let resolved = app.state::<PathGuard>().authorize_user_picked_dir(&raw_path)?;
+    Ok(Some(path_guard::display_path(&resolved)))
+}
+
+#[tauri::command]
+pub async fn pick_workshop_upload_file(
+    app: AppHandle,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    let hwnd = main_window_hwnd(&app);
+    let dialog_title = title
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "选择要上传到创意工坊的 JSON / ZIP 文件".to_string());
+    let picked = run_on_sta_thread(move || {
+        native_open_file_dialog(
+            hwnd,
+            &dialog_title,
+            &[
+                (
+                    "JYX3 MOD / ZIP (*.jyx3mod.json;*.json;*.zip)",
+                    "*.jyx3mod.json;*.json;*.zip",
+                ),
+                ("JYX3 MOD (*.jyx3mod.json;*.json)", "*.jyx3mod.json;*.json"),
+                ("ZIP Archive (*.zip)", "*.zip"),
+                ("All Files (*.*)", "*.*"),
+            ],
+        )
+    })
+    .await?;
+    let Some(raw_path) = picked else {
+        return Ok(None);
+    };
+    let resolved = path_guard::resolve_target(&raw_path)?;
+    if !resolved.is_file() {
+        return Err("所选文件不存在".to_string());
+    }
+    if let Some(parent) = resolved.parent() {
+        let _ = app
+            .state::<PathGuard>()
+            .authorize_user_picked_dir(&path_guard::display_path(parent));
+    }
     Ok(Some(path_guard::display_path(&resolved)))
 }
 

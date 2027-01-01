@@ -2071,6 +2071,7 @@ pub fn run() {
             read_workspace_state,
             write_workspace_state,
             mod_export::pick_project_directory,
+            mod_export::pick_workshop_upload_file,
             mod_export::pick_export_file_path,
             mod_export::save_exported_file,
             mod_export::export_portable_mod_file,

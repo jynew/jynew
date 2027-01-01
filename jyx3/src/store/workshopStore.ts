@@ -175,6 +175,8 @@ export const useWorkshopStore = create<WorkshopStoreState>((set, get) => ({
             trendDays: shelf.trendDays,
             page: 1,
             requiredTags: compatTags(compatOnly),
+            compatOnly,
+            forceRefresh: force,
           },
           (patch, sdkConnected) =>
             set((s) => ({
@@ -215,6 +217,7 @@ export const useWorkshopStore = create<WorkshopStoreState>((set, get) => ({
         search: browseQuery.search,
         page: Math.max(1, page),
         requiredTags: [...compatTags(compatOnly), ...browseQuery.tags],
+        compatOnly,
       },
       (p, sdkConnected) =>
         set((s) => ({

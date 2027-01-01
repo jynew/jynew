@@ -473,7 +473,7 @@ export const SteamWorkshopPage: React.FC = () => {
     for (const src of sources) {
       if (src.config.kind !== 'local' && src.config.kind !== 'local-dir') continue;
       for (const m of src.mods) {
-        if (!m.projectPath || m.projectFormat === 'single-file') continue;
+        if (!m.projectPath) continue;
         const norm = m.projectPath.toLowerCase();
         if (seen.has(norm)) continue;
         seen.add(norm);
@@ -1103,7 +1103,7 @@ export const SteamWorkshopPage: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-amber-500/40 bg-[#14161e] text-xs text-stone-100 shadow-2xl"
+            className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-amber-500/40 bg-[#14161e] text-xs text-stone-100 shadow-2xl"
           >
             <header className="flex items-center justify-between border-b border-stone-800 bg-[#191c27] px-5 py-3.5">
               <h2 className="text-sm font-bold text-amber-200">{t('选择要发布的本地工程')}</h2>

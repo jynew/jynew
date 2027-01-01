@@ -270,6 +270,9 @@ pub struct SteamWorkshopSyncOptions {
     pub search: Option<String>,
     pub include_browse: Option<bool>,
     pub custom_workshop_dir: Option<String>,
+    /// Skip remote Web API hydration and return local subscribed/installed state immediately (#row353).
+    #[serde(default)]
+    pub local_only: Option<bool>,
 }
 
 // ---------- Dynamic Steamworks C Flat API loader ----------
@@ -296,6 +299,8 @@ type FnUgcSetItemStr = unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> 
 type FnUgcSetItemVisibility = unsafe extern "C" fn(*mut c_void, u64, i32) -> bool;
 type FnUgcSetItemTags =
     unsafe extern "C" fn(*mut c_void, u64, *const SteamParamStringArrayC) -> bool;
+type FnUgcAddItemKeyValueTag =
+    unsafe extern "C" fn(*mut c_void, u64, *const c_char, *const c_char) -> bool;
 type FnUgcSubmitItemUpdate = unsafe extern "C" fn(*mut c_void, u64, *const c_char) -> u64;
 type FnUgcDeleteItem = unsafe extern "C" fn(*mut c_void, u64) -> u64;
 type FnUgcGetItemUpdateProgress =
@@ -331,6 +336,7 @@ struct SteamFlatApi {
     ugc_set_item_description: Option<FnUgcSetItemStr>,
     ugc_set_item_visibility: Option<FnUgcSetItemVisibility>,
     ugc_set_item_tags: Option<FnUgcSetItemTags>,
+    ugc_add_item_key_value_tag: Option<FnUgcAddItemKeyValueTag>,
     ugc_set_item_content: Option<FnUgcSetItemStr>,
     ugc_set_item_preview: Option<FnUgcSetItemStr>,
     ugc_set_item_metadata: Option<FnUgcSetItemStr>,
@@ -650,6 +656,10 @@ impl SteamFlatApi {
                 handle,
                 &["SteamAPI_ISteamUGC_SetItemTags"],
             );
+            let ugc_add_item_key_value_tag = transmute_sym::<FnUgcAddItemKeyValueTag>(
+                handle,
+                &["SteamAPI_ISteamUGC_AddItemKeyValueTag"],
+            );
             let ugc_set_item_content = transmute_sym::<FnUgcSetItemStr>(
                 handle,
                 &["SteamAPI_ISteamUGC_SetItemContent"],
@@ -718,6 +728,7 @@ impl SteamFlatApi {
                 ugc_set_item_description,
                 ugc_set_item_visibility,
                 ugc_set_item_tags,
+                ugc_add_item_key_value_tag,
                 ugc_set_item_content,
                 ugc_set_item_preview,
                 ugc_set_item_metadata,
@@ -2053,12 +2064,162 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                 }
             }
         }
+
+        // 8. ZIP MOD packages in root or 1-level wrapper subdir (#row355).
+        // Skip `media_pack*.zip` sidecars so expansion packs are never mistaken for the MOD itself.
+        let mut zip_candidates: Vec<PathBuf> = Vec::new();
+        let collect_zips = |folder: &Path, out: &mut Vec<PathBuf>| {
+            if let Ok(ents) = fs::read_dir(folder) {
+                for ent in ents.flatten() {
+                    let p = ent.path();
+                    if !p.is_file() {
+                        continue;
+                    }
+                    let lower = ent.file_name().to_string_lossy().to_ascii_lowercase();
+                    if lower.ends_with(".zip") && !lower.starts_with("media_pack") {
+                        out.push(p);
+                    }
+                }
+            }
+        };
+        collect_zips(dir, &mut zip_candidates);
+        for sub in &sub_dirs {
+            collect_zips(sub, &mut zip_candidates);
+        }
+        zip_candidates.sort_by(|a, b| {
+            let a_pref = a.to_string_lossy().to_ascii_lowercase().ends_with(".jyx3mod.zip");
+            let b_pref = b.to_string_lossy().to_ascii_lowercase().ends_with(".jyx3mod.zip");
+            b_pref.cmp(&a_pref).then_with(|| a.cmp(b))
+        });
+        for zp in &zip_candidates {
+            if let Some(meta) = read_zip_mod_meta(zp) {
+                return InspectedWorkshopDir {
+                    compatibility: "jyx3-single-file".to_string(),
+                    project_path: Some(zp.to_string_lossy().to_string()),
+                    project_format: Some("single-file".to_string()),
+                    mod_id: meta.mod_id,
+                    mod_name: meta.mod_name,
+                    mod_version: meta.mod_version,
+                    mod_author: meta.mod_author,
+                    mod_description: meta.mod_description,
+                    mod_cover_path: None,
+                    mod_logo_path: None,
+                    mod_protected: meta.mod_protected,
+                };
+            }
+        }
     }
 
     InspectedWorkshopDir {
         compatibility: "unknown".to_string(),
         ..Default::default()
     }
+}
+
+/// Zero-extraction central-directory inspection of a `.zip` Workshop package (#row355).
+/// Recognizes multi-file projects (`mod.manifest.json`) and single-file MODs (`*.jyx3mod.json` /
+/// `mod.json`) up to 2 wrapper directory levels deep while ignoring media packs / unrelated zips.
+fn read_zip_mod_meta(zip_path: &Path) -> Option<ParsedManifestMeta> {
+    let fname_lower = zip_path
+        .file_name()?
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    if fname_lower.starts_with("media_pack") || !fname_lower.ends_with(".zip") {
+        return None;
+    }
+    let file = fs::File::open(zip_path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+
+    let mut manifest_entry: Option<(usize, String)> = None;
+    let mut single_json_entry: Option<(usize, usize, String)> = None;
+    for i in 0..archive.len() {
+        let Ok(entry) = archive.by_index(i) else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let norm = entry.name().replace('\\', "/");
+        let lower = norm.to_ascii_lowercase();
+        if lower.contains("__macosx/") || lower.starts_with(".git/") || lower.contains("/.git/") {
+            continue;
+        }
+        let segs: Vec<&str> = norm.trim_start_matches('/').split('/').collect();
+        if segs.len() > 3 {
+            continue;
+        }
+        let base = segs.last().copied().unwrap_or("").to_ascii_lowercase();
+        if base == "mod.manifest.json" {
+            let depth = segs.len();
+            if manifest_entry.as_ref().map(|(d, _)| depth < *d).unwrap_or(true) {
+                manifest_entry = Some((depth, norm.to_string()));
+            }
+        } else if base.ends_with(".jyx3mod.json") || base == "mod.json" {
+            let rank = if base.ends_with(".jyx3mod.json") { 0 } else { 1 };
+            let depth = segs.len();
+            if single_json_entry
+                .as_ref()
+                .map(|(r, d, _)| (rank, depth) < (*r, *d))
+                .unwrap_or(true)
+            {
+                single_json_entry = Some((rank, depth, norm.to_string()));
+            }
+        }
+    }
+
+    if let Some((_, name)) = manifest_entry {
+        use std::io::Read;
+        let entry = archive.by_name(&name).ok()?;
+        let mut raw = String::new();
+        entry.take(2 * 1024 * 1024).read_to_string(&mut raw).ok()?;
+        let json: Value = serde_json::from_str(&raw).ok()?;
+        return Some(parsed_meta_from_json_value(&json, None));
+    }
+
+    if let Some((_, _, name)) = single_json_entry {
+        use std::io::Read;
+        let mut entry = archive.by_name(&name).ok()?;
+        let size = entry.size();
+        if size <= MAX_SINGLE_FILE_FULL_PARSE_BYTES {
+            let mut raw = String::new();
+            entry.read_to_string(&mut raw).ok()?;
+            let json: Value = serde_json::from_str(&raw).ok()?;
+            let mod_meta = json.get("meta")?;
+            if !mod_meta.is_object() {
+                return None;
+            }
+            let is_plain_mod = json.get("scenes").map(|v| v.is_array()).unwrap_or(false);
+            let is_protected_env = is_protected_mod_json(&json)
+                && json.get("payload").map(|v| v.is_string()).unwrap_or(false);
+            if !is_plain_mod && !is_protected_env {
+                return None;
+            }
+            return Some(parsed_meta_from_json_value(&json, None));
+        } else {
+            let mut buf = Vec::with_capacity(64 * 1024);
+            entry.take(256 * 1024).read_to_end(&mut buf).ok()?;
+            let prefix = String::from_utf8_lossy(&buf);
+            let has_protected =
+                prefix.contains("\"jyx3Protected\"") || prefix.contains("\"jyx3-protected\"");
+            if let Some(meta_json) = extract_json_object_after_key(&prefix, "\"meta\"") {
+                if let Ok(meta_val) = serde_json::from_str::<Value>(&meta_json) {
+                    if meta_val.is_object() {
+                        let wrapped = if has_protected {
+                            serde_json::json!({ "meta": meta_val, "protected": true })
+                        } else {
+                            serde_json::json!({ "meta": meta_val })
+                        };
+                        return Some(parsed_meta_from_json_value(&wrapped, None));
+                    }
+                }
+            }
+            return Some(ParsedManifestMeta {
+                mod_protected: has_protected,
+                ..Default::default()
+            });
+        }
+    }
+    None
 }
 
 // ---------- Steam Web API (Browse + GetPublishedFileDetails) ----------
@@ -2121,7 +2282,8 @@ fn percent_encode_query(input: &str) -> String {
 
 fn build_http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(8))
         .user_agent("JYX3-Desktop/0.1 (SteamWorkshopClient)")
         .build()
         .map_err(|e| format!("无法创建 HTTP 客户端: {e}"))
@@ -2594,7 +2756,7 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
     let page = opts.page.unwrap_or(1).max(1);
     let sort = opts.sort.as_deref().unwrap_or("trend");
     let include_browse = opts.include_browse.unwrap_or(false);
-    let custom_dir = opts.custom_workshop_dir.as_deref();
+    let local_only = opts.local_only.unwrap_or(false);
 
     let custom_dir_owned = opts.custom_workshop_dir.clone();
     let local = tauri::async_runtime::spawn_blocking(move || {
@@ -2614,63 +2776,65 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
     let mut online_error: Option<String> = None;
     let mut web_details: HashMap<String, WebPublishedFileDetail> = HashMap::new();
 
-    match build_http_client() {
-        Ok(client) => {
-            if include_browse {
-                match fetch_browse_workshop_ids(
-                    &client,
-                    app_id,
-                    sort,
-                    page,
-                    opts.search.as_deref(),
-                    &[],
-                    None,
-                )
-                .await
-                {
-                    Ok((ids, more)) => {
-                        browse_ids = ids;
-                        has_more = more;
-                        online_available = true;
-                    }
-                    Err(err) => {
-                        online_error = Some(err);
-                    }
-                }
-            }
-
-            let mut all_ids_to_hydrate: Vec<String> = Vec::new();
-            let mut seen_hydrate: HashSet<String> = HashSet::new();
-            for id in local
-                .sdk_map
-                .keys()
-                .chain(local.disk_dirs.keys())
-                .chain(local.acf_map.keys())
-                .chain(browse_ids.iter())
-            {
-                if seen_hydrate.insert(id.clone()) {
-                    all_ids_to_hydrate.push(id.clone());
-                }
-            }
-
-            if !all_ids_to_hydrate.is_empty() {
-                match fetch_published_file_details(&client, app_id, &all_ids_to_hydrate).await {
-                    Ok(details) => {
-                        if !details.is_empty() {
+    if !local_only {
+        match build_http_client() {
+            Ok(client) => {
+                if include_browse {
+                    match fetch_browse_workshop_ids(
+                        &client,
+                        app_id,
+                        sort,
+                        page,
+                        opts.search.as_deref(),
+                        &[],
+                        None,
+                    )
+                    .await
+                    {
+                        Ok((ids, more)) => {
+                            browse_ids = ids;
+                            has_more = more;
                             online_available = true;
                         }
-                        web_details = details;
-                    }
-                    Err(err) => {
-                        if online_error.is_none() {
+                        Err(err) => {
                             online_error = Some(err);
                         }
                     }
                 }
+
+                let mut all_ids_to_hydrate: Vec<String> = Vec::new();
+                let mut seen_hydrate: HashSet<String> = HashSet::new();
+                for id in local
+                    .sdk_map
+                    .keys()
+                    .chain(local.disk_dirs.keys())
+                    .chain(local.acf_map.keys())
+                    .chain(browse_ids.iter())
+                {
+                    if seen_hydrate.insert(id.clone()) {
+                        all_ids_to_hydrate.push(id.clone());
+                    }
+                }
+
+                if !all_ids_to_hydrate.is_empty() {
+                    match fetch_published_file_details(&client, app_id, &all_ids_to_hydrate).await {
+                        Ok(details) => {
+                            if !details.is_empty() {
+                                online_available = true;
+                            }
+                            web_details = details;
+                        }
+                        Err(err) => {
+                            if online_error.is_none() {
+                                online_error = Some(err);
+                            }
+                        }
+                    }
+                }
             }
-        }
-        Err(err) => {
-            online_error = Some(err);
+            Err(err) => {
+                online_error = Some(err);
+            }
         }
     }
 
@@ -2686,16 +2850,67 @@ pub async fn sync_workshop(opts: SteamWorkshopSyncOptions) -> SteamWorkshopSyncR
     }
 
     let custom_dir_for_status = opts.custom_workshop_dir.clone();
+    let (sdk_available, sdk_connected, steam_running, steam_id) = mgr.sdk_snapshot();
     let (items, status) = tauri::async_runtime::spawn_blocking(move || {
         let items: Vec<SteamWorkshopItemPayload> = ordered_ids
             .iter()
             .map(|id| assemble_item_payload(id, app_id, &local, web_details.get(id)))
             .collect();
-        let status = get_status(custom_dir_for_status.as_deref());
+        // Reuse the already-collected `local` snapshot instead of re-scanning disk/registry/SDK.
+        let mut installed_ids: HashSet<String> = HashSet::new();
+        for (id, info) in &local.sdk_map {
+            if info.installed {
+                installed_ids.insert(id.clone());
+            }
+        }
+        for id in local.disk_dirs.keys() {
+            installed_ids.insert(id.clone());
+        }
+        let subscribed_count = if sdk_connected {
+            local.sdk_map.len()
+        } else {
+            local.acf_map.len().max(installed_ids.len())
+        };
+        let installed_count = installed_ids.len();
+        let (steam_root, workshop_dirs, _) =
+            discover_steam_workshop_dirs(app_id, custom_dir_for_status.as_deref());
+        let message = if sdk_connected {
+            format!(
+                "已直连 Steam 客户端（AppID {app_id}），已订阅 {subscribed_count} 项，本地已安装 {installed_count} 项"
+            )
+        } else if !sdk_available {
+            format!(
+                "离线/目录模式（未找到 steam_api64.dll）：已发现 {installed_count} 项本地工坊内容，并可在线浏览 Steam 创意工坊"
+            )
+        } else if steam_running {
+            format!(
+                "检测到 Steam 正在运行但尚未建立游戏会话（请确认账号库含 AppID {app_id} 或点击重连）；当前已整合在线创意工坊与本地目录"
+            )
+        } else {
+            "未检测到运行中的 Steam 客户端；已自动整合并可浏览 Steam 创意工坊与本地工坊目录，启动 Steam 后可一键直连订阅下载".to_string()
+        };
+        let status = SteamWorkshopStatus {
+            app_id,
+            sdk_available,
+            sdk_connected,
+            steam_running,
+            steam_id,
+            steam_path: steam_root.map(|p| p.to_string_lossy().to_string()),
+            workshop_dirs: workshop_dirs
+                .into_iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect(),
+            subscribed_count,
+            installed_count,
+            custom_workshop_dir: custom_dir_for_status
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            message,
+        };
         (items, status)
     })
     .await
-    .unwrap_or_else(|_| (Vec::new(), get_status(custom_dir)));
+    .unwrap_or_else(|_| (Vec::new(), get_status(opts.custom_workshop_dir.as_deref())));
     SteamWorkshopSyncResponse {
         status,
         items,
@@ -2797,6 +3012,121 @@ fn format_steam_eresult(code: i32) -> String {
     }
 }
 
+/// Sanitizes Steam Workshop tags: Steam drops non-ASCII tags and rejects commas.
+/// Keeps printable ASCII (excluding `,`), strips retired compat tags, deduplicates
+/// case-insensitively, and prepends `WORKSHOP_COMPAT_TAG` (`"V2.0"`) when `ensure_compat`.
+pub(crate) fn sanitize_workshop_tags(raw: &[String], ensure_compat: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let compat_iter = if ensure_compat {
+        Some(WORKSHOP_COMPAT_TAG.to_string())
+    } else {
+        None
+    };
+    for t in compat_iter.into_iter().chain(raw.iter().cloned()) {
+        if t.chars().any(|c| !c.is_ascii()) {
+            continue;
+        }
+        let ascii_clean: String = t
+            .chars()
+            .filter(|c| !c.is_ascii_control() && *c != ',')
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if ascii_clean.is_empty() || is_retired_compat_tag(&ascii_clean) {
+            continue;
+        }
+        if seen.insert(ascii_clean.to_ascii_lowercase()) {
+            out.push(ascii_clean);
+        }
+    }
+    out
+}
+
+fn apply_workshop_tags_and_jyx3_markers(
+    api: &SteamFlatApi,
+    ugc_ptr: *mut c_void,
+    handle: u64,
+    raw_tags: Option<&[String]>,
+    ensure_compat: bool,
+    meta_json: Option<String>,
+) {
+    if let (Some(tags), Some(f)) = (raw_tags, api.ugc_set_item_tags) {
+        let cleaned = sanitize_workshop_tags(tags, ensure_compat);
+        let c_tags: Vec<CString> = cleaned
+            .iter()
+            .filter_map(|t| CString::new(t.as_str()).ok())
+            .collect();
+        let ptrs: Vec<*const c_char> = c_tags.iter().map(|s| s.as_ptr()).collect();
+        let arr = SteamParamStringArrayC {
+            strings: ptrs.as_ptr(),
+            num_strings: ptrs.len() as i32,
+        };
+        let ok = unsafe { f(ugc_ptr, handle, &arr) };
+        if !ok {
+            eprintln!(
+                "[steam] SetItemTags returned false for tags {:?}; retrying with compat tag only",
+                cleaned
+            );
+            if ensure_compat {
+                if let Ok(compat_c) = CString::new(WORKSHOP_COMPAT_TAG) {
+                    let fallback_ptrs = [compat_c.as_ptr()];
+                    let fallback_arr = SteamParamStringArrayC {
+                        strings: fallback_ptrs.as_ptr(),
+                        num_strings: 1,
+                    };
+                    let ok_retry = unsafe { f(ugc_ptr, handle, &fallback_arr) };
+                    if !ok_retry {
+                        eprintln!("[steam] SetItemTags retry with [\"V2.0\"] also returned false");
+                    }
+                }
+            }
+        }
+    }
+
+    if ensure_compat {
+        if let (Some(meta_str), Some(f)) = (meta_json, api.ugc_set_item_metadata) {
+            if let Ok(meta_c) = CString::new(meta_str) {
+                unsafe {
+                    f(ugc_ptr, handle, meta_c.as_ptr());
+                }
+            }
+        }
+        if let Some(f) = api.ugc_add_item_key_value_tag {
+            if let (Ok(k), Ok(v)) = (CString::new("engine"), CString::new("jyx3")) {
+                unsafe {
+                    f(ugc_ptr, handle, k.as_ptr(), v.as_ptr());
+                }
+            }
+        }
+    }
+}
+
+/// Prefer a staging folder on the SAME volume as `src` so `fs::hard_link` uses 0 extra disk space
+/// and never copies hundreds of MB onto `C:\Users\...\Temp` (#row349).
+fn create_same_volume_staging_dir(src: &Path, job_id: &str) -> PathBuf {
+    let stage_name = format!(".jyx3-steam-stage-{job_id}");
+    if let Some(parent) = src.parent() {
+        let candidate = parent.join(&stage_name);
+        let _ = fs::remove_dir_all(&candidate);
+        if fs::create_dir_all(&candidate).is_ok() {
+            return candidate;
+        }
+    }
+    let fallback = std::env::temp_dir().join(format!("jyx3-steam-stage-{job_id}"));
+    let _ = fs::remove_dir_all(&fallback);
+    fallback
+}
+
+fn link_or_copy_file(src: &Path, dst: &Path) -> Result<(), String> {
+    if fs::hard_link(src, dst).is_ok() {
+        return Ok(());
+    }
+    fs::copy(src, dst)
+        .map(|_| ())
+        .map_err(|e| format!("复制文件 {} 失败: {e}", src.display()))
+}
+
 fn copy_clean_project_dir_for_workshop(src: &Path, dst: &Path) -> Result<usize, String> {
     fs::create_dir_all(dst).map_err(|e| format!("无法创建临时打包目录: {e}"))?;
     let mut copied = 0usize;
@@ -2805,7 +3135,7 @@ fn copy_clean_project_dir_for_workshop(src: &Path, dst: &Path) -> Result<usize, 
         let name = src
             .file_name()
             .ok_or_else(|| "无效的单文件 MOD 路径".to_string())?;
-        fs::copy(src, dst.join(name)).map_err(|e| format!("复制 MOD 文件失败: {e}"))?;
+        link_or_copy_file(src, &dst.join(name))?;
         return Ok(1);
     }
 
@@ -2817,10 +3147,12 @@ fn copy_clean_project_dir_for_workshop(src: &Path, dst: &Path) -> Result<usize, 
             let lower = fname.to_ascii_lowercase();
             if fname == ".git"
                 || fname == "node_modules"
+                || fname == ".jyx3"
                 || fname == PROJECT_STEAM_META_FILE
                 || lower == ".ds_store"
                 || lower == "thumbs.db"
                 || lower.ends_with(".steam-workshop.json")
+                || lower.starts_with(".jyx3-steam-stage-")
             {
                 continue;
             }
@@ -2829,9 +3161,7 @@ fn copy_clean_project_dir_for_workshop(src: &Path, dst: &Path) -> Result<usize, 
             if src_path.is_dir() {
                 walk_copy(&src_path, &dst_path, count)?;
             } else if src_path.is_file() {
-                fs::copy(&src_path, &dst_path).map_err(|e| {
-                    format!("复制文件 {} 失败: {e}", src_path.display())
-                })?;
+                link_or_copy_file(&src_path, &dst_path)?;
                 *count += 1;
             }
         }
@@ -3056,8 +3386,7 @@ fn execute_publish_job(job_id: String, req: SteamPublishRequest) {
         j.status_label = "正在整理本地工程文件…".to_string();
     });
 
-    let staging_dir = std::env::temp_dir().join(format!("jyx3-steam-stage-{job_id}"));
-    let _ = fs::remove_dir_all(&staging_dir);
+    let staging_dir = create_same_volume_staging_dir(&project_root, &job_id);
     if let Err(err) = copy_clean_project_dir_for_workshop(&project_root, &staging_dir) {
         let _ = fs::remove_dir_all(&staging_dir);
         fail(err);
@@ -3196,45 +3525,20 @@ fn execute_publish_job(job_id: String, req: SteamPublishRequest) {
                 }
             }
 
-            let mut cleaned_tags: Vec<String> = Vec::new();
-            let mut seen_tags: HashSet<String> = HashSet::new();
-            for t in std::iter::once(WORKSHOP_COMPAT_TAG.to_string()).chain(req.tags.iter().cloned()) {
-                let trimmed = t.trim().to_string();
-                if !trimmed.is_empty()
-                    && !is_retired_compat_tag(&trimmed)
-                    && seen_tags.insert(trimmed.to_ascii_lowercase())
-                {
-                    cleaned_tags.push(trimmed);
-                }
-            }
-            if let Some(f) = api.ugc_set_item_tags {
-                let c_tags: Vec<CString> = cleaned_tags
-                    .iter()
-                    .filter_map(|t| CString::new(t.as_str()).ok())
-                    .collect();
-                let ptrs: Vec<*const c_char> = c_tags.iter().map(|s| s.as_ptr()).collect();
-                let arr = SteamParamStringArrayC {
-                    strings: ptrs.as_ptr(),
-                    num_strings: ptrs.len() as i32,
-                };
-                unsafe {
-                    f(ugc_ptr, handle, &arr);
-                }
-            }
-
-            if let Some(f) = api.ugc_set_item_metadata {
-                let meta_json = serde_json::json!({
-                    "engine": "jyx3",
-                    "modId": req.mod_id,
-                    "version": req.mod_version,
-                })
-                .to_string();
-                if let Ok(meta_c) = CString::new(meta_json) {
-                    unsafe {
-                        f(ugc_ptr, handle, meta_c.as_ptr());
-                    }
-                }
-            }
+            let meta_json = serde_json::json!({
+                "engine": "jyx3",
+                "modId": req.mod_id,
+                "version": req.mod_version,
+            })
+            .to_string();
+            apply_workshop_tags_and_jyx3_markers(
+                api,
+                ugc_ptr,
+                handle,
+                Some(&req.tags),
+                true,
+                Some(meta_json),
+            );
 
             let content_str = staging_dir.to_string_lossy().to_string();
             let content_c =
@@ -3476,38 +3780,25 @@ fn execute_update_job(job_id: String, req: SteamUpdateItemRequest, published_fil
                 }
             }
 
-            if let Some(tags) = req.tags.as_ref() {
-                let mut cleaned_tags: Vec<String> = Vec::new();
-                let mut seen_tags: HashSet<String> = HashSet::new();
-                let compat_iter = if req.ensure_compat_tag.unwrap_or(true) {
-                    Some(WORKSHOP_COMPAT_TAG.to_string())
-                } else {
-                    None
-                };
-                for t in compat_iter.into_iter().chain(tags.iter().cloned()) {
-                    let trimmed = t.trim().to_string();
-                    if !trimmed.is_empty()
-                        && !is_retired_compat_tag(&trimmed)
-                        && seen_tags.insert(trimmed.to_ascii_lowercase())
-                    {
-                        cleaned_tags.push(trimmed);
-                    }
-                }
-                if let Some(f) = api.ugc_set_item_tags {
-                    let c_tags: Vec<CString> = cleaned_tags
-                        .iter()
-                        .filter_map(|t| CString::new(t.as_str()).ok())
-                        .collect();
-                    let ptrs: Vec<*const c_char> = c_tags.iter().map(|s| s.as_ptr()).collect();
-                    let arr = SteamParamStringArrayC {
-                        strings: ptrs.as_ptr(),
-                        num_strings: ptrs.len() as i32,
-                    };
-                    unsafe {
-                        f(ugc_ptr, handle, &arr);
-                    }
-                }
-            }
+            let ensure_compat = req.ensure_compat_tag.unwrap_or(true);
+            let meta_json = if ensure_compat {
+                Some(
+                    serde_json::json!({
+                        "engine": "jyx3",
+                    })
+                    .to_string(),
+                )
+            } else {
+                None
+            };
+            apply_workshop_tags_and_jyx3_markers(
+                api,
+                ugc_ptr,
+                handle,
+                req.tags.as_deref(),
+                ensure_compat,
+                meta_json,
+            );
 
             if let (Some(prev_path), Some(set_prev_fn)) = (preview_file.as_ref(), api.ugc_set_item_preview) {
                 let prev_str = prev_path.to_string_lossy().to_string();
@@ -3913,6 +4204,63 @@ mod tests {
         assert_eq!(res5.mod_id.as_deref(), Some("big-mod"));
         assert_eq!(res5.mod_name.as_deref(), Some("大包测试"));
         assert_eq!(res5.mod_version.as_deref(), Some("2.0.1"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sanitize_workshop_tags_drops_non_ascii_and_guarantees_v20() {
+        let raw = vec![
+            "群侠传2.0".to_string(),
+            "wuxia, rpg".to_string(),
+            "v2.0".to_string(),
+            "jyx3".to_string(),
+            "story".to_string(),
+            "Story".to_string(),
+        ];
+        let out = sanitize_workshop_tags(&raw, true);
+        assert_eq!(out, vec!["V2.0", "wuxia rpg", "story"]);
+
+        let chinese_only = vec!["武侠".to_string(), "剧情".to_string()];
+        assert_eq!(sanitize_workshop_tags(&chinese_only, true), vec!["V2.0"]);
+    }
+
+    #[test]
+    fn inspects_zip_workshop_package_and_skips_media_pack() {
+        use std::io::Write;
+        let base = std::env::temp_dir().join(format!("jyx3-zip-ws-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        // Create a media_pack0.zip (must be ignored)
+        {
+            let f = fs::File::create(base.join("media_pack0.zip")).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("assets/portraits/a.png", opts).unwrap();
+            zw.write_all(b"PNG").unwrap();
+            zw.finish().unwrap();
+        }
+        assert_eq!(inspect_workshop_install_dir(&base).compatibility, "unknown");
+
+        // Add a multi-file MOD zip inside a wrapper folder
+        {
+            let f = fs::File::create(base.join("my_mod.zip")).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("my_mod/mod.manifest.json", opts).unwrap();
+            zw.write_all(
+                r#"{"meta":{"id":"zip_mod_1","name":"压缩包武侠","version":"1.2.3","author":"作者"}}"#.as_bytes(),
+            )
+            .unwrap();
+            zw.finish().unwrap();
+        }
+        let res = inspect_workshop_install_dir(&base);
+        assert_eq!(res.compatibility, "jyx3-single-file");
+        assert_eq!(res.project_format.as_deref(), Some("single-file"));
+        assert_eq!(res.mod_id.as_deref(), Some("zip_mod_1"));
+        assert_eq!(res.mod_name.as_deref(), Some("压缩包武侠"));
+        assert!(res.project_path.unwrap().ends_with("my_mod.zip"));
 
         let _ = fs::remove_dir_all(&base);
     }

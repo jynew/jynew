@@ -4830,21 +4830,6 @@ function computeBestAIActionImpl(
     const at = (c: GridCoord) => c.col * 4096 + c.row;
     const allyAt = new Map(allies.map((a) => [at(a), a] as const));
     const foeAt = new Map(foes.map((f) => [at(f), f] as const));
-    // A MOD damage hook (e.g. a ported Lua formula) is costly and ran for every move × skill × aim ×
-    // foe hit, freezing auto-battle turns for units with many skills. Score every candidate with the
-    // built-in estimate first and only re-score the best few with the hook.
-    const hookedDamage = Boolean(hooks?.hasHook('battle.calcSkillDamage'));
-    const HOOK_SHORTLIST = 12;
-    const attacks: Array<{
-      movePos: GridCoord;
-      caster: BattleUnit;
-      skill: SkillDef;
-      level: number;
-      targetPos: GridCoord;
-      hit: BattleUnit[];
-      cheap: number;
-    }> = [];
-
     // Except for lines, the covered cells follow from the aimed cell alone: many moves share each aim.
     const coverByAim = new Map<SkillDef, Map<number, { affected: GridCoord[]; hit: BattleUnit[] }>>();
     const coverAt = (movePos: GridCoord, targetPos: GridCoord, skill: SkillDef, level: number) => {
@@ -4865,22 +4850,46 @@ function computeBestAIActionImpl(
 
     const supportEstCache = new Map<string, number>();
     const hasSupportHook = Boolean(hooks?.hasHook('battle.calcSkillSupport'));
+    const hasStrategyHook = Boolean(hooks?.hasHook('battle.getSkillAIStrategy'));
+    const poisonCap = getModRules().attrCaps.poison;
+    const unitMaxHp = Math.max(1, unitEff.maxHp);
 
-    for (const movePos of candidateMoves) {
-      const virtualCaster: BattleUnit = {
-        ...unit,
-        col: movePos.col,
-        row: movePos.row,
-      };
+    // Match V1 `AIManager.GetMoveAndCastPos` strategy selection (with optional MOD hook e.g. FarCast).
+    const resolveSkillAIStrategy = (skill: SkillDef): 'short' | 'normal' => {
+      const dt = skill.damageType ?? 0;
+      const defaultStrategy: 'short' | 'normal' =
+        dt === 0 ? 'short' : dt === 2 ? (unit.role.hp > unitMaxHp * 0.5 ? 'short' : 'normal') : 'normal';
+      if (!hasStrategyHook) return defaultStrategy;
+      const out = hooks!.invokeHookSync(
+        'battle.getSkillAIStrategy',
+        { state, caster: unit, skill },
+        () => defaultStrategy
+      );
+      return out === 'normal' || out === 'short' ? out : defaultStrategy;
+    };
 
-      for (const { def: skill, learned } of usableSkills) {
-        const isHeal = skill.category === 'heal' || skill.healPower > 0 || skill.damageType === 4;
-        const targets = getCastableTargets(virtualCaster, skill, state.grid, learned.level);
+    const attackCandidates: Array<{
+      movePos: GridCoord;
+      caster: BattleUnit;
+      skill: SkillDef;
+      level: number;
+      targetPos: GridCoord;
+      hit: BattleUnit[];
+    }> = [];
 
-        for (const targetPos of targets) {
-          const { affected, hit } = coverAt(movePos, targetPos, skill, learned.level);
-
-          if (isHeal) {
+    // Stage 1 (V1 `AIManager.GetMoveAndCastPos`):
+    // - Heal skills pick best ally recovery candidate across reachable cells.
+    // - Attack skills pick ONE purely geometric `(movePos, targetPos, hit)` per skill by hit count
+    //   and `AIStrategy` distance (never inspecting target HP / defence / damage), matching V1
+    //   so tanks in front draw aggro instead of AI chasing low-HP targets across the map (#row354).
+    for (const { def: skill, learned } of usableSkills) {
+      const isHeal = skill.category === 'heal' || skill.healPower > 0 || skill.damageType === 4;
+      if (isHeal) {
+        for (const movePos of candidateMoves) {
+          const virtualCaster: BattleUnit = { ...unit, col: movePos.col, row: movePos.row };
+          const targets = getCastableTargets(virtualCaster, skill, state.grid, learned.level);
+          for (const targetPos of targets) {
+            const { affected } = coverAt(movePos, targetPos, skill, learned.level);
             let score = 0;
             for (const c of affected) {
               const ally = allyAt.get(at(c));
@@ -4922,112 +4931,142 @@ function computeBestAIActionImpl(
               bestScore = score;
               bestDecision = decide(movePos, skill.id, targetPos);
             }
-            continue;
           }
-          if (!hit.length) continue;
-          attacks.push({ movePos, caster: virtualCaster, skill, level: learned.level, targetPos, hit, cheap: 0 });
         }
+        continue;
+      }
+
+      const strategy = resolveSkillAIStrategy(skill);
+      const strategyMul = strategy === 'short' ? 1 : 0;
+      const params = getSkillParamsForLevel(skill, learned.level);
+
+      // Self-only point skill: advance when >50% HP, retreat otherwise (V1 AIManager.lua:495-508).
+      if (skill.coverType === 'POINT' && params.castRange === 0 && params.coverSize === 0) {
+        const wantNear = unit.role.hp / unitMaxHp > 0.5;
+        let chosen = candidateMoves[0];
+        let bestD = wantNear ? Infinity : -1;
+        for (const m of candidateMoves) {
+          const d = Math.min(...foes.map((f) => manhattan(m, f)));
+          if (wantNear ? d < bestD : d > bestD) {
+            bestD = d;
+            chosen = m;
+          }
+        }
+        const virtualCaster: BattleUnit = { ...unit, col: chosen.col, row: chosen.row };
+        const { hit } = coverAt(chosen, chosen, skill, learned.level);
+        if (hit.length > 0) {
+          attackCandidates.push({
+            movePos: chosen,
+            caster: virtualCaster,
+            skill,
+            level: learned.level,
+            targetPos: chosen,
+            hit,
+          });
+        }
+        continue;
+      }
+
+      let bestLock: {
+        movePos: GridCoord;
+        targetPos: GridCoord;
+        hit: BattleUnit[];
+      } | null = null;
+
+      if (skill.coverType === 'POINT') {
+        let minDist = Infinity;
+        let maxDist = -Infinity;
+        for (const movePos of candidateMoves) {
+          let aimDist = params.castRange + 1;
+          let aimFoe: BattleUnit | null = null;
+          let totalDist = 0;
+          for (const f of foes) {
+            const d = manhattan(movePos, f);
+            totalDist += d;
+            if (d < aimDist && !isCellBlocked(state.grid, f)) {
+              aimDist = d;
+              aimFoe = f;
+            }
+          }
+          if (!aimFoe) continue;
+          if (strategy === 'normal') {
+            if (totalDist > maxDist) {
+              maxDist = totalDist;
+              bestLock = { movePos, targetPos: { col: aimFoe.col, row: aimFoe.row }, hit: [aimFoe] };
+            }
+          } else {
+            const awayDist = totalDist - aimDist;
+            if (aimDist < minDist || (aimDist === minDist && awayDist > maxDist)) {
+              minDist = aimDist;
+              maxDist = awayDist;
+              bestLock = { movePos, targetPos: { col: aimFoe.col, row: aimFoe.row }, hit: [aimFoe] };
+            }
+          }
+        }
+      } else {
+        let maxHitCount = 0;
+        let minDist = Infinity;
+        for (const movePos of candidateMoves) {
+          const virtualCaster: BattleUnit = { ...unit, col: movePos.col, row: movePos.row };
+          const targets = getCastableTargets(virtualCaster, skill, state.grid, learned.level);
+          for (const targetPos of targets) {
+            const { hit } = coverAt(movePos, targetPos, skill, learned.level);
+            if (!hit.length) continue;
+            const hitCount = hit.length;
+            let aimDist = 0;
+            if (skill.coverType === 'LINE' || skill.coverType === 'CROSS') {
+              for (const f of hit) aimDist += manhattan(movePos, f) * 2;
+            } else {
+              for (const f of hit) aimDist += manhattan(targetPos, f) * 2;
+            }
+            const csDist = manhattan(targetPos, movePos);
+            if (hitCount > maxHitCount || (hitCount === maxHitCount && aimDist + csDist < minDist)) {
+              maxHitCount = hitCount;
+              minDist = (aimDist + csDist) * strategyMul;
+              bestLock = { movePos, targetPos, hit };
+            }
+          }
+        }
+      }
+
+      if (bestLock) {
+        attackCandidates.push({
+          movePos: bestLock.movePos,
+          caster: { ...unit, col: bestLock.movePos.col, row: bestLock.movePos.row },
+          skill,
+          level: learned.level,
+          targetPos: bestLock.targetPos,
+          hit: bestLock.hit,
+        });
       }
     }
 
-    // The built-in estimate only depends on where caster and aim stand through their distances to the
-    // foe, so one value serves every move × aim with the same pair. Precompute `battle.getExtraAttack`
-    // once per usable skill so weapon-matched skills (e.g. base power 1 + huge weapon bonus) are ranked
-    // accurately during the cheap shortlist pass as well.
-    const extraAtkBySkill = new Map<string, number>();
-    if (hooks?.hasHook('battle.getExtraAttack')) {
-      const itemsById = cachedItemMap(mod);
-      const weapon = unit.role.weaponId ? itemsById.get(unit.role.weaponId) : undefined;
-      const armor = unit.role.armorId ? itemsById.get(unit.role.armorId) : undefined;
-      for (const { def: skill } of usableSkills) {
-        const defaultExtra = getWeaponSkillExtraAttack(weapon?.name, skill.name);
-        const val =
-          Number(
-            hooks.invokeHookSync(
-              'battle.getExtraAttack',
-              { caster: unit, skill, weapon: weapon ?? null, armor: armor ?? null },
-              () => defaultExtra
-            )
-          ) || 0;
-        extraAtkBySkill.set(skill.id, val);
-      }
-    }
-    const cheapEstimates = new Map<SkillDef, Map<BattleUnit, Map<number, number>>>();
-    const cheapEstimate = (a: (typeof attacks)[number], foe: BattleUnit): number => {
-      let byFoe = cheapEstimates.get(a.skill);
-      if (!byFoe) cheapEstimates.set(a.skill, (byFoe = new Map()));
-      let byDist = byFoe.get(foe);
-      if (!byDist) byFoe.set(foe, (byDist = new Map()));
-      const key = manhattan(a.movePos, foe) * 4096 + manhattan(a.targetPos, foe);
-      let est = byDist.get(key);
-      if (est === undefined) {
-        est = estimateSkillDamage(
+    // Stage 2 (V1 `GetSkillCastResultScore` + `AIResult.GetTotalScore`):
+    // Only compare the single locked `(movePos, targetPos)` chosen for each usable skill.
+    for (const a of attackCandidates) {
+      let score = 0;
+      const doubleScale = unit.role.zuoyouhubo ? 2 : 1;
+      for (const foe of a.hit) {
+        const est = estimateSkillDamage(
           a.caster,
           foe,
           a.skill,
           a.level,
           mod,
-          {
-            units: state.units,
-            targetCenterPos: a.targetPos,
-            precomputedExtraAtk: extraAtkBySkill.get(a.skill.id),
-          },
-          null
+          { units: state.units, targetCenterPos: a.targetPos },
+          hooks
         );
-        byDist.set(key, est);
-      }
-      return est;
-    };
-    const scoreAttack = (a: (typeof attacks)[number], withHooks: boolean): number => {
-      let score = 0;
-      for (const foe of a.hit) {
-        const est = withHooks
-          ? estimateSkillDamage(
-              a.caster,
-              foe,
-              a.skill,
-              a.level,
-              mod,
-              { units: state.units, targetCenterPos: a.targetPos },
-              hooks
-            )
-          : cheapEstimate(a, foe);
-        score += est * (unit.role.zuoyouhubo ? 2 : 1);
-        if (foe.role.hp <= est) score += 180;
-      }
-      return score;
-    };
-    let shortlist = attacks;
-    if (hookedDamage && attacks.length > HOOK_SHORTLIST) {
-      for (const a of attacks) a.cheap = scoreAttack(a, false);
-      // Guarantee each usable attack skill gets shortlisted so skills whose power comes mainly from
-      // `battle.calcSkillDamage` (weapon bonuses, buff multipliers, true damage) are never starved
-      // out by another skill with higher static base power.
-      const PER_SKILL_SHORTLIST = 3;
-      const bySkill = new Map<string, (typeof attacks)[number][]>();
-      for (const a of attacks) {
-        let list = bySkill.get(a.skill.id);
-        if (!list) bySkill.set(a.skill.id, (list = []));
-        list.push(a);
-      }
-      const picked = new Set<(typeof attacks)[number]>();
-      for (const list of bySkill.values()) {
-        list.sort((x, y) => y.cheap - x.cheap);
-        for (let i = 0; i < Math.min(PER_SKILL_SHORTLIST, list.length); i++) {
-          picked.add(list[i]);
+        const killScale = foe.role.hp <= est ? 1.25 : 1;
+        score += est * doubleScale * killScale;
+        if (
+          est === 0 &&
+          (a.skill.poisonPower > 0 || a.skill.damageType === 2) &&
+          foe.role.hp > 1 &&
+          foe.role.poison < poisonCap
+        ) {
+          score += Math.max(1, a.skill.poisonPower);
         }
       }
-      if (picked.size < HOOK_SHORTLIST) {
-        const sortedAll = [...attacks].sort((x, y) => y.cheap - x.cheap);
-        for (const a of sortedAll) {
-          if (picked.size >= HOOK_SHORTLIST) break;
-          picked.add(a);
-        }
-      }
-      shortlist = [...picked];
-    }
-    for (const a of shortlist) {
-      const score = scoreAttack(a, true);
       if (score > 0 && score > bestScore) {
         bestScore = score;
         bestDecision = decide(a.movePos, a.skill.id, a.targetPos);

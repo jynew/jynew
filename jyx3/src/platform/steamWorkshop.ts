@@ -91,6 +91,8 @@ export interface SyncSteamWorkshopParams {
   search?: string;
   includeBrowse?: boolean;
   customWorkshopDir?: string;
+  /** Skip remote HTTP metadata hydration and return local subscribed/installed state immediately (#row353). */
+  localOnly?: boolean;
 }
 
 export async function syncSteamWorkshop(
@@ -104,6 +106,7 @@ export async function syncSteamWorkshop(
       search: params.search?.trim() || null,
       includeBrowse: params.includeBrowse ?? false,
       customWorkshopDir: params.customWorkshopDir ?? getSavedCustomSteamWorkshopDir() ?? null,
+      localOnly: params.localOnly ?? false,
     },
   });
   const entries = (response.items ?? []).map((item) => buildCatalogEntryFromWorkshopItem(item));
@@ -315,6 +318,32 @@ export async function deleteSteamWorkshopItem(
       ok: false,
       message: (err as Error).message || t('删除创意工坊作品失败'),
     };
+  }
+}
+
+export async function pickSteamWorkshopProjectDir(
+  title?: string
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await tauriInvoke<string | null>('pick_project_directory', {
+      title: title ?? null,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function pickSteamWorkshopUploadFile(
+  title?: string
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await tauriInvoke<string | null>('pick_workshop_upload_file', {
+      title: title ?? null,
+    });
+  } catch {
+    return null;
   }
 }
 

@@ -61,6 +61,10 @@ type FnSendQuery = unsafe extern "C" fn(*mut c_void, u64) -> u64;
 type FnGetQueryResult = unsafe extern "C" fn(*mut c_void, u64, u32, *mut c_void) -> bool;
 type FnGetQueryPreviewUrl = unsafe extern "C" fn(*mut c_void, u64, u32, *mut c_char, u32) -> bool;
 type FnGetQueryMetadata = unsafe extern "C" fn(*mut c_void, u64, u32, *mut c_char, u32) -> bool;
+type FnGetQueryFirstKvTag =
+    unsafe extern "C" fn(*mut c_void, u64, u32, *const c_char, *mut c_char, u32) -> bool;
+type FnAddRequiredTagGroup =
+    unsafe extern "C" fn(*mut c_void, u64, *const SteamParamStringArrayC) -> bool;
 type FnGetQueryStatistic = unsafe extern "C" fn(*mut c_void, u64, u32, i32, *mut u64) -> bool;
 type FnReleaseQuery = unsafe extern "C" fn(*mut c_void, u64) -> bool;
 type FnFavorite = unsafe extern "C" fn(*mut c_void, u32, u64) -> u64;
@@ -74,17 +78,20 @@ pub(super) struct UgcQueryApi {
     create_user: Option<FnCreateQueryUser>,
     set_search_text: Option<FnQuerySetStr>,
     add_required_tag: Option<FnQuerySetStr>,
+    add_required_tag_group: Option<FnAddRequiredTagGroup>,
     add_excluded_tag: Option<FnQuerySetStr>,
     set_match_any_tag: Option<FnQuerySetBool>,
     set_language: Option<FnQuerySetStr>,
     set_return_long_description: Option<FnQuerySetBool>,
     set_return_metadata: Option<FnQuerySetBool>,
+    set_return_key_value_tags: Option<FnQuerySetBool>,
     set_ranked_by_trend_days: Option<FnQuerySetU32>,
     set_allow_cached_response: Option<FnQuerySetU32>,
     send: FnSendQuery,
     get_result: FnGetQueryResult,
     get_preview_url: Option<FnGetQueryPreviewUrl>,
     get_metadata: Option<FnGetQueryMetadata>,
+    get_first_kv_tag: Option<FnGetQueryFirstKvTag>,
     get_statistic: Option<FnGetQueryStatistic>,
     release: FnReleaseQuery,
     add_favorite: Option<FnFavorite>,
@@ -102,6 +109,7 @@ impl UgcQueryApi {
                 create_user: transmute_sym(handle, &["SteamAPI_ISteamUGC_CreateQueryUserUGCRequest"]),
                 set_search_text: transmute_sym(handle, &["SteamAPI_ISteamUGC_SetSearchText"]),
                 add_required_tag: transmute_sym(handle, &["SteamAPI_ISteamUGC_AddRequiredTag"]),
+                add_required_tag_group: transmute_sym(handle, &["SteamAPI_ISteamUGC_AddRequiredTagGroup"]),
                 add_excluded_tag: transmute_sym(handle, &["SteamAPI_ISteamUGC_AddExcludedTag"]),
                 set_match_any_tag: transmute_sym(handle, &["SteamAPI_ISteamUGC_SetMatchAnyTag"]),
                 set_language: transmute_sym(handle, &["SteamAPI_ISteamUGC_SetLanguage"]),
@@ -112,6 +120,10 @@ impl UgcQueryApi {
                 set_return_metadata: transmute_sym(
                     handle,
                     &["SteamAPI_ISteamUGC_SetReturnMetadata"],
+                ),
+                set_return_key_value_tags: transmute_sym(
+                    handle,
+                    &["SteamAPI_ISteamUGC_SetReturnKeyValueTags"],
                 ),
                 set_ranked_by_trend_days: transmute_sym(
                     handle,
@@ -125,6 +137,10 @@ impl UgcQueryApi {
                 get_result: transmute_sym(handle, &["SteamAPI_ISteamUGC_GetQueryUGCResult"])?,
                 get_preview_url: transmute_sym(handle, &["SteamAPI_ISteamUGC_GetQueryUGCPreviewURL"]),
                 get_metadata: transmute_sym(handle, &["SteamAPI_ISteamUGC_GetQueryUGCMetadata"]),
+                get_first_kv_tag: transmute_sym(
+                    handle,
+                    &["SteamAPI_ISteamUGC_GetQueryFirstUGCKeyValueTag"],
+                ),
                 get_statistic: transmute_sym(handle, &["SteamAPI_ISteamUGC_GetQueryUGCStatistic"]),
                 release: transmute_sym(handle, &["SteamAPI_ISteamUGC_ReleaseQueryUGCRequest"])?,
                 add_favorite: transmute_sym(handle, &["SteamAPI_ISteamUGC_AddItemToFavorites"]),
@@ -215,6 +231,13 @@ pub struct SteamWorkshopQueryOptions {
     pub excluded_tags: Option<Vec<String>>,
     /// Match any required tag instead of all of them.
     pub match_any_tag: Option<bool>,
+    /// Show JYX3 V2.0 items resiliently (matches `V2.0`/`v2.0` tag, `engine=jyx3` metadata/KV,
+    /// or locally-detected JYX3 installs) (#row350).
+    #[serde(default)]
+    pub compat_only: Option<bool>,
+    /// Bypass Steamworks 60s query cache (e.g. immediately after publishing/updating an item).
+    #[serde(default)]
+    pub force_refresh: Option<bool>,
     /// user lists: published | favorited | subscribed | voted
     pub user_list: Option<String>,
     /// App locale (zh-CN, zh-TW, en, ja, ko) for localized titles and descriptions.
@@ -362,11 +385,34 @@ fn total_pages(total: u32, per_page: u32) -> u32 {
     }
 }
 
+fn is_item_v20_compatible_fields(
+    tags: &[String],
+    jyx3_metadata: bool,
+    compatibility: &str,
+) -> bool {
+    if jyx3_metadata {
+        return true;
+    }
+    if matches!(
+        compatibility,
+        "jyx3-directory" | "jyx3-single-file" | "jyx3-catalog"
+    ) {
+        return true;
+    }
+    tags.iter()
+        .any(|t| t.trim().eq_ignore_ascii_case(WORKSHOP_COMPAT_TAG))
+}
+
+fn is_item_v20_compatible(item: &SteamWorkshopItemPayload) -> bool {
+    is_item_v20_compatible_fields(&item.tags, item.jyx3_metadata, item.compatibility.as_str())
+}
+
 /// Runs one `ISteamUGC` page query. Blocking: call from a blocking thread.
 fn sdk_query(
     mgr: &SteamSdkManager,
     app_id: u32,
     opts: &SteamWorkshopQueryOptions,
+    server_tag_group_fallback: bool,
 ) -> Result<SdkQueryPage, QueryError> {
     let page = opts.page.unwrap_or(1).max(1);
     let is_user = opts.kind.as_deref() == Some("user");
@@ -376,7 +422,18 @@ fn sdk_query(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|s| CString::new(s).ok());
-    let required = clean_strings(opts.required_tags.as_ref());
+    let mut required_raw = opts.required_tags.clone().unwrap_or_default();
+    let compat_mode = opts.compat_only.unwrap_or(false)
+        || required_raw
+            .iter()
+            .any(|t| t.trim().eq_ignore_ascii_case(WORKSHOP_COMPAT_TAG));
+    let use_server_tag_group = compat_mode && server_tag_group_fallback;
+    if compat_mode {
+        // Defer compat filtering so untagged items carrying `metadata.engine="jyx3"` or
+        // `key=engine, value=jyx3` or lowercase `v2.0` still show up in V2.0 lists (#row350).
+        required_raw.retain(|t| !t.trim().eq_ignore_ascii_case(WORKSHOP_COMPAT_TAG));
+    }
+    let required = clean_strings(Some(&required_raw));
     let excluded = clean_strings(opts.excluded_tags.as_ref());
     let language = opts
         .locale
@@ -448,8 +505,12 @@ fn sdk_query(
             if let Some(f) = q.set_return_metadata {
                 f(ugc, handle, true);
             }
+            if let Some(f) = q.set_return_key_value_tags {
+                f(ugc, handle, true);
+            }
             if let Some(f) = q.set_allow_cached_response {
-                f(ugc, handle, 60);
+                let ttl = if opts.force_refresh.unwrap_or(false) { 0 } else { 60 };
+                f(ugc, handle, ttl);
             }
             if let (Some(f), Some(lang)) = (q.set_language, language.as_ref()) {
                 f(ugc, handle, lang.as_ptr());
@@ -467,6 +528,20 @@ fn sdk_query(
             if let Some(f) = q.add_required_tag {
                 for tag in &required {
                     f(ugc, handle, tag.as_ptr());
+                }
+            }
+            if use_server_tag_group {
+                if let Some(f) = q.add_required_tag_group {
+                    let c_tags: Vec<CString> = [WORKSHOP_COMPAT_TAG, "v2.0"]
+                        .iter()
+                        .filter_map(|t| CString::new(*t).ok())
+                        .collect();
+                    let ptrs: Vec<*const c_char> = c_tags.iter().map(|s| s.as_ptr()).collect();
+                    let arr = SteamParamStringArrayC {
+                        strings: ptrs.as_ptr(),
+                        num_strings: ptrs.len() as i32,
+                    };
+                    f(ugc, handle, &arr);
                 }
             }
             if let Some(f) = q.add_excluded_tag {
@@ -579,33 +654,51 @@ fn sdk_query(
                 let ok = unsafe { f(ugc, query_handle, index, url.as_mut_ptr() as *mut c_char, url.len() as u32) };
                 ok.then(|| c_buf_to_string(&url)).filter(|s| s.starts_with("http"))
             });
-            let is_jyx3_metadata = q
-                .get_metadata
+            let is_jyx3_kv = q
+                .get_first_kv_tag
                 .map(|f| {
-                    let mut meta_buf = vec![0u8; 5120];
+                    let key_c = CString::new("engine").unwrap();
+                    let mut val_buf = vec![0u8; 64];
                     let ok = unsafe {
                         f(
                             ugc,
                             query_handle,
                             index,
-                            meta_buf.as_mut_ptr() as *mut c_char,
-                            meta_buf.len() as u32,
+                            key_c.as_ptr(),
+                            val_buf.as_mut_ptr() as *mut c_char,
+                            val_buf.len() as u32,
                         )
                     };
-                    if !ok {
-                        return false;
-                    }
-                    let raw = c_buf_to_string(&meta_buf);
-                    serde_json::from_str::<Value>(&raw)
-                        .ok()
-                        .and_then(|v| {
-                            v.get("engine")
-                                .and_then(|e| e.as_str())
-                                .map(|s| s == "jyx3")
-                        })
-                        .unwrap_or(false)
+                    ok && c_buf_to_string(&val_buf).trim().eq_ignore_ascii_case("jyx3")
                 })
                 .unwrap_or(false);
+            let is_jyx3_metadata = is_jyx3_kv
+                || q.get_metadata
+                    .map(|f| {
+                        let mut meta_buf = vec![0u8; 5120];
+                        let ok = unsafe {
+                            f(
+                                ugc,
+                                query_handle,
+                                index,
+                                meta_buf.as_mut_ptr() as *mut c_char,
+                                meta_buf.len() as u32,
+                            )
+                        };
+                        if !ok {
+                            return false;
+                        }
+                        let raw = c_buf_to_string(&meta_buf);
+                        serde_json::from_str::<Value>(&raw)
+                            .ok()
+                            .and_then(|v| {
+                                v.get("engine")
+                                    .and_then(|e| e.as_str())
+                                    .map(|s| s == "jyx3")
+                            })
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
             let author_name = match (friends, q.request_user_info, q.persona_name) {
                 (Some(fr), Some(request), Some(name_fn)) if owner != 0 => {
                     // `true` means Steam must fetch the name first; it shows up on a later query.
@@ -708,10 +801,26 @@ pub async fn query_workshop(opts: SteamWorkshopQueryOptions) -> SteamWorkshopQue
     let mut ordered: Vec<(String, Option<WebPublishedFileDetail>)> = Vec::new();
     let mut sdk_error: Option<QueryError> = None;
 
+    let compat_mode = opts.compat_only.unwrap_or(false)
+        || opts
+            .required_tags
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|t| t.trim().eq_ignore_ascii_case(WORKSHOP_COMPAT_TAG));
+
     if sdk_connected {
         let query_opts = opts.clone();
         let outcome = tauri::async_runtime::spawn_blocking(move || {
-            sdk_query(global_steam_manager(), app_id, &query_opts)
+            let first = sdk_query(global_steam_manager(), app_id, &query_opts, false)?;
+            // For large Workshops (>150 items), re-query with server-side tag group OR so
+            // pagination remains accurate instead of filtering sparse pages client-side.
+            if compat_mode && first.total > 150 {
+                if let Ok(grouped) = sdk_query(global_steam_manager(), app_id, &query_opts, true) {
+                    return Ok(grouped);
+                }
+            }
+            Ok(first)
         })
         .await;
         match outcome {
@@ -739,7 +848,13 @@ pub async fn query_workshop(opts: SteamWorkshopQueryOptions) -> SteamWorkshopQue
             return resp;
         }
         // Offline fallback: the community browse page, hydrated below.
-        let required = opts.required_tags.clone().unwrap_or_default();
+        let required_web: Vec<String> = opts
+            .required_tags
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| !t.trim().eq_ignore_ascii_case(WORKSHOP_COMPAT_TAG))
+            .collect();
         match client.as_ref() {
             Ok(c) => match fetch_browse_workshop_ids(
                 c,
@@ -747,7 +862,7 @@ pub async fn query_workshop(opts: SteamWorkshopQueryOptions) -> SteamWorkshopQue
                 opts.sort.as_deref().unwrap_or("trend"),
                 page,
                 opts.search.as_deref(),
-                &required,
+                &required_web,
                 opts.trend_days,
             )
             .await
@@ -806,6 +921,14 @@ pub async fn query_workshop(opts: SteamWorkshopQueryOptions) -> SteamWorkshopQue
     })
     .await
     .unwrap_or_default();
+    if compat_mode {
+        resp.items.retain(is_item_v20_compatible);
+        if !resp.has_more {
+            let count = resp.items.len() as u32;
+            resp.total_results = Some(count);
+            resp.total_pages = Some(total_pages(count, resp.per_page));
+        }
+    }
     resp
 }
 
@@ -980,5 +1103,17 @@ mod tests {
     fn reads_nul_terminated_c_strings() {
         assert_eq!(c_buf_to_string(b"abc\0def"), "abc");
         assert_eq!(c_buf_to_string(" 武侠 \0tail".as_bytes()), "武侠");
+    }
+
+    #[test]
+    fn compat_filter_accepts_tags_metadata_and_jyx3_installs() {
+        assert!(is_item_v20_compatible_fields(&["V2.0".into()], false, "unknown"));
+        assert!(is_item_v20_compatible_fields(&["v2.0".into()], false, "legacy-jyx2"));
+        assert!(is_item_v20_compatible_fields(&[], true, "unknown"));
+        assert!(is_item_v20_compatible_fields(&[], false, "jyx3-directory"));
+        assert!(is_item_v20_compatible_fields(&[], false, "jyx3-single-file"));
+        assert!(is_item_v20_compatible_fields(&[], false, "jyx3-catalog"));
+        assert!(!is_item_v20_compatible_fields(&["story".into()], false, "legacy-jyx2"));
+        assert!(!is_item_v20_compatible_fields(&[], false, "unknown"));
     }
 }

@@ -51,6 +51,7 @@ const HOOK_KEY_MAP: Record<CoreHookName, true> = {
   'battle.onVictoryRewards': true,
   'battle.onBattleEnd': true,
   'battle.checkStatus': true,
+  'battle.getSkillAIStrategy': true,
   'battle.decideAI': true,
   // Bridge
   'bridge.talk': true,

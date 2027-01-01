@@ -505,6 +505,10 @@ export interface CoreHookMap {
     { state: BattleState; defaultStatus: BattleState['status'] },
     BattleState['status']
   >;
+  'battle.getSkillAIStrategy': HookEntry<
+    { state: BattleState; caster: BattleUnit; skill: SkillDef },
+    'short' | 'normal'
+  >;
   'battle.decideAI': HookEntry<
     { state: BattleState; unit: BattleUnit },
     {

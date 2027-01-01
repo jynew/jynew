@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
+  FileArchive,
+  FolderOpen,
   Loader2,
   RefreshCw,
   UploadCloud,
@@ -23,6 +25,8 @@ import {
   getSteamWorkshopPublishProgress,
   getSteamWorkshopStatus,
   openSteamExternalUrl,
+  pickSteamWorkshopProjectDir,
+  pickSteamWorkshopUploadFile,
   readProjectSteamPublishMeta,
   reconnectSteamWorkshop,
   startPublishProjectToSteamWorkshop,
@@ -77,6 +81,8 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
     return cover && isLocalModAssetPath(cover) ? cover : '';
   });
   const [changeNote, setChangeNote] = useState(tr('v{val} 更新发布', { val: mod.meta.version || '1.0.0' }));
+  const [sourceKind, setSourceKind] = useState<'dir' | 'file'>('dir');
+  const [customSourcePath, setCustomSourcePath] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState<SteamPublishProgress | null>(null);
@@ -144,20 +150,32 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
 
     setSubmitting(true);
     try {
-      let resolvedPath = projectPath?.trim() || '';
-      if (ensureSavedProjectPath) {
-        const saved = await ensureSavedProjectPath();
-        if (!saved.ok) {
-          setLocalError(saved.error || tr('发布前未能将工程保存到本地磁盘目录，请先保存本地工程'));
+      let resolvedPath = '';
+      if (sourceKind === 'file') {
+        resolvedPath = customSourcePath.trim();
+        if (!resolvedPath) {
+          setLocalError(tr('请先选择要上传的 .jyx3mod.json / .json / .zip 文件'));
           setSubmitting(false);
           return;
         }
-        resolvedPath = saved.projectPath;
-      }
-      if (!resolvedPath) {
-        setLocalError(tr('当前工程尚未绑定本地磁盘路径，请先保存为本地磁盘工程后再发布'));
-        setSubmitting(false);
-        return;
+      } else if (customSourcePath.trim()) {
+        resolvedPath = customSourcePath.trim();
+      } else {
+        resolvedPath = projectPath?.trim() || '';
+        if (ensureSavedProjectPath) {
+          const saved = await ensureSavedProjectPath();
+          if (!saved.ok) {
+            setLocalError(saved.error || tr('发布前未能将工程保存到本地磁盘目录，请先保存本地工程'));
+            setSubmitting(false);
+            return;
+          }
+          resolvedPath = saved.projectPath;
+        }
+        if (!resolvedPath) {
+          setLocalError(tr('当前工程尚未绑定本地磁盘路径，请先保存为本地磁盘工程后再发布'));
+          setSubmitting(false);
+          return;
+        }
       }
 
       const tags = tagsText
@@ -312,6 +330,101 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
             </div>
           )}
 
+          {/* Publish Source Selector (#row349) */}
+          <div className="space-y-2 rounded-xl border border-stone-800 bg-stone-950/60 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-stone-200">{tr('上传内容来源')}</span>
+              <span className="text-[10px] text-emerald-300/90">
+                {tr('同盘硬链接整理上传，不复制全工程到 C 盘')}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setSourceKind('dir');
+                  setCustomSourcePath('');
+                }}
+                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] transition ${
+                  sourceKind === 'dir'
+                    ? 'border-amber-400 bg-amber-500/15 text-amber-100'
+                    : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>{tr('工程目录上传')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setSourceKind('file');
+                  setCustomSourcePath('');
+                  if (previewPath && !/^([a-zA-Z]:[\\/]|\/)/.test(previewPath)) {
+                    setPreviewPath('');
+                  }
+                }}
+                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] transition ${
+                  sourceKind === 'file'
+                    ? 'border-sky-400 bg-sky-500/15 text-sky-100'
+                    : 'border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                <FileArchive className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <span>{tr('单个 JSON / ZIP 文件上传')}</span>
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1 truncate rounded-lg border border-stone-800 bg-stone-900/80 px-2.5 py-1.5 font-mono text-[10px] text-stone-300">
+                {sourceKind === 'file'
+                  ? customSourcePath || tr('尚未选择文件')
+                  : customSourcePath || projectPath || tr('当前编辑器工程目录（发布前自动保存）')}
+              </div>
+              {sourceKind === 'dir' ? (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    void pickSteamWorkshopProjectDir(tr('选择要上传的 MOD 工程目录')).then((p) => {
+                      if (!p) return;
+                      setCustomSourcePath(p);
+                      void readProjectSteamPublishMeta(p).then((meta) => {
+                        if (meta?.publishedFileId) {
+                          setMode('update');
+                          setExistingId(meta.publishedFileId);
+                        }
+                      });
+                    });
+                  }}
+                  className="shrink-0 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-[11px] text-stone-200 hover:border-amber-400"
+                >
+                  {tr('选择其他目录')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    void pickSteamWorkshopUploadFile(tr('选择要上传的 JSON / ZIP 文件')).then((p) => {
+                      if (!p) return;
+                      setCustomSourcePath(p);
+                      void readProjectSteamPublishMeta(p).then((meta) => {
+                        if (meta?.publishedFileId) {
+                          setMode('update');
+                          setExistingId(meta.publishedFileId);
+                        }
+                      });
+                    });
+                  }}
+                  className="shrink-0 rounded-lg border border-sky-600/60 bg-sky-950/40 px-2.5 py-1.5 text-[11px] text-sky-200 hover:border-sky-400"
+                >
+                  {tr('选择 JSON / ZIP')}
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Publish Mode */}
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -413,7 +526,7 @@ export const SteamWorkshopPublishModal: React.FC<SteamWorkshopPublishModalProps>
                 value={tagsText}
                 disabled={submitting}
                 onChange={(e) => setTagsText(e.target.value)}
-                placeholder={tr('群侠传2.0, 武侠, 剧情, 肉鸽')}
+                placeholder={tr('V2.0, wuxia, rpg, story')}
                 className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
               />
             </div>

@@ -105,10 +105,11 @@ describe('QQ Docs feedback round rows 222–225 (+ row 71)', () => {
     const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
     const bin = buf.subarray(20 + jsonLen + 8);
 
-    const stoneNode = gltf.nodes.find((n: any) => n.name === 'stone' && Array.isArray(n.children) && n.children.length === 233);
+    // Row 352 restored 4 missing shore-connecting stones (stone 66/232/235/236): 233 -> 237.
+    const stoneNode = gltf.nodes.find((n: any) => n.name === 'stone' && Array.isArray(n.children) && n.children.length === 237);
     expect(stoneNode).toBeTruthy();
     expect(stoneNode.extras?.hiddenByDefault).toBe(true);
-    expect(stoneNode.children?.length).toBe(233);
+    expect(stoneNode.children?.length).toBe(237);
 
     // No ../../shared/ URIs allowed in standalone MOD GLB.
     for (const b of gltf.buffers ?? []) {

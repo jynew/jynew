@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   ExternalLink,
   FileEdit,
+  FolderOpen,
+  FileArchive,
   Loader2,
   Save,
   Trash2,
@@ -23,10 +25,15 @@ import {
   type SteamPublishProgress,
   type SteamPublishVisibility,
 } from '../../core/store/steamWorkshop';
-import { readModPackageFromLocalEntry } from '../../platform/localWorkspace';
+import {
+  openLocalProjectFromPath,
+  readModPackageFromLocalEntry,
+} from '../../platform/localWorkspace';
 import {
   getSteamWorkshopPublishProgress,
   openSteamExternalUrl,
+  pickSteamWorkshopProjectDir,
+  pickSteamWorkshopUploadFile,
   readProjectSteamPublishMeta,
   startUpdateSteamWorkshopItem,
 } from '../../platform/steamWorkshop';
@@ -104,6 +111,7 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
   const [loadingCandidates, setLoadingCandidates] = useState(true);
   const [selectedProjectPath, setSelectedProjectPath] = useState('');
   const [loadingProjectPkg, setLoadingProjectPkg] = useState(false);
+  const [customUploadPath, setCustomUploadPath] = useState('');
 
   const [confirmDeleteChecked, setConfirmDeleteChecked] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -127,7 +135,7 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
     for (const src of sources) {
       if (src.config.kind !== 'local' && src.config.kind !== 'local-dir') continue;
       for (const m of src.mods) {
-        if (!m.projectPath || m.projectFormat === 'single-file') continue;
+        if (!m.projectPath) continue;
         const norm = m.projectPath.toLowerCase();
         if (seen.has(norm)) continue;
         seen.add(norm);
@@ -203,6 +211,10 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
       linkedProject?.projectPath ||
       (entry.projectFormat !== 'single-file' ? entry.projectPath : undefined);
 
+    const hasRemoteCompatTag =
+      ws.remoteCompat === 'jyx3-tagged' ||
+      entry.tags.some((tag) => tag.toLowerCase() === JYX3_WORKSHOP_COMPAT_TAG.toLowerCase());
+
     const initialForm = initialFormRef.current;
     setSubmitting(true);
     try {
@@ -211,7 +223,7 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
         title: title !== initialForm.title ? title.trim() : undefined,
         description: description !== initialForm.description ? description.trim() : undefined,
         visibility: visibility && visibility !== ws.visibility ? visibility : undefined,
-        tags: tagsText !== initialForm.tagsText ? tags : undefined,
+        tags: tagsText !== initialForm.tagsText || !hasRemoteCompatTag ? tags : undefined,
         previewImagePath: previewPath.trim() || undefined,
         projectPath: previewPath.trim() ? previewBaseProjectPath : undefined,
         changeNote: changeNote.trim() || undefined,
@@ -248,13 +260,23 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
   };
 
   const handlePushContent = async () => {
-    const picked = candidates.find((c) => c.projectPath === selectedProjectPath);
-    if (!picked) return;
     setErrorMsg(null);
     setLoadingProjectPkg(true);
     try {
-      const loaded = await readModPackageFromLocalEntry(picked.entry);
-      onOpenContentPublish(picked.projectPath, loaded.mod, ws.publishedFileId, visibility || undefined);
+      const picked = candidates.find((c) => c.projectPath === selectedProjectPath);
+      if (picked) {
+        const loaded = await readModPackageFromLocalEntry(picked.entry);
+        onOpenContentPublish(picked.projectPath, loaded.mod, ws.publishedFileId, visibility || undefined);
+        return;
+      }
+      if (customUploadPath.trim()) {
+        const res = await openLocalProjectFromPath(customUploadPath.trim(), { forPlay: true });
+        if (!res.ok || !res.mod) {
+          setErrorMsg(res.error || t('读取本地工程失败'));
+          return;
+        }
+        onOpenContentPublish(customUploadPath.trim(), res.mod, ws.publishedFileId, visibility || undefined);
+      }
     } catch (err) {
       setErrorMsg(t('读取本地工程失败: {message}', { message: (err as Error).message }));
     } finally {
@@ -310,7 +332,7 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/40 bg-[#14161e] text-xs text-stone-100 shadow-2xl"
+        className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/40 bg-[#14161e] text-xs text-stone-100 shadow-2xl"
       >
         <header className="flex items-start justify-between gap-3 border-b border-stone-800 bg-[#191c27] px-5 py-3.5">
           <div className="min-w-0 flex-1">
@@ -548,10 +570,50 @@ export const SteamWorkshopManageModal: React.FC<SteamWorkshopManageModalProps> =
           {tab === 'push' && (
             <div className="space-y-3">
               <p className="rounded-xl border border-stone-800 bg-stone-900/60 px-3.5 py-2.5 text-[11px] leading-relaxed text-stone-300">
-                {t('选择一个本地磁盘 MOD 工程，打包其中的场景、脚本与资源并推送覆盖到创意工坊条目 #{id}。', {
+                {t('选择一个本地磁盘 MOD 工程目录或单个 JSON / ZIP 文件，推送覆盖到创意工坊条目 #{id}（同盘硬链接整理，不复制到 C 盘）。', {
                   id: ws.publishedFileId,
                 })}
               </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    void pickSteamWorkshopProjectDir(t('选择要推送的 MOD 工程目录')).then((p) => {
+                      if (p) {
+                        setCustomUploadPath(p);
+                        setSelectedProjectPath(p);
+                      }
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-[11px] text-stone-200 hover:border-amber-400"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
+                  {t('选择工程目录')}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    void pickSteamWorkshopUploadFile(t('选择要推送的 JSON / ZIP 文件')).then((p) => {
+                      if (p) {
+                        setCustomUploadPath(p);
+                        setSelectedProjectPath(p);
+                      }
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-[11px] text-stone-200 hover:border-amber-400"
+                >
+                  <FileArchive className="h-3.5 w-3.5 text-sky-400" />
+                  {t('选择 JSON / ZIP 文件')}
+                </button>
+              </div>
+              {customUploadPath && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-950/20 px-3 py-2 font-mono text-[11px] text-amber-200 break-all">
+                  {customUploadPath}
+                </div>
+              )}
 
               {loadingCandidates ? (
                 <div className="flex items-center gap-2 py-4 text-stone-400">

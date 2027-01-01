@@ -2360,6 +2360,23 @@ const messages: TranslationCatalog = {
   "主贴图": "Base Map",
   "自发光贴图": "Emissive Map",
   "模型材质": "Model Material",
+  "请先选择要上传的 .jyx3mod.json / .json / .zip 文件": "Please select a .jyx3mod.json / .json / .zip file to upload first",
+  "上传内容来源": "Upload Content Source",
+  "同盘硬链接整理上传，不复制全工程到 C 盘": "Staged via same-volume hard links (never copies the whole project to C:)",
+  "工程目录上传": "Project Directory",
+  "单个 JSON / ZIP 文件上传": "Single JSON / ZIP File",
+  "尚未选择文件": "No file selected",
+  "当前编辑器工程目录（发布前自动保存）": "Current editor project folder (auto-saved before publish)",
+  "选择要上传的 MOD 工程目录": "Select MOD project directory to upload",
+  "选择其他目录": "Choose Another Folder",
+  "选择要上传的 JSON / ZIP 文件": "Select JSON / ZIP file to upload",
+  "选择 JSON / ZIP": "Choose JSON / ZIP",
+  "V2.0, wuxia, rpg, story": "V2.0, wuxia, rpg, story",
+  "选择一个本地磁盘 MOD 工程目录或单个 JSON / ZIP 文件，推送覆盖到创意工坊条目 #{id}（同盘硬链接整理，不复制到 C 盘）。": "Select a local MOD project folder or a single JSON / ZIP file to push over Workshop item #{id} (staged via same-volume hard links, never copied to C:).",
+  "选择要推送的 MOD 工程目录": "Select MOD project directory to push",
+  "选择工程目录": "Choose Project Folder",
+  "选择要推送的 JSON / ZIP 文件": "Select JSON / ZIP file to push",
+  "选择 JSON / ZIP 文件": "Choose JSON / ZIP File",
 };
 
 export default messages;

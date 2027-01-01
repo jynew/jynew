@@ -1643,7 +1643,7 @@ export async function openLocalProjectFromPath(
       format = res.format ?? 'directory';
       resolvedPath = res.projectPath;
       discoveredAssets = res.discoveredAssets ?? [];
-    } else if (/\.json$/i.test(clean)) {
+    } else if (/\.(json|zip|7z)$/i.test(clean)) {
       const loaded = await tauriInvoke<{
         baseJson: string;
         modId: string;
@@ -1653,10 +1653,36 @@ export async function openLocalProjectFromPath(
       if (loaded.assetCount > 0) {
         invalidateTauriStagedAssetsCache(loaded.modId);
       }
-      const fileName = clean.split(/[\\/]/).pop() || 'mod.jyx3mod.json';
-      files = { [fileName]: loaded.baseJson };
-      format = 'single-file';
-      resolvedPath = clean;
+      // Support multi-file archive envelopes (`__jyx3ProjectFiles`) returned by ZIP/7z packages (#row355).
+      let archiveEnvelope: {
+        __jyx3ProjectFiles?: boolean;
+        files?: Record<string, string>;
+        assetPaths?: string[];
+      } | null = null;
+      if (/\.(zip|7z)$/i.test(clean)) {
+        try {
+          const parsedEnv = JSON.parse(loaded.baseJson);
+          if (parsedEnv && parsedEnv.__jyx3ProjectFiles === true && parsedEnv.files) {
+            archiveEnvelope = parsedEnv;
+          }
+        } catch {
+          archiveEnvelope = null;
+        }
+      }
+      if (archiveEnvelope?.files) {
+        files = archiveEnvelope.files;
+        format = 'directory';
+        resolvedPath = clean;
+        discoveredAssets = (archiveEnvelope.assetPaths ?? []).map((p) => ({
+          path: p,
+          sizeBytes: 0,
+        }));
+      } else {
+        const fileName = clean.split(/[\\/]/).pop() || 'mod.jyx3mod.json';
+        files = { [fileName]: loaded.baseJson };
+        format = 'single-file';
+        resolvedPath = clean;
+      }
     } else {
       files = await tauriInvoke<Record<string, string>>('read_mod_project_dir', {
         projectPath: clean,

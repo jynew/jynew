@@ -877,15 +877,16 @@ export const useModStore = create<ModStoreState>((set, get) => ({
   },
 
   refreshAllSources: async (customMods) => {
-    if (customMods) {
-      await get().syncLocalWorkspace(customMods, false);
-    }
     set({ syncingAll: true });
     try {
       const targets = get().sources.filter(
         (s) => s.config.kind === 'builtin' || (s.config.enabled && s.config.kind !== 'local')
       );
-      await Promise.all(targets.map((t) => get().refreshSource(t.config.id)));
+      const tasks: Array<Promise<unknown>> = targets.map((t) => get().refreshSource(t.config.id));
+      if (customMods) {
+        tasks.push(get().syncLocalWorkspace(customMods, false));
+      }
+      await Promise.all(tasks);
     } finally {
       set({ syncingAll: false });
     }
@@ -906,14 +907,15 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       ),
     }));
 
-    try {
-      const synced = await syncSteamWorkshop({ includeBrowse: false, customWorkshopDir });
-      if (!synced) return;
-      const { response, entries } = synced;
+    const applySyncResult = (
+      response: NonNullable<Awaited<ReturnType<typeof syncSteamWorkshop>>>['response'],
+      entries: ModCatalogEntry[],
+      allowAutoDownload: boolean
+    ) => {
       clearWorkshopPkgCache();
       set((s) => ({
         steamStatus: response.status,
-        steamOnlineAvailable: response.onlineAvailable,
+        steamOnlineAvailable: response.onlineAvailable || s.steamOnlineAvailable,
         sources: s.sources.map((st) =>
           st.config.id === STEAM_WORKSHOP_SOURCE_ID
             ? {
@@ -923,7 +925,6 @@ export const useModStore = create<ModStoreState>((set, get) => ({
                   localPath: response.status.customWorkshopDir ?? response.status.workshopDirs[0],
                 },
                 status: 'ready',
-                // Offline is fine for the library: titles fall back to on-disk manifests.
                 error: undefined,
                 lastSyncedAt: new Date().toISOString(),
                 mods: entries,
@@ -938,6 +939,7 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         if (ws.downloading || ws.downloadPending) {
           watchIds.add(ws.publishedFileId);
         } else if (
+          allowAutoDownload &&
           response.onlineAvailable &&
           ws.installed &&
           ws.needsUpdate &&
@@ -953,6 +955,35 @@ export const useModStore = create<ModStoreState>((set, get) => ({
         }
       }
       if (watchIds.size > 0) get().watchWorkshopDownloads(Array.from(watchIds));
+    };
+
+    try {
+      // Phase 1 (#row353): show locally subscribed/downloaded Workshop MODs immediately (<100ms)
+      // without waiting for Steam Web API (which can stall 8-12s on slow/blocked networks).
+      const localFast = await syncSteamWorkshop({
+        includeBrowse: false,
+        customWorkshopDir,
+        localOnly: true,
+      });
+      if (localFast) {
+        applySyncResult(localFast.response, localFast.entries, false);
+      }
+
+      // Phase 2: hydrate online metadata (preview URLs, tags, updates) in the background.
+      const onlinePromise = syncSteamWorkshop({
+        includeBrowse: false,
+        customWorkshopDir,
+        localOnly: false,
+      })
+        .then((synced) => {
+          if (synced) applySyncResult(synced.response, synced.entries, true);
+        })
+        .catch(() => {
+          // Keep the local snapshot already displayed in the Store Hub.
+        });
+      if (!localFast) {
+        await onlinePromise;
+      }
     } catch (err) {
       const msg = (err as Error).message || tr('同步 Steam 创意工坊失败');
       set((s) => ({

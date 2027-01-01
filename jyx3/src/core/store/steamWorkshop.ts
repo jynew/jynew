@@ -72,6 +72,8 @@ export interface SteamWorkshopQueryOptions {
   requiredTags?: string[];
   excludedTags?: string[];
   matchAnyTag?: boolean;
+  compatOnly?: boolean;
+  forceRefresh?: boolean;
   userList?: SteamWorkshopUserList;
   locale?: string;
   customWorkshopDir?: string;
