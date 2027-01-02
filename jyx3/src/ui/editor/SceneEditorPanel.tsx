@@ -568,7 +568,10 @@ export const SceneEditorPanel: React.FC<SceneEditorPanelProps> = ({
       }))
     );
     const protDef = mod.characters.find((c) => c.id === mod.protagonistId);
-    const sceneGlbRev = isLocalModAssetPath(scene.sceneGltfUrl) ? assetVersion : 0;
+    const sceneGlbRev =
+      isLocalModAssetPath(scene.sceneGltfUrl) || isLocalModAssetPath(scene.sceneMetaUrl)
+        ? assetVersion
+        : 0;
     const loadKey = `${scene.id}|${scene.sceneGltfUrl ?? ''}|rev=${sceneGlbRev}|${scene.sceneMetaUrl ?? ''}|${scene.groundSize}|${scene.isWorldMap}`;
     if (lastLoadedSceneKeyRef.current !== loadKey) {
       lastLoadedSceneKeyRef.current = loadKey;

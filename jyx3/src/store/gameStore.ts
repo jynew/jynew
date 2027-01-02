@@ -127,7 +127,11 @@ import {
   unpackProtectedModEnvelope,
   type ProtectedModEnvelope,
 } from '../core/mod/modProtection';
-import { clearStoreEntryCoverCacheForMod, stageBundledModAssets } from '../platform/localWorkspace';
+import {
+  clearStoreEntryCoverCacheForMod,
+  notifyModAssetsReplaced,
+  stageBundledModAssets,
+} from '../platform/localWorkspace';
 import { useModStore } from './modStore';
 
 export type AppMode = 'store' | 'title' | 'playing' | 'editor' | 'assets' | 'workshop';
@@ -2607,6 +2611,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
     const cloned = cloneMod(mod);
+    setActiveMediaPackModId(cloned.meta.id);
     void setActiveModI18nContext(cloned.meta.id, cloned.locales, cloned.uiTerms);
     const scene = cloned.scenes.find((s) => s.id === runtime.sceneId) ?? cloned.scenes[0];
     applySceneEntryBgm(cloned, scene);
@@ -2708,6 +2713,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setActiveMod: (mod, origin) => {
     releaseModLobby(get().activeMod, mod);
     const cloned = cloneMod(mod);
+    setActiveMediaPackModId(cloned.meta.id);
     void setActiveModI18nContext(cloned.meta.id, cloned.locales, cloned.uiTerms);
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
     set(origin !== undefined ? { activeMod: cloned, activeModOrigin: origin } : { activeMod: cloned });
@@ -2733,6 +2739,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     battleVisualReadyResolver = null;
     pendingVisualReadyBattleKey = null;
     const cloned = cloneMod(mod);
+    setActiveMediaPackModId(cloned.meta.id);
     void setActiveModI18nContext(cloned.meta.id, cloned.locales, cloned.uiTerms);
     audioEngine.setMusicPrefix(resolveModMusicPrefix(cloned));
     if (target === 'title') {
@@ -2836,6 +2843,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         envelopeToStore = withoutAssets;
       }
       await saveStoredMod(envelopeToStore);
+      notifyModAssetsReplaced(incoming.meta.id);
+      useModStore.getState().invalidateModCache(incoming.meta.id);
       const customMods = await listStoredMods();
       await useModStore.getState().syncLocalWorkspace(customMods);
       const { bundledAssets: _dropMem, ...memMod } = unpacked.mod;
@@ -2846,6 +2855,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     // asset storage instead of keeping megabytes of base64 in the package record.
     const { mod } = await unpackBundledModAssets(incoming);
     await saveStoredMod(mod);
+    notifyModAssetsReplaced(mod.meta.id);
+    useModStore.getState().invalidateModCache(mod.meta.id);
     const customMods = await listStoredMods();
     await useModStore.getState().syncLocalWorkspace(customMods);
     set({ customMods, activeMod: cloneMod(mod) });
@@ -8239,6 +8250,8 @@ function checkBattleResolution(
             activeBattleDef: null,
             battleBanner: null,
             battleLastSkillByUnit: {},
+            pendingVfx: null,
+            battlePopupDelayMs: 0,
             autoBattle: false,
             battleUi: { mode: 'menu' },
           });

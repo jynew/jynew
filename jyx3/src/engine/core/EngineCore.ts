@@ -81,7 +81,8 @@ export interface ShaderErrorDiagnostic {
  * Adaptive DRS & viewport resizing. Kept thin so rendering passes live separately.
  */
 export class EngineCore {
-  public readonly container: HTMLElement;
+  private host: HTMLElement;
+  public get container(): HTMLElement { return this.host; }
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
@@ -121,7 +122,7 @@ export class EngineCore {
   private lowLoadStreak = 0;
 
   constructor(container: HTMLElement, quality: GraphicsQuality = 'extreme') {
-    this.container = container;
+    this.host = container;
     this.quality = quality;
     this.mobileFlag = detectMobileBrowser();
 
@@ -200,6 +201,15 @@ export class EngineCore {
       this.resizeObserver = new ResizeObserver(() => this.scheduleResize());
       this.resizeObserver.observe(container);
     }
+  }
+
+  /** Move a detached start screen's canvas into the real game viewport. */
+  public attachTo(container: HTMLElement): void {
+    this.resizeObserver?.unobserve(this.host);
+    this.host = container;
+    container.appendChild(this.renderer.domElement);
+    this.resizeObserver?.observe(container);
+    this.applyResizeNow();
   }
 
   public isMobile(): boolean {

@@ -26,6 +26,12 @@ export const NAV_AREA_NORMAL = (1 << 0) | (1 << 2);
 export const NAV_AREA_WATER = (1 << 2) | (1 << 3);
 export const NAV_AREA_SECRET = (1 << 0) | (1 << 2) | (1 << 4);
 
+interface NavMeshData {
+  vertices: number[];
+  indices: number[];
+  areas?: number[];
+}
+
 export interface NavTriangle {
   ax: number;
   ay: number;
@@ -149,7 +155,7 @@ export class NavMeshPathfinder {
   private hasManualBlockedCells = false;
 
   constructor(
-    nav: { vertices: number[]; indices: number[]; areas?: number[] } | NavMeshPathfinder | null,
+    nav: NavMeshData | NavMeshPathfinder | null,
     cellSize = 8,
     obstacles?: Jyx2NavObstacleMeta[]
   ) {
@@ -169,8 +175,29 @@ export class NavMeshPathfinder {
         this.obstacles.push({ ...o, active: o.activeByDefault });
       }
     }
-    if (!nav || !nav.vertices?.length || !nav.indices?.length) return;
+    if (nav) {
+      for (const _ of this.build(nav)) { /* synchronous foreground load */ }
+    }
+  }
 
+  /** Build the same immutable topology in small slices while waiting at a
+   * portal. A foreground claim wakes the slice and runs the rest immediately. */
+  public static async prepare(nav: NavMeshData, obstacles: Jyx2NavObstacleMeta[] | undefined,
+    task: { yieldToFrame: () => Promise<void>; isCancelled: () => boolean }): Promise<NavMeshPathfinder | null> {
+    const pathfinder = new NavMeshPathfinder(null, 8, obstacles);
+    let slice = performance.now();
+    for (const _ of pathfinder.build(nav)) {
+      if (performance.now() - slice < 3) continue;
+      await task.yieldToFrame();
+      if (task.isCancelled()) return null;
+      slice = performance.now();
+    }
+    return pathfinder;
+  }
+
+  private *build(nav: NavMeshData): Generator<void> {
+    if (!nav.vertices?.length || !nav.indices?.length) return;
+    const cellSize = this.cellSize;
     const v = nav.vertices;
     const idx = nav.indices;
     const areas = nav.areas;
@@ -206,6 +233,7 @@ export class NavMeshPathfinder {
     };
 
     for (let i = 0; i + 2 < idx.length; i += 3) {
+      if (i && i % (3 * 2048) === 0) yield;
       const i0 = idx[i] * 3;
       const i1 = idx[i + 1] * 3;
       const i2 = idx[i + 2] * 3;
@@ -275,7 +303,9 @@ export class NavMeshPathfinder {
     const edgeBuckets = new Map<string, number[]>();
     const edgeCellSize = Math.max(2, cellSize * 0.5);
 
+    let visited = 0;
     for (const { triIdx, side, shared } of edgeOwners.values()) {
+      if (++visited % 8192 === 0) yield;
       if (shared) continue;
       const t = this.tris[triIdx];
       // Only boundary edges need endpoint arrays for T-junction stitching.
@@ -322,6 +352,7 @@ export class NavMeshPathfinder {
     }
 
     for (const bucket of edgeBuckets.values()) {
+      if (++visited % 1024 === 0) yield;
       if (bucket.length < 2) continue;
       for (let i = 0; i < bucket.length; i++) {
         const ea = boundaryEdges[bucket[i]];

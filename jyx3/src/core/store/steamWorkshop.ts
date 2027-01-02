@@ -193,6 +193,7 @@ export interface SteamWorkshopItemPayload {
   jyx3ModVersion?: string;
   jyx3ModAuthor?: string;
   jyx3ModDescription?: string;
+  jyx3ModTags?: string[];
   jyx3ModCoverPath?: string;
   jyx3ModLogoPath?: string;
   jyx3ModProtected?: boolean;
@@ -510,17 +511,25 @@ export function buildCatalogEntryFromWorkshopItem(
     : statusMeta.remoteCompat === 'jyx3-tagged'
       ? [t('2.0兼容')]
       : [];
+  const modTags = (raw.jyx3ModTags ?? []).filter(
+    (tag) =>
+      tag &&
+      tag.trim().length > 0 &&
+      !LEGACY_JYX3_WORKSHOP_COMPAT_TAGS.has(tag.trim().toLowerCase())
+  );
+  const remoteTags = raw.tags.filter(
+    (tag) =>
+      tag &&
+      tag.trim().length > 0 &&
+      !LEGACY_JYX3_WORKSHOP_COMPAT_TAGS.has(tag.trim().toLowerCase())
+  );
   const tags = Array.from(
     new Set([
       t('Steam创意工坊'),
       ...(raw.installed ? [t('已安装')] : raw.subscribed ? [t('已订阅')] : []),
       ...compatTags,
-      ...raw.tags.filter(
-        (tag) =>
-          tag &&
-          tag.trim().length > 0 &&
-          !LEGACY_JYX3_WORKSHOP_COMPAT_TAGS.has(tag.trim().toLowerCase())
-      ),
+      ...modTags.map((tag) => tag.trim()),
+      ...remoteTags.map((tag) => tag.trim()),
     ])
   );
 

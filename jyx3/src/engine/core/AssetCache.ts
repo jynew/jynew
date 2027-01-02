@@ -334,6 +334,14 @@ export function invalidateModelAssetCache(url?: string): void {
     }
     texCache.clear();
     reusableTextureLru.clear();
+    for (const tex of skyboxCache.values()) {
+      try {
+        tex.dispose();
+      } catch {
+        // ignore
+      }
+    }
+    skyboxCache.clear();
     return;
   }
   const norm = normalizeCacheTargetPath(url);
@@ -379,6 +387,16 @@ export function invalidateModelAssetCache(url?: string): void {
         // ignore
       }
       texCache.delete(key);
+    }
+  }
+  for (const [key, tex] of Array.from(skyboxCache.entries())) {
+    if (key.startsWith('blob:') || keyMatchesAssetUrl(key, url, norm, encodedSegs, encodedFull)) {
+      try {
+        tex.dispose();
+      } catch {
+        // ignore
+      }
+      skyboxCache.delete(key);
     }
   }
 }
@@ -467,7 +485,7 @@ export function retainSceneTextures(owner: THREE.Object3D, textures: Iterable<TH
 
 // Estimate the retained map's mipmapped colour and control textures, geometry
 // and node graph. Count shared resources once and reject unresolved images.
-function measureScene(root: THREE.Object3D) {
+function measureScene(root: THREE.Object3D, uploaded?: (texture: THREE.Texture) => boolean) {
   let borrowed = false;
   const textures = new Set<THREE.Texture>();
   const buffers = new Set<ArrayBufferLike>();
@@ -483,13 +501,16 @@ function measureScene(root: THREE.Object3D) {
     if (g.index) buffers.add(g.index.array.buffer);
   });
   for (const buf of buffers) bytes += buf.byteLength * 2;
-  const sizes = new Map<THREE.Texture, number>();
+  const sizes: { texture: THREE.Texture; size: number; resident: boolean }[] = [];
   for (const texture of textures) {
     const image = texture.image as { width?: number; height?: number } | undefined;
-    // Count a decoded CPU copy as well as the GPU upload and mip chain.
+    // Three allocates a GPU copy on first draw. Off-camera buildings and
+    // hidden NPCs often only have CPU pixels when a player leaves the map.
+    const resident = uploaded?.(texture) ?? true;
+    const pixelBytes = 4 + (resident ? (texture.generateMipmaps ? 16 / 3 : 4) : 0);
     const size = image?.width && image.height
-      ? image.width * image.height * (texture.generateMipmaps ? 4 + 16 / 3 : 8) : Infinity;
-    sizes.set(texture, size);
+      ? image.width * image.height * pixelBytes : Infinity;
+    sizes.push({ texture, size, resident });
     bytes += size;
   }
   return { bytes, sizes, borrowed };
@@ -502,29 +523,45 @@ export function estimateSceneBytes(root: THREE.Object3D): number {
 /** A small device can retain the assembled geometry without retaining all
  * decoded images. Only detach private, reloadable standard-pack textures.
  * The scene remains detached until every requested source is ready again. */
-export function retainWithinBudget(root: THREE.Object3D, budget: number): { restore?: () => Promise<void> } | null {
-  const { bytes, sizes, borrowed } = measureScene(root);
-  if (!Number.isFinite(bytes)) return null;
-  if (bytes <= budget) return {};
-  if (borrowed) return null;
-  let remaining = bytes;
+export function parkSceneResources(root: THREE.Object3D, uploaded?: (texture: THREE.Texture) => boolean) {
+  const { bytes, sizes, borrowed } = measureScene(root, uploaded);
   const pending: Array<() => Promise<void>> = [];
-  const release: THREE.Texture[] = [];
-  for (const [texture, size] of [...sizes].sort((a, b) => b[1] - a[1])) {
-    if (textureOwners.get(texture) !== 1) continue;
-    const request = sharedSceneResources.requestFor(texture);
-    if (!request) continue;
-    pending.push(() => sharedSceneResources.restore(texture, request));
-    release.push(texture);
-    remaining -= size;
-    if (remaining <= budget) break;
-  }
-  if (remaining > budget) return null;
-  for (const texture of release) {
-    texture.dispose();
-    texture.source = new THREE.Source(null);
-  }
-  return { restore: async () => { await Promise.all(pending.map(load => load())); } };
+  // Pop the largest never-drawn textures first. A second trim can make room
+  // for a more recent map without re-parsing this map's scene graph.
+  sizes.sort((a, b) => Number(b.resident) - Number(a.resident) || a.size - b.size);
+  return {
+    bytes,
+    get needsRestore() { return pending.length > 0; },
+    fit(budget: number): boolean {
+      if (!Number.isFinite(this.bytes)) return false;
+      if (this.bytes <= budget) return true;
+      if (borrowed) return false;
+      const release: THREE.Texture[] = [];
+      let next = sizes.length;
+      let remaining = this.bytes;
+      while (remaining > budget) {
+        if (next === 0) return false;
+        const { texture, size } = sizes[--next];
+        if (textureOwners.get(texture) !== 1) continue;
+        if (!sharedSceneResources.requestFor(texture)) continue;
+        release.push(texture);
+        remaining -= size;
+      }
+      // Do not partly dismantle a map if the caller must discard it anyway.
+      sizes.length = next;
+      this.bytes = remaining;
+      for (const texture of release) {
+        const request = sharedSceneResources.requestFor(texture)!;
+        pending.push(() => sharedSceneResources.restore(texture, request));
+        texture.dispose();
+        texture.source = new THREE.Source(null);
+      }
+      return true;
+    },
+    restore(): Promise<void> | undefined {
+      if (pending.length) return Promise.all(pending.map(load => load())).then(() => {});
+    },
+  };
 }
 
 export function releaseSceneTextures(owner: THREE.Object3D): void {
@@ -616,11 +653,13 @@ function registerSceneAssets(gltf: GLTF): GLTF {
 }
 
 const pendingTextures = new Set<Promise<void>>();
+const textureLoads = new WeakMap<THREE.Texture, Promise<void>>();
 
-function trackTexturePromise(p: Promise<void>): void {
-  pendingTextures.add(p);
+function trackTexturePromise(p: Promise<void>, pending = pendingTextures): void {
+  if (pending.has(p)) return;
+  pending.add(p);
   void p.finally(() => {
-    pendingTextures.delete(p);
+    pending.delete(p);
   });
 }
 
@@ -636,16 +675,18 @@ export function trackPendingAsset(p: Promise<unknown>): void {
   trackTexturePromise(settled);
 }
 
-export async function waitForPendingTextures(timeoutMs = 2200): Promise<void> {
+export async function waitForPendingTextures(timeoutMs = 2200, pending = pendingTextures): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (let pass = 0; pass < 3; pass++) {
-    if (pendingTextures.size === 0) break;
+    if (pending.size === 0) break;
     const rem = deadline - Date.now();
     if (rem <= 0) break;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      Promise.allSettled(Array.from(pendingTextures)),
-      new Promise<void>((r) => setTimeout(r, rem)),
+      Promise.allSettled(Array.from(pending)),
+      new Promise<void>((r) => { timer = setTimeout(r, rem); }),
     ]);
+    clearTimeout(timer);
   }
 }
 
@@ -661,15 +702,28 @@ export async function waitAnimationFrames(count = 2): Promise<void> {
   }
 }
 
+// Only the exporter's paths are safe to resolve ahead of the MOD's own
+// URL resolver. Reject dot segments, query overrides and mixed local metadata.
+export function isStockScene(gltfUrl?: string, metaUrl?: string): boolean {
+  return /^\/assets\/jyx2-3d\/scenes\/(?:[\w-]+\/)*[\w-]+\.glb$/.test(gltfUrl ?? '') &&
+    (!metaUrl || /^\/assets\/jyx2-3d\/scenes\/(?:[\w-]+\/)*[\w-]+\.meta\.json$/.test(metaUrl));
+}
+
 // Start the selected stock map's requests before synchronous WebGL setup.
-// Local workspaces and URL overrides still go through their own resolver.
 export function primeSceneRequests(gltfUrl?: string, metaUrl?: string): boolean {
-  if (!gltfUrl?.startsWith('/assets/jyx2-3d/scenes/') || !gltfUrl.endsWith('.glb')) return false;
+  if (!gltfUrl || !isStockScene(gltfUrl, metaUrl)) return false;
   void fetchGlbBuffer(withBasePath(gltfUrl)).catch(() => {});
-  if (metaUrl?.startsWith('/assets/jyx2-3d/scenes/')) {
-    void fetchResolvedSceneMeta(withBasePath(metaUrl)).catch(() => {});
-  }
+  if (metaUrl) void fetchResolvedSceneMeta(withBasePath(metaUrl)).catch(() => {});
   return true;
+}
+
+export function primeSceneBytes(gltfUrl: string, cancelled: () => boolean): void {
+  const url = withBasePath(gltfUrl);
+  void fetchGlbBuffer(url).then(buffer => {
+    if (cancelled()) return;
+    const path = THREE.LoaderUtils.extractUrlBase(url);
+    return sharedSceneResources.prime(path, readGlbExternalUris(buffer), cancelled);
+  }).catch(() => {});
 }
 
 export async function fetchSceneMeta(metaUrl: string): Promise<Jyx2SceneMeta> {
@@ -1153,6 +1207,7 @@ export function loadCachedTexture(
   opts: {
     isControlMap?: boolean;
     repeat?: boolean;
+    pending?: Set<Promise<void>>;
     onError?: (info: { url: string; resolvedUrl: string; reason: string }) => void;
   } = {}
 ): THREE.Texture {
@@ -1162,6 +1217,8 @@ export function loadCachedTexture(
   const key = `${opts.isControlMap ? 'ctrl' : 'srgb'}:${opts.repeat ? 'r' : 'c'}:${needsAsyncResolve ? `local:${url}` : resolvedUrl}`;
   const cached = texCache.get(key);
   if (cached) {
+    const loading = textureLoads.get(cached);
+    if (loading) trackTexturePromise(loading, opts.pending);
     if (reusableTextureLru.has(key)) {
       reusableTextureLru.delete(key);
       reusableTextureLru.set(key, cached);
@@ -1191,7 +1248,7 @@ export function loadCachedTexture(
   const p = new Promise<void>((resolve) => {
     settle = resolve;
   });
-  trackTexturePromise(p);
+  trackTexturePromise(p, opts.pending);
   const done = () => settle?.();
 
   if (needsAsyncResolve) {
@@ -1199,6 +1256,8 @@ export function loadCachedTexture(
     // a MOD-relative `assets/...` path synchronously; return a configured Texture and populate it async.
     const tex = new THREE.Texture();
     configureTex(tex);
+    textureLoads.set(tex, p);
+    void p.then(() => textureLoads.delete(tex));
     texCache.set(key, tex);
     textureKeys.set(tex, key);
     void (async () => {
@@ -1274,6 +1333,8 @@ export function loadCachedTexture(
     done();
   };
   const tex = textureLoader.load(resolvedUrl, done, undefined, onError);
+  textureLoads.set(tex, p);
+  void p.then(() => textureLoads.delete(tex));
   if (tex.image) {
     done();
   }

@@ -4,7 +4,7 @@ import { isLocalModAssetPath } from '../../assets/assetResolver';
 import { withBasePath } from '../../platform/basePath';
 import { registerPrefabIndices, resolveAssetUrl } from '../core/AssetCache';
 import { terrainGrid } from './TerrainGrid';
-import { packWorldTerrain } from './WorldHeightField';
+import { packWorldTerrain, unpackWorldTerrain, type WorldTerrainBuffers } from './WorldHeightField';
 
 async function fetchTerrainBin(url: string): Promise<Uint16Array | null> {
   try {
@@ -23,7 +23,7 @@ async function fetchTerrainBin(url: string): Promise<Uint16Array | null> {
 
 // Load in parallel with the GLB. Old asset packs and custom MODs need no
 // companion file. Keep only the compressed response in the browser cache.
-export async function loadWorldTerrain(glbUrl: string): Promise<Uint16Array | null> {
+async function loadTerrainBin(glbUrl: string): Promise<Uint16Array | null> {
   if (isLocalModAssetPath(glbUrl) && /\.glb$/i.test(glbUrl)) {
     const companion = glbUrl.replace(/\.glb$/i, '.terrain-v1.bin');
     const resolved = withBasePath(await resolveAssetUrl(companion));
@@ -38,55 +38,40 @@ export async function loadWorldTerrain(glbUrl: string): Promise<Uint16Array | nu
   return fetchTerrainBin(withBasePath(url));
 }
 
-/** Decode the two longest-edge triangle trees written by scripts/worldTerrain.ts. */
-export function decodeWorldTerrain(data: Uint16Array, width: number): THREE.BufferGeometry | null {
-  const cells = data[0], side = cells + 1;
-  if (data[1] !== width || width <= 0 || cells < 2 || cells > 4096 || (cells & (cells - 1)) ||
-      data.subarray(2, 6).includes(65535) ||
-      data.length < 8 || data.length > 6_000_000 || data.length % 2) return null;
-  const triangles = data.length / 2 - 2;
-  const indices = new Uint32Array(3 * triangles);
-  const positions = new Float32Array((triangles + 2) * 3);
-  const uvs = new Float32Array((triangles + 2) * 2);
-  const vertices = new Map<number, number>();
-  let next = 6, count = 0;
-
-  function vertex(p: number, height: number) {
-    const found = vertices.get(p);
-    if (found !== undefined) return found;
-    const i = vertices.size;
-    vertices.set(p, i);
-    const u = (p % side) / cells, v = Math.floor(p / side) / cells;
-    positions[i * 3] = -u * width;
-    positions[i * 3 + 1] = height * 0.001;
-    positions[i * 3 + 2] = v * width;
-    uvs[i * 2] = u;
-    uvs[i * 2 + 1] = 1 - v;
-    return i;
-  }
-  function read(a: number, b: number, c: number, ia: number, ib: number, ic: number): boolean {
-    if (next >= data.length) return false;
-    const h = data[next++];
-    if (h === 65535) {
-      indices[count++] = ia;
-      indices[count++] = ib;
-      indices[count++] = ic;
-      return true;
+/** Decode the packed tree concurrently with GLTFLoader. Keep the packed input
+ * until completion so a blocked or unavailable worker can fall back locally. */
+export async function loadWorldTerrain(glbUrl: string): Promise<WorldTerrainBuffers | null> {
+  const data = await loadTerrainBin(glbUrl);
+  if (!data || (data[1] !== 256 && data[1] !== 480)) return null;
+  if (data.length > 100_000 && typeof Worker !== 'undefined') {
+    let worker: Worker | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const decoder = worker = new Worker(new URL('./worldTerrain.worker.ts', import.meta.url), { type: 'module' });
+      return await new Promise<WorldTerrainBuffers | null>((resolve, reject) => {
+        decoder.onmessage = event => resolve(event.data);
+        decoder.onerror = event => { event.preventDefault(); reject(event.error); };
+        decoder.onmessageerror = reject;
+        timeout = setTimeout(reject, 3000);
+        decoder.postMessage(data);
+      });
+    } catch {
+      // WebViews may disallow module workers. Use the identical decoder below.
+    } finally {
+      clearTimeout(timeout);
+      worker?.terminate();
     }
-    if (Math.abs(a - c) === 1 || Math.abs(a - c) === side) return false;
-    const m = (a + b) / 2, im = vertex(m, h);
-    return read(c, a, m, ic, ia, im) && read(b, c, m, ib, ic, im);
   }
-  const last = side * side - 1;
-  const tl = vertex(0, data[2]), tr = vertex(cells, data[3]);
-  const bl = vertex(last - cells, data[4]), br = vertex(last, data[5]);
-  if (!read(last, 0, cells, br, tl, tr) || !read(0, last, last - cells, tl, br, bl) ||
-      next !== data.length || count !== indices.length) return null;
+  return unpackWorldTerrain(data, data[1]);
+}
 
+export function decodeWorldTerrain(data: Uint16Array | WorldTerrainBuffers, width: number): THREE.BufferGeometry | null {
+  const buffers = data instanceof Uint16Array ? unpackWorldTerrain(data, width) : data;
+  if (!buffers || buffers.width !== width) return null;
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions.slice(0, vertices.size * 3), 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs.slice(0, vertices.size * 2), 2));
-  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.setAttribute('position', new THREE.BufferAttribute(buffers.positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(buffers.uvs, 2));
+  geometry.setIndex(new THREE.BufferAttribute(buffers.indices, 1));
   return geometry;
 }
 
@@ -134,7 +119,7 @@ function recoverLedges(
 }
 
 export function detailedWorldTerrain(
-  terrain: THREE.Mesh, data: Uint16Array | null, places: THREE.Object3D,
+  terrain: THREE.Mesh, data: Uint16Array | WorldTerrainBuffers | null, places: THREE.Object3D,
   protectedSet: Set<THREE.Object3D>, portals: readonly { x: number; z: number }[],
 ) {
   if (!terrain.userData.jyx2Terrain || !terrain.geometry.index || terrain.geometry.groups.length ||
@@ -160,11 +145,30 @@ interface Region {
 // grid is in scanline order. Both support consecutive ranges of indices.
 function terrainRegions(pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, index: THREE.BufferAttribute) {
   const point = new THREE.Vector3();
+  // Decoded world meshes have a tightly packed Float32 position buffer.
+  // Imported grids may instead be quantised or interleaved.
+  const xyz = pos instanceof THREE.BufferAttribute && pos.itemSize === 3 &&
+    pos.array instanceof Float32Array && !pos.normalized && !index.normalized && index.itemSize === 1
+    ? pos.array : undefined;
   function build(start: number, count: number): Region {
     const bounds = new THREE.Box3();
     if (count <= 3 * 128) {
-      for (let i = start; i < start + count; i++) {
-        bounds.expandByPoint(point.fromBufferAttribute(pos, index.getX(i)));
+      if (xyz) {
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        const indices = index.array;
+        for (let i = start; i < start + count; i++) {
+          const offset = indices[i] * 3;
+          const x = xyz[offset], y = xyz[offset + 1], z = xyz[offset + 2];
+          minX = Math.min(minX, x); minY = Math.min(minY, y); minZ = Math.min(minZ, z);
+          maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
+        }
+        bounds.min.set(minX, minY, minZ);
+        bounds.max.set(maxX, maxY, maxZ);
+      } else {
+        for (let i = start; i < start + count; i++) {
+          bounds.expandByPoint(point.fromBufferAttribute(pos, index.getX(i)));
+        }
       }
       return { bounds, start, count };
     }
@@ -251,6 +255,43 @@ function groupGridCells(source: THREE.BufferAttribute, vertices: number) {
 
 export type TakeTerrainPatch = (area: THREE.Sphere) => number[];
 
+// Cave entrances reshape the decoded surface before tiling. Accumulate
+// area-weighted normals in the same order and precision as BufferGeometry,
+// using the known packed layout instead of millions of attribute calls.
+function updateReliefNormals(geometry: THREE.BufferGeometry) {
+  const pos = geometry.getAttribute('position');
+  const indices = geometry.index?.array;
+  if (!(pos instanceof THREE.BufferAttribute) || !(pos.array instanceof Float32Array) ||
+      pos.itemSize !== 3 || pos.normalized || !(indices instanceof Uint32Array) || geometry.hasAttribute('normal')) {
+    geometry.computeVertexNormals();
+    return;
+  }
+  const xyz = pos.array;
+  const normals = new Float32Array(xyz.length);
+  const add = (i: number, x: number, y: number, z: number) => {
+    normals[i] += x;
+    normals[i + 1] += y;
+    normals[i + 2] += z;
+  };
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+    const x = xyz[c] - xyz[b], y = xyz[c + 1] - xyz[b + 1], z = xyz[c + 2] - xyz[b + 2];
+    const u = xyz[a] - xyz[b], v = xyz[a + 1] - xyz[b + 1], w = xyz[a + 2] - xyz[b + 2];
+    const nx = y * w - z * v, ny = z * u - x * w, nz = x * v - y * u;
+    add(a, nx, ny, nz);
+    add(b, nx, ny, nz);
+    add(c, nx, ny, nz);
+  }
+  for (let i = 0; i < normals.length; i += 3) {
+    const x = normals[i], y = normals[i + 1], z = normals[i + 2];
+    const scale = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    normals[i] *= scale;
+    normals[i + 1] *= scale;
+    normals[i + 2] *= scale;
+  }
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+}
+
 /**
  * Keep a single terrain draw. Only update its visible index ranges when
  * crossing region boundaries. Picking always uses the complete CPU surface,
@@ -265,7 +306,7 @@ export function tileWorldTerrain(
       (!detailed && (!terrain.userData.jyx2Terrain || !terrainGrid(terrain)))) return;
   if (detailed) {
     terrain.userData.isWorldRelief = true;
-    detailed.computeVertexNormals();
+    updateReliefNormals(detailed);
     if (!terrain.geometry.userData._sharedCachedAsset) terrain.geometry.dispose();
     terrain.geometry = detailed;
   }

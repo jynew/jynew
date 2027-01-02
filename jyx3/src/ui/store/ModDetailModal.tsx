@@ -403,7 +403,7 @@ export const ModDetailModal: React.FC<ModDetailModalProps> = ({
             <h2>{entry.name}</h2>
             <small title={`${t(item.sourceName)} · ${formatBytes(entry.packageSizeBytes)}`}>
               {entry.author} · {t(MOD_CATEGORY_LABELS[entry.category])}
-              {/^\d/.test(entry.version) ? ` · v${entry.version}` : ''}
+              {/^[vV]?\d/.test(entry.version) ? ` · v${entry.version.replace(/^[vV]/, '')}` : ''}
               {ws && wsBadge ? ` · ${wsBadge.label}` : ''}
             </small>
           </div>

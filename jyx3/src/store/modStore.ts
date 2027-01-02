@@ -26,6 +26,8 @@ import {
   type SteamWorkshopStatus,
 } from '../core/store/steamWorkshop';
 import {
+  clearAssetBlobUrlCache,
+  clearStoreEntryCoverCacheForMod,
   listDefaultWorkspaceProjects,
   loadPersistedWorkspaceState,
   pickLocalSourceDirectory,
@@ -35,6 +37,10 @@ import {
   scanLocalDirectorySource,
   unhideLocalProjectPathOrDescendants,
 } from '../platform/localWorkspace';
+import {
+  invalidateRegisteredAssetCaches,
+  notifyRuntimeAssetContextChanged,
+} from '../assets/assetResolver';
 import {
   downloadSteamWorkshopItem,
   getSavedCustomSteamWorkshopDir,
@@ -792,6 +798,13 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       if (scan.status === 'needs-permission' && !scan.handleMissing) {
         armLocalDirRegrantOnGesture(get);
       }
+      clearAssetBlobUrlCache();
+      invalidateRegisteredAssetCaches();
+      for (const m of scan.mods) {
+        clearStoreEntryCoverCacheForMod(m.id);
+        get().invalidateModCache(m.id);
+      }
+      notifyRuntimeAssetContextChanged();
       return;
     }
 
@@ -1364,6 +1377,15 @@ export const useModStore = create<ModStoreState>((set, get) => ({
       }
       return { sources: next };
     });
+    if (scan.ok) {
+      clearAssetBlobUrlCache();
+      invalidateRegisteredAssetCaches();
+      for (const m of scan.mods) {
+        clearStoreEntryCoverCacheForMod(m.id);
+        get().invalidateModCache(m.id);
+      }
+      notifyRuntimeAssetContextChanged();
+    }
     return scan.ok ? { ok: true } : { ok: false, error: scan.error };
   },
 

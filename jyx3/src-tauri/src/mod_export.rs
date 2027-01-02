@@ -2195,7 +2195,8 @@ where
                     return Ok(());
                 }
                 if rel.to_ascii_lowercase().starts_with("assets/") {
-                    let Some(norm) = sanitize_archive_entry_path(rel).filter(|p| is_safe_asset_rel_path(p)) else {
+                    let norm_rel = format!("assets/{}", &rel[7..]);
+                    let Some(norm) = sanitize_archive_entry_path(&norm_rel).filter(|p| is_safe_asset_rel_path(p)) else {
                         rejected.push(rel.to_string());
                         return Ok(());
                     };
@@ -2218,7 +2219,8 @@ where
             }
             ArchiveModLayout::ProjectDir { .. } => {
                 if rel.to_ascii_lowercase().starts_with("assets/") {
-                    let Some(norm) = sanitize_archive_entry_path(rel).filter(|p| is_safe_asset_rel_path(p)) else {
+                    let norm_rel = format!("assets/{}", &rel[7..]);
+                    let Some(norm) = sanitize_archive_entry_path(&norm_rel).filter(|p| is_safe_asset_rel_path(p)) else {
                         rejected.push(rel.to_string());
                         return Ok(());
                     };
@@ -2246,7 +2248,15 @@ where
                     if buf.len() > MAX_ARCHIVE_PROJECT_TEXT_BYTES {
                         rejected.push(rel.to_string());
                     } else {
-                        project_files.insert(rel.to_string(), decode_archive_text(&buf));
+                        let lower_rel = rel.to_ascii_lowercase();
+                        let key = if lower_rel == "mod.manifest.json" {
+                            "mod.manifest.json".to_string()
+                        } else if lower_rel == ".jyx3-project.json" {
+                            ".jyx3-project.json".to_string()
+                        } else {
+                            rel.to_string()
+                        };
+                        project_files.insert(key, decode_archive_text(&buf));
                     }
                 }
             }
@@ -3439,6 +3449,47 @@ mod tests {
         println!(
             "Xiaoxiami stream round-trip OK: {} assets, {} raw bytes, {} JSON bytes",
             imp_count, imp_bytes, file_len
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn normalizes_uppercase_assets_and_manifest_in_zip_archive() {
+        use std::io::Write;
+        let tmp = std::env::temp_dir().join(format!(
+            "jyx3_zip_case_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let zip_path = tmp.join("case_mod.zip");
+        {
+            let f = File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("MyMod/Mod.Manifest.json", opts).unwrap();
+            zw.write_all(
+                r#"{"meta":{"id":"case_mod_1","name":"大小写测试","version":"1.0.0","author":"Tester"}}"#
+                    .as_bytes(),
+            )
+            .unwrap();
+            zw.start_file("MyMod/Assets/portraits/hero.png", opts).unwrap();
+            zw.write_all(b"PNGDATA").unwrap();
+            zw.finish().unwrap();
+        }
+        let staging = tmp.join("staging");
+        let (base_json, count, _bytes, rejected) =
+            stream_import_archive_mod_impl(&zip_path, "zip", &staging, |_, _, _| {}).unwrap();
+        assert!(rejected.is_empty(), "rejected: {:?}", rejected);
+        assert_eq!(count, 1);
+        assert!(staging.join("assets").join("portraits").join("hero.png").is_file());
+        let env_val: serde_json::Value = serde_json::from_str(&base_json).unwrap();
+        assert!(
+            env_val["files"]["mod.manifest.json"].is_string(),
+            "expected lowercase mod.manifest.json key in {}",
+            base_json
         );
         let _ = fs::remove_dir_all(&tmp);
     }

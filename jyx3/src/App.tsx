@@ -17,7 +17,11 @@ import { ModStoreHub } from './ui/store/ModStoreHub';
 import { useT } from './ui/common/useI18n';
 import { SoftwareCursorOverlay } from './ui/common/SoftwareCursorOverlay';
 import { ChunkErrorBoundary, importWithRetry, lazyWithRetry } from './platform/lazyWithRetry';
-import { isLocalModAssetPath, resolveModAssetUrlAsync } from './assets/assetResolver';
+import {
+  isLocalModAssetPath,
+  resolveModAssetUrlAsync,
+  useRuntimeAssetVersion,
+} from './assets/assetResolver';
 import { withBasePath } from './platform/basePath';
 
 const LazyEditorShell = lazyWithRetry(() => import('./ui/editor/EditorShell'));
@@ -207,6 +211,7 @@ export const App: React.FC = () => {
   const activeUiFontUrl =
     appMode === 'title' || appMode === 'playing' ? activeMod?.meta?.uiFontUrl?.trim() || '' : '';
   const activeModId = activeMod?.meta?.id || '';
+  const runtimeAssetVersion = useRuntimeAssetVersion();
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const rootStyle = document.documentElement.style;
@@ -256,7 +261,7 @@ export const App: React.FC = () => {
         }
       }
     };
-  }, [activeUiFontUrl, activeModId]);
+  }, [activeUiFontUrl, activeModId, runtimeAssetVersion]);
 
   if (!routeHydrated && initialRoute.mode !== 'store') {
     if (initialRoute.mode === 'editor') {

@@ -22,6 +22,7 @@ import {
 } from '../../core/editor/dockLayout';
 import type { BattleGridConfig, SceneDef } from '../../core/schema/modSchema';
 import { fetchSceneMeta } from '../../engine/core/AssetCache';
+import { isLocalModAssetPath, useRuntimeAssetVersion } from '../../assets/assetResolver';
 import { SceneRenderer } from '../../engine/SceneRenderer';
 import { setActiveModAssetContext } from '../../platform/localWorkspace';
 import { useEditorStore, type GridPaintTool } from '../../store/editorStore';
@@ -118,6 +119,7 @@ function makeDefault6v6Spawns(grid: BattleGridConfig): BattleGridConfig['cells']
 
 export const BattlefieldEditorPanel: React.FC = () => {
   useLocale();
+  const assetVersion = useRuntimeAssetVersion();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
   const lastLoadedVisualKeyRef = useRef<string | null>(null);
@@ -234,7 +236,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [effectiveArenaMetaUrl, effectiveMode, activeBattle?.id]);
+  }, [effectiveArenaMetaUrl, effectiveMode, activeBattle?.id, assetVersion]);
 
   // Determine the effective grid displayed in 3D (matches runtime priority in battleEngine.ts)
   const gridSourceKind: 'battle-custom' | 'scene-custom' | 'meta-preview' | 'scene-default' =
@@ -381,6 +383,10 @@ export const BattlefieldEditorPanel: React.FC = () => {
       previewSceneDef.id,
       previewSceneDef.sceneGltfUrl ?? '',
       previewSceneDef.sceneMetaUrl ?? '',
+      isLocalModAssetPath(previewSceneDef.sceneGltfUrl) ||
+      isLocalModAssetPath(previewSceneDef.sceneMetaUrl)
+        ? assetVersion
+        : 0,
       previewSceneDef.theme,
       JSON.stringify(previewSceneDef.atmosphere),
       previewSceneDef.groundSize,
@@ -399,7 +405,7 @@ export const BattlefieldEditorPanel: React.FC = () => {
     }
     renderer.setEditorPaintActive(paintTool !== 'off');
     renderer.rebuildEditorGrid(effectiveGrid);
-  }, [previewSceneDef, activeProject, mod.meta.id, mod.characters, mod.protagonistId]);
+  }, [previewSceneDef, activeProject, mod.meta.id, mod.characters, mod.protagonistId, assetVersion]);
 
   // Keep 3D grid geometry and brush mode in sync live
   useEffect(() => {

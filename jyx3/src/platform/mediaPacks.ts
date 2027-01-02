@@ -10,7 +10,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { openLazyZipBlob, readZipArchive, type LazyZipArchive } from '../core/editor/zipArchive';
 import type { ModMediaPackDecl } from '../core/schema/modSchema';
-import { notifyRuntimeAssetContextChanged } from '../assets/assetResolver';
+import {
+  invalidateRegisteredAssetCaches,
+  notifyRuntimeAssetContextChanged,
+} from '../assets/assetResolver';
 import { isTauriRuntime } from './storage';
 import { t as tr } from '../core/i18n';
 
@@ -399,6 +402,7 @@ export async function storeMediaPackEntriesInWebDb(
 
   const db = await openPackDb();
   if (!db) {
+    setActiveMediaPackModId(safeMod);
     memoryPacksFallback.set(packKey, { ...info, key: packKey, modId: safeMod });
     for (const f of filtered) {
       const copy = new Uint8Array(f.bytes.byteLength);
@@ -412,6 +416,7 @@ export async function storeMediaPackEntriesInWebDb(
         data: copy.buffer,
       });
     }
+    invalidateRegisteredAssetCaches();
     notifyRuntimeAssetContextChanged();
     return { ok: true, info };
   }
@@ -435,6 +440,8 @@ export async function storeMediaPackEntriesInWebDb(
     tx.onerror = () => reject(tx.error ?? new Error('IDB write failed'));
   });
 
+  setActiveMediaPackModId(safeMod);
+  invalidateRegisteredAssetCaches();
   notifyRuntimeAssetContextChanged();
   return { ok: true, info };
 }
@@ -538,6 +545,7 @@ export async function syncAutoMediaPacksForMod(
   opts: SyncAutoMediaPacksOptions = {}
 ): Promise<ModMediaPackInfo[]> {
   const safeMod = sanitizeId(modId);
+  setActiveMediaPackModId(safeMod);
   const searchDirs = (opts.searchDirs ?? []).filter((d) => d && d.trim().length > 0);
   const decls = opts.decls ?? [];
 
@@ -547,6 +555,7 @@ export async function syncAutoMediaPacksForMod(
       searchDirs,
       decls: decls.length > 0 ? decls : null,
     });
+    invalidateRegisteredAssetCaches();
     notifyRuntimeAssetContextChanged();
     return merged;
   }
@@ -634,6 +643,7 @@ export async function syncAutoMediaPacksForMod(
       autoMountedWebPacks.set(safeMod, discovered);
     }
   }
+  invalidateRegisteredAssetCaches();
   notifyRuntimeAssetContextChanged();
   const imported = await idbListPacks(safeMod);
   return mergeWebPackInfos(safeMod, imported);
@@ -703,6 +713,7 @@ export async function importModMediaPack(
   packId: string,
   opts: { mode?: 'zip' | 'folder'; label?: string } = {}
 ): Promise<ModMediaPackImportResult> {
+  setActiveMediaPackModId(modId);
   const mode = opts.mode ?? 'zip';
   if (isTauriRuntime()) {
     const cmd = mode === 'folder' ? 'media_pack_import_folder' : 'media_pack_import_zip';
@@ -711,7 +722,10 @@ export async function importModMediaPack(
       packId,
       label: opts.label ?? null,
     });
-    if (res.ok) notifyRuntimeAssetContextChanged();
+    if (res.ok) {
+      invalidateRegisteredAssetCaches();
+      notifyRuntimeAssetContextChanged();
+    }
     return res;
   }
 
@@ -748,11 +762,17 @@ export async function importModMediaPack(
 export async function removeModMediaPack(modId: string, packId: string): Promise<boolean> {
   if (isTauriRuntime()) {
     const removed = await invoke<boolean>('media_pack_remove', { modId, packId });
-    if (removed) notifyRuntimeAssetContextChanged();
+    if (removed) {
+      invalidateRegisteredAssetCaches();
+      notifyRuntimeAssetContextChanged();
+    }
     return removed;
   }
   const removed = await idbRemovePack(modId, packId);
-  if (removed) notifyRuntimeAssetContextChanged();
+  if (removed) {
+    invalidateRegisteredAssetCaches();
+    notifyRuntimeAssetContextChanged();
+  }
   return removed;
 }
 

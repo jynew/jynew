@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import {
   isLocalModAssetPath,
-  useResolvedAssetUrl,
+  useResolvedAsset,
   useRuntimeAssetVersion,
 } from '../../assets/assetResolver';
 import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
@@ -1869,7 +1869,7 @@ export const ImageAssetField: React.FC<{
   const [builtin, setBuiltin] = useState<BuiltinAssetsManifest | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const resolvedAsync = useResolvedAssetUrl(value);
+  const { url: resolvedAsync, pending: resolvedPending } = useResolvedAsset(value);
 
   useEffect(() => {
     if (!galleryOpen || builtin) return;
@@ -1877,6 +1877,8 @@ export const ImageAssetField: React.FC<{
   }, [galleryOpen, builtin]);
 
   const previewSrc = useMemo(() => {
+    if (!value) return '';
+    if (resolvedPending && isLocalModAssetPath(value)) return '';
     if (category === 'portrait') {
       if (resolvedAsync && resolvedAsync !== value) return resolvedAsync;
       return getPortraitUrl(value, fallbackName, headPrefix);
@@ -1886,7 +1888,7 @@ export const ImageAssetField: React.FC<{
       return getItemIconUrl(value);
     }
     return resolvedAsync || resolveImageAssetUrl(value);
-  }, [category, value, resolvedAsync, fallbackName, headPrefix]);
+  }, [category, value, resolvedAsync, resolvedPending, fallbackName, headPrefix]);
 
   const importedOfCategory = useMemo(
     () =>
@@ -2105,12 +2107,7 @@ export const ImageAssetField: React.FC<{
                         : 'border-stone-800 bg-stone-950 hover:border-stone-600'
                     }`}
                   >
-                    <img
-                      src={it.src}
-                      alt={it.label}
-                      loading="lazy"
-                      className="h-14 w-14 rounded object-contain"
-                    />
+                    <GalleryThumbImg src={it.src} id={it.id} label={it.label} />
                     <span className="w-full truncate text-[10px] text-stone-300">{it.label}</span>
                   </button>
                 );
@@ -2126,6 +2123,31 @@ export const ImageAssetField: React.FC<{
 // ============================================================================
 // 5. Audio Asset Field (BGM / SFX Upload + Built-in Picker + Audition)
 // ============================================================================
+
+const GalleryThumbImg: React.FC<{ id: string; src: string; label: string }> = ({
+  id,
+  src,
+  label,
+}) => {
+  const isLocal = isLocalModAssetPath(id);
+  const { url, pending } = useResolvedAsset(isLocal ? id : '');
+  const finalSrc = isLocal ? (pending ? '' : url) : src;
+  if (!finalSrc) {
+    return (
+      <div className="flex h-14 w-14 items-center justify-center rounded bg-stone-900 text-stone-600">
+        <ImageIcon className="h-4 w-4" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={finalSrc}
+      alt={label}
+      loading="lazy"
+      className="h-14 w-14 rounded object-contain"
+    />
+  );
+};
 
 export const AudioAssetField: React.FC<{
   label: string;

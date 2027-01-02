@@ -167,7 +167,7 @@ function decodeUnityPathSegment(raw: string): string {
  * plausible candidates. Same results as scanning every path, but O(candidates) per query instead of
  * O(paths) — scenes with ~2000 dynamic markers × ~3000 nodes spent seconds in the full scan.
  */
-export function createGlbPathMatcher(actualPaths: Iterable<string>): (queryPath: string) => string[] {
+export function createGlbPathMatcher(actualPaths: Iterable<string>, includeSuffixedSiblings = false): (queryPath: string) => string[] {
   const byLast = new Map<string, string[]>();
   const order = new Map<string, number>();
   const add = (key: string, path: string) => {
@@ -199,7 +199,7 @@ export function createGlbPathMatcher(actualPaths: Iterable<string>): (queryPath:
       }
     }
     // Prefer exact matches so an independent `foo_1` node is never pulled in alongside `foo`.
-    const out = exact.length > 0 ? exact : fuzzy;
+    const out = includeSuffixedSiblings ? exact.concat(fuzzy) : exact.length > 0 ? exact : fuzzy;
     // Keep the caller's iteration order (first match wins in some callers).
     return out.sort((a, b) => order.get(a)! - order.get(b)!);
   };

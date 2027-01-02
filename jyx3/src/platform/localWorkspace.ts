@@ -28,6 +28,8 @@ import {
   setRegisteredModAssetUrlResolver,
   setRuntimeAssetResolvers,
 } from '../assets/assetResolver';
+import { bumpMaterialProfileRevision } from '../assets/modelProfiles';
+import { setActiveMediaPackModId } from './mediaPacks';
 import { resolveImageAssetUrl } from '../assets/jyx2Assets';
 import { validateMod } from '../core/mod/validateMod';
 import {
@@ -1651,7 +1653,8 @@ export async function openLocalProjectFromPath(
         totalBytes: number;
       }>('load_portable_mod_from_path', { filePath: clean });
       if (loaded.assetCount > 0) {
-        invalidateTauriStagedAssetsCache(loaded.modId);
+        tauriStagedAssetCheckInflight.delete(loaded.modId);
+        tauriStagedAssetModCache.set(loaded.modId, true);
       }
       // Support multi-file archive envelopes (`__jyx3ProjectFiles`) returned by ZIP/7z packages (#row355).
       let archiveEnvelope: {
@@ -1659,7 +1662,8 @@ export async function openLocalProjectFromPath(
         files?: Record<string, string>;
         assetPaths?: string[];
       } | null = null;
-      if (/\.(zip|7z)$/i.test(clean)) {
+      const isArchive = /\.(zip|7z)$/i.test(clean);
+      if (isArchive && loaded.baseJson.slice(0, 256).includes('"__jyx3ProjectFiles"')) {
         try {
           const parsedEnv = JSON.parse(loaded.baseJson);
           if (parsedEnv && parsedEnv.__jyx3ProjectFiles === true && parsedEnv.files) {
@@ -1671,14 +1675,17 @@ export async function openLocalProjectFromPath(
       }
       if (archiveEnvelope?.files) {
         files = archiveEnvelope.files;
-        format = 'directory';
+        format = 'single-file';
         resolvedPath = clean;
         discoveredAssets = (archiveEnvelope.assetPaths ?? []).map((p) => ({
           path: p,
           sizeBytes: 0,
         }));
       } else {
-        const fileName = clean.split(/[\\/]/).pop() || 'mod.jyx3mod.json';
+        const rawName = clean.split(/[\\/]/).pop() || 'mod.jyx3mod.json';
+        const fileName = /\.json$/i.test(rawName)
+          ? rawName
+          : `${rawName.replace(/\.(zip|7z)$/i, '') || 'mod'}.jyx3mod.json`;
         files = { [fileName]: loaded.baseJson };
         format = 'single-file';
         resolvedPath = clean;
@@ -2140,6 +2147,7 @@ export async function readModPackageFromLocalEntry(
   if (entry.projectPath) {
     const res = await openLocalProjectFromPath(entry.projectPath, {
       forPlay: opts.forPlay,
+      recordRecent: !entry.steamWorkshop && entry.writable !== false,
     });
     if (!res.ok || !res.mod || !res.binding) {
       throw new Error(res.error || t('无法读取本地工程: {projectPath}', { projectPath: entry.projectPath }));
@@ -2636,6 +2644,26 @@ export function buildStoreItemBinding(
   return undefined;
 }
 
+export function evictAssetBlobUrl(relPath: string): void {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const suffix = `::${norm}`;
+  for (const [key, blobUrl] of Array.from(activeBlobUrlCache.entries())) {
+    if (key.endsWith(suffix) || key.toLowerCase().endsWith('.gltf')) {
+      try {
+        URL.revokeObjectURL(blobUrl);
+      } catch {
+        // ignore
+      }
+      activeBlobUrlCache.delete(key);
+    }
+  }
+  for (const key of Array.from(pendingBlobUrlLoads.keys())) {
+    if (key.endsWith(suffix) || key.toLowerCase().endsWith('.gltf')) {
+      pendingBlobUrlLoads.delete(key);
+    }
+  }
+}
+
 export function clearAssetBlobUrlCache(): void {
   for (const blobUrl of activeBlobUrlCache.values()) {
     try {
@@ -2646,6 +2674,14 @@ export function clearAssetBlobUrlCache(): void {
   }
   activeBlobUrlCache.clear();
   pendingBlobUrlLoads.clear();
+}
+
+export function notifyModAssetsReplaced(modId: string): void {
+  clearAssetBlobUrlCache();
+  clearStoreEntryCoverCacheForMod(modId);
+  invalidateRegisteredAssetCaches();
+  bumpMaterialProfileRevision();
+  notifyRuntimeAssetContextChanged();
 }
 
 export function resolveLocalProjectAssetUrlSync(
@@ -2701,16 +2737,17 @@ export function setActiveModAssetContext(
     activeAssetContext.binding?.backend === 'disk-path'
       ? activeAssetContext.binding.projectPath
       : activeAssetContext.binding?.backend === 'fs-handle'
-        ? activeAssetContext.binding.handleKey
+        ? `${activeAssetContext.binding.handleKey}::${activeAssetContext.binding.relativePath ?? ''}`
         : ''
   }`;
   const nextKey = `${modId}::${binding?.backend ?? ''}::${
     binding?.backend === 'disk-path'
       ? binding.projectPath
       : binding?.backend === 'fs-handle'
-        ? binding.handleKey
+        ? `${binding.handleKey}::${binding.relativePath ?? ''}`
         : ''
   }`;
+  setActiveMediaPackModId(modId);
   if (prevKey !== nextKey) {
     clearAssetBlobUrlCache();
     invalidateRegisteredAssetCaches();
@@ -3203,8 +3240,7 @@ export async function importExternalModelFiles(
       const mimeType = file.type || guessAssetMimeType(relPath);
       await writeBinaryAssetToTarget(binding, modId, relPath, buffer, mimeType);
       invalidateRegisteredAssetCaches(relPath);
-      // (thumbnail cache invalidated via invalidateRegisteredAssetCaches);
-      clearAssetBlobUrlCache();
+      evictAssetBlobUrl(relPath);
 
       const fmt = inferModelFormatFromPath(relPath);
       if (fmt) {
@@ -3223,6 +3259,7 @@ export async function importExternalModelFiles(
     }
 
     setActiveModAssetContext(binding, modId);
+    notifyRuntimeAssetContextChanged();
     return {
       ok: true,
       entries,
@@ -3308,8 +3345,7 @@ export async function importModAssetFiles(
       const mimeType = file.type || guessAssetMimeType(relPath);
       await writeBinaryAssetToTarget(binding, modId, relPath, buffer, mimeType);
       invalidateRegisteredAssetCaches(relPath);
-      // (thumbnail cache invalidated via invalidateRegisteredAssetCaches);
-      clearAssetBlobUrlCache();
+      evictAssetBlobUrl(relPath);
       // Pre-warm blob URL for non-disk backends so <img>/<audio> render synchronously right away
       await resolveLocalProjectAssetUrl(binding, modId, relPath);
 
@@ -3326,6 +3362,12 @@ export async function importModAssetFiles(
       });
     }
     setActiveModAssetContext(binding, modId);
+    if (category === 'texture' || category === 'terrain' || category === 'ui' || category === 'portrait' || category === 'icon') {
+      bumpMaterialProfileRevision();
+    }
+    if (category === 'ui') {
+      clearStoreEntryCoverCacheForMod(modId);
+    }
     notifyRuntimeAssetContextChanged();
     return {
       ok: true,
@@ -3353,9 +3395,11 @@ export async function replaceLocalProjectAssetFile(
     const mimeType = file.type || guessAssetMimeType(norm);
     await writeBinaryAssetToTarget(binding, modId, norm, buffer, mimeType);
     invalidateRegisteredAssetCaches(norm);
-    clearAssetBlobUrlCache();
+    evictAssetBlobUrl(norm);
     await resolveLocalProjectAssetUrl(binding, modId, norm);
     setActiveModAssetContext(binding, modId);
+    bumpMaterialProfileRevision();
+    clearStoreEntryCoverCacheForMod(modId);
     notifyRuntimeAssetContextChanged();
     return { ok: true, sizeBytes: file.size };
   } catch (err) {
@@ -3442,8 +3486,7 @@ export async function deleteLocalProjectAsset(
   const deleteDiskFiles = Boolean(opts?.deleteDiskFiles);
   const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
   invalidateRegisteredAssetCaches(norm);
-  // (thumbnail cache invalidated via invalidateRegisteredAssetCaches);
-  clearAssetBlobUrlCache();
+  evictAssetBlobUrl(norm);
   notifyRuntimeAssetContextChanged();
 
   try {

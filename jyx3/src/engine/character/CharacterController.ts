@@ -217,7 +217,12 @@ export class CharacterController {
     sceneDef: SceneDef,
     style: string,
     gltfUrl: string | undefined,
-    opts: { visible: boolean; isCancelled: () => boolean; onModelReady?: (group: THREE.Group) => void }
+    opts: {
+      visible: boolean;
+      isCancelled: () => boolean;
+      onModelReady?: (group: THREE.Group) => void;
+      preparedModel?: AnimatedCharacterHandle;
+    }
   ): Promise<void> {
     this.waypoints = [];
     this.finalGoal = null;
@@ -286,7 +291,8 @@ export class CharacterController {
               }
             }, 1200)
           : null;
-      return loadNativeCharacter(gltfUrl, 0xf59e0b)
+      const model = opts.preparedModel ? Promise.resolve(opts.preparedModel) : loadNativeCharacter(gltfUrl, 0xf59e0b);
+      return model
         .then((handle) => {
           if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
           if (opts.isCancelled()) {

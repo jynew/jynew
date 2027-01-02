@@ -15,6 +15,7 @@ import { withBasePath } from '../../platform/basePath';
 import {
   getRuntimeAssetContextVersion,
   isLocalModAssetPath,
+  registerAssetCacheInvalidator,
   resolveModAssetUrlAsync,
   resolveModAssetUrlSync,
 } from '../../assets/assetResolver';
@@ -173,6 +174,45 @@ async function resolveVfxAssetUrlAsync(url: string): Promise<string> {
 const vfxTexLoader = new THREE.TextureLoader();
 const vfxTexCache = new Map<string, THREE.Texture>();
 const vfxTexReadyCache = new Map<string, Promise<void>>();
+
+registerAssetCacheInvalidator((url) => {
+  if (!url) {
+    for (const tex of vfxTexCache.values()) {
+      try {
+        tex.dispose();
+      } catch {
+        // ignore
+      }
+    }
+    vfxTexCache.clear();
+    vfxTexReadyCache.clear();
+    resolvedLocalVfxUrls.clear();
+    vfxGeoCache.clear();
+    vfxDragonSceneCache.clear();
+    return;
+  }
+  const norm = url.replace(/\\/g, '/').replace(/^\.\//, '');
+  for (const [k, tex] of Array.from(vfxTexCache.entries())) {
+    if (k.includes(norm)) {
+      try {
+        tex.dispose();
+      } catch {
+        // ignore
+      }
+      vfxTexCache.delete(k);
+      vfxTexReadyCache.delete(k);
+    }
+  }
+  for (const k of Array.from(resolvedLocalVfxUrls.keys())) {
+    if (k.includes(norm)) resolvedLocalVfxUrls.delete(k);
+  }
+  for (const k of Array.from(vfxGeoCache.keys())) {
+    if (k.includes(norm)) vfxGeoCache.delete(k);
+  }
+  for (const k of Array.from(vfxDragonSceneCache.keys())) {
+    if (k.includes(norm)) vfxDragonSceneCache.delete(k);
+  }
+});
 let whitePixelTex: THREE.DataTexture | null = null;
 
 function getWhiteTex(): THREE.DataTexture {

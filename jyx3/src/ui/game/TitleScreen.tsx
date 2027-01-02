@@ -9,7 +9,7 @@ import { SaveSheet } from './SaveSheet';
 import { useNewV1Saves, V1ImportSheet } from './V1ImportSheet';
 import { Confirm, Sheet, Meter, Portrait, sampleId } from './Ink';
 import './title.css';
-import { useResolvedAsset } from '../../assets/assetResolver';
+import { useResolvedAsset, useRuntimeAssetVersion } from '../../assets/assetResolver';
 import { audioEngine, resolveModMusicPrefix } from '../../assets/audioEngine';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import {
@@ -87,10 +87,11 @@ export const TitleScreen: React.FC = () => {
   useEffect(() => {
     if (!creatingRole || returnToEditorAfterTest) return;
     let active = true;
+    let release: (() => void) | undefined;
     void import('./GamePlayView').then(({ primeStartingScene }) => {
-      if (active) primeStartingScene();
+      if (active) release = primeStartingScene();
     }).catch(() => {}); // Ordinary entry retries the game module and reports errors.
-    return () => { active = false; };
+    return () => { active = false; release?.(); };
   }, [activeMod, creatingRole, returnToEditorAfterTest]);
 
   const protDef =
@@ -307,6 +308,7 @@ export const TitleScreen: React.FC = () => {
   const logoUrl = logoAsset.pending ? undefined : (logoAsset.url || resolveImageAssetUrl(activeMod.jyx2Meta?.titleLogoUrl));
   const bgUrl = bgAsset.pending ? undefined : (bgAsset.url || resolveImageAssetUrl(activeMod.jyx2Meta?.titleBgUrl));
 
+  const runtimeAssetVersion = useRuntimeAssetVersion();
   const versionBanner: VersionBannerExtension | null = modExtensionRuntime?.hasHook(
     'ui.getVersionBanner'
   )
@@ -327,7 +329,7 @@ export const TitleScreen: React.FC = () => {
           ).filter((b) => b && typeof b.id === 'string' && typeof b.label === 'string')
         : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps -- modStorageRev & saves trigger refresh after V1 import or storage changes
-    [modExtensionRuntime, activeMod.meta, modStorageRev, saves.length]
+    [modExtensionRuntime, activeMod.meta, modStorageRev, saves.length, runtimeAssetVersion]
   );
   const beforeNewGameButtons = modTitleButtons.filter((b) => b.placement === 'beforeNewGame');
   const afterNewGameButtons = modTitleButtons.filter((b) => b.placement !== 'beforeNewGame');

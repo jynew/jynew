@@ -18,6 +18,7 @@ import {
   clearAssetBlobUrlCache,
   guessAssetMimeType,
   invalidateTauriStagedAssetsCache,
+  notifyModAssetsReplaced,
 } from './localWorkspace';
 import {
   detectArchiveFormat,
@@ -627,7 +628,7 @@ async function preparePortableModFromJsonBlob(
         if (stagedPaths.length === 0) return;
         const res = await moveModAssetBlobs(stagingKey, modId, stagedPaths);
         discarded = true;
-        clearAssetBlobUrlCache();
+        notifyModAssetsReplaced(modId);
         if (res.failed.length > 0) {
           throw new Error(`资源写入失败（${res.failed.length} 个文件，可能存储空间不足）`);
         }

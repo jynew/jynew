@@ -213,6 +213,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || !url.href.startsWith(SCOPE)) return;
   if (
+    url.pathname.includes('/__jyx3_fs__/') ||
+    url.searchParams.has('rev') ||
     url.searchParams.has('jyx3-net') ||
     url.searchParams.has('__jyx3_reload') ||
     url.searchParams.has('_jyx3_r') ||

@@ -30,9 +30,10 @@ import {
   type MainHudMinimapSpec,
   type MainHudPartyCard,
 } from '../../core/extensions/coreHookTypes';
-import { useResolvedAsset } from '../../assets/assetResolver';
+import { getRuntimeAssetContextVersion, useResolvedAsset } from '../../assets/assetResolver';
+import type { SceneDef } from '../../core/schema/modSchema';
 import { expNeededForLevel } from '../../core/rpg/roleLogic';
-import { SceneRenderer } from '../../engine/SceneRenderer';
+import { SceneRenderer, type GraphicsQuality, type RendererCallbacks } from '../../engine/SceneRenderer';
 import { invalidateModelAssetCache, primeSceneRequests } from '../../engine/core/AssetCache';
 import { loadJyx2MotionBank } from '../../engine/character/Jyx2MotionBank';
 import { canPreloadScene } from '../../platform/modLoadMode';
@@ -255,17 +256,59 @@ function PlayerCoordinates() {
   return <>{z}, {x}</>;
 }
 
-// This module is already preloaded by the title. Leave WebGL and world creation
-// until the role is confirmed, and share these requests with the normal loader.
-export function primeStartingScene(): void {
-  const { activeMod, activeModOrigin, appMode, returnToEditorAfterTest } = useGameStore.getState();
+let opening: { scene: SceneDef; renderer: SceneRenderer; revision: number } | undefined;
+
+// Browsing the title never creates a renderer. During role creation a desktop
+// can prepare the static map on the same WebGL context the game will use.
+export function primeStartingScene(): (() => void) | undefined {
+  const { activeMod, activeModOrigin, appMode, returnToEditorAfterTest, graphicsQuality, automaticGraphics } = useGameStore.getState();
   if (appMode !== 'title' || returnToEditorAfterTest || !canPreloadScene()) return;
   const scene = activeMod.scenes.find(s => s.id === activeMod.startSceneId);
   if (!scene || scene.variants) return;
   // Direct launches can reach the title before a store binding has been set.
   // Match the gameplay context now so mounting it won't flush the primed map.
   setActiveModAssetContext(activeModOrigin?.binding ?? null, activeMod.meta.id);
-  if (primeSceneRequests(scene.sceneGltfUrl, scene.sceneMetaUrl)) void loadJyx2MotionBank();
+  if (!primeSceneRequests(scene.sceneGltfUrl, scene.sceneMetaUrl)) return;
+  void loadJyx2MotionBank();
+  const revision = getRuntimeAssetContextVersion();
+  // Let the name input paint and receive focus first.
+  let prepared: typeof opening;
+  const timer = window.setTimeout(() => {
+    if (opening || revision !== getRuntimeAssetContextVersion() || useGameStore.getState().appMode !== 'title') return;
+    try {
+      const protagonist = activeMod.characters.find(c => c.id === activeMod.protagonistId);
+      const renderer = SceneRenderer.prepareStart(scene, graphicsQuality, automaticGraphics, protagonist?.gltfUrl);
+      if (renderer) opening = prepared = { scene, renderer, revision };
+    } catch {
+      // The normal mount handles WebGL initialization errors.
+    }
+  }, 180);
+  return () => {
+    window.clearTimeout(timer);
+    const release = () => {
+      if (!prepared || opening !== prepared) return;
+      opening = undefined;
+      prepared.renderer.dispose();
+    };
+    // The title unmounts just before GamePlayView's mount effect.
+    if (useGameStore.getState().appMode === 'playing') window.setTimeout(release, 0);
+    else release();
+  };
+}
+
+function mountRenderer(scene: SceneDef | undefined, el: HTMLElement, callbacks: RendererCallbacks, quality: GraphicsQuality) {
+  const prepared = opening;
+  opening = undefined;
+  if (prepared) {
+    try {
+      if (prepared.scene === scene && prepared.revision === getRuntimeAssetContextVersion() &&
+          prepared.renderer.activateStart(el, callbacks)) return prepared.renderer;
+    } catch {
+      // A detached WebGL context may have been lost during role creation.
+    }
+    prepared.renderer.dispose();
+  }
+  return new SceneRenderer(el, callbacks, quality);
 }
 
 export const GamePlayView: React.FC = () => {
@@ -383,6 +426,7 @@ export const GamePlayView: React.FC = () => {
   const lastClipKeyRef = useRef<number>(0);
   const lastPopupSigRef = useRef<string>('');
   const battlePopupTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const popupSeqRef = useRef(0);
 
   const callbacksRef = useRef({
     updatePlayerPos,
@@ -437,7 +481,8 @@ export const GamePlayView: React.FC = () => {
     void loadJyx2MotionBank();
     let renderer: SceneRenderer;
     try {
-      renderer = new SceneRenderer(
+      renderer = mountRenderer(
+        effectiveScene,
         el,
         {
           onPlayerMove: (pos) => callbacksRef.current.updatePlayerPos(pos),
@@ -757,8 +802,9 @@ export const GamePlayView: React.FC = () => {
     // Passing through a trigger briefly must not start speculative downloads.
     const timer = window.setTimeout(() => {
       const current = useGameStore.getState().runtime;
-      if (current?.sceneId !== currentScene.id || sceneEntryBlock(destination, portal.enterCondition, current)) return;
-      rendererRef.current?.primePortal(destination);
+      if (current?.sceneId !== currentScene.id || (portal.requiredFlag && !current.flags[portal.requiredFlag]) ||
+          sceneEntryBlock(destination, portal.enterCondition, current)) return;
+      rendererRef.current?.primePortal(destination, portal.targetSpawn);
     }, 180);
     return () => window.clearTimeout(timer);
   }, [nearbyPortal, currentScene, activeMod]);
@@ -1098,6 +1144,8 @@ export const GamePlayView: React.FC = () => {
       setReadyBattleKey(null);
       setBattleLoading(false);
       lastLoadedBattleKeyRef.current = null;
+      labelFeed.set([]);
+      setPopups([]);
       renderer.setMode('explore');
       renderer.syncBattle(null);
       if (wasInBattleRef.current && effectiveScene) {
@@ -1257,7 +1305,7 @@ export const GamePlayView: React.FC = () => {
       if (pendingVfx.skillName && pendingVfx.fromCell) {
         const fromCell = pendingVfx.fromCell;
         const skillName = pendingVfx.skillName;
-        const calloutId = `skill_${pendingVfx.key}`;
+        const calloutId = `skill_${pendingVfx.key}#${++popupSeqRef.current}`;
         const nameDelay = pendingVfx.skillNameDelayMs ?? 120;
         const emitCallout = () => {
           const sc = renderer.projectGridCell(fromCell);
@@ -1295,7 +1343,7 @@ export const GamePlayView: React.FC = () => {
             const row = rowsByTarget.get(cell) ?? 0;
             rowsByTarget.set(cell, row + 1);
             projected.push({
-              id: p.id,
+              id: `${p.id}#${++popupSeqRef.current}`,
               x: sc.x + (row % 2) * 10,
               y: Math.max(52, sc.y - row * 26),
               text: p.text,
@@ -1306,9 +1354,10 @@ export const GamePlayView: React.FC = () => {
           }
         }
         if (projected.length > 0) {
+          const batchIds = new Set(projected.map((p) => p.id));
           setPopups((prev) => [...prev, ...projected]);
           schedulePopupTimeout(1180, () => {
-            setPopups((prev) => prev.filter((item) => !projected.some((p) => p.id === item.id)));
+            setPopups((prev) => prev.filter((item) => !batchIds.has(item.id)));
           });
         }
       };
@@ -1382,6 +1431,8 @@ export const GamePlayView: React.FC = () => {
       {/* Poster-first loading curtain, programmatically customizable by MODs via `ui.getLoadingScreen` */}
       <GameLoadingScreen
         visible={showLoadingCurtain}
+        deferPoster={!!(needsSceneCurtain && readySceneKey && !pendingSaveLoadLabel &&
+          effectiveScene && rendererRef.current?.canDeferScenePoster(effectiveScene))}
         mod={activeMod}
         kind={battle ? 'battle' : 'scene'}
         sceneId={battle ? battleSceneForCurtain?.id ?? currentScene.id : currentScene.id}
@@ -1574,34 +1625,38 @@ export const GamePlayView: React.FC = () => {
       {/* Projected 3D Labels (Clean BigMap landmarks + Battle Unit HP Bars) */}
       <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
         <ScreenLabelsLayer feed={labelFeed} hits={tactics.preview?.hits} />
-        {popups.map((p) => (
-          <div
-            key={p.id}
-            style={{
-              left: p.x,
-              top: p.y,
-              color: p.color,
-              fontSize: p.scale ? `${1.5 * p.scale}rem` : undefined,
-              textShadow:
-                '0 2px 3px rgba(0,0,0,0.98), 0 -1px 2px rgba(0,0,0,0.95), -1px 0 2px rgba(0,0,0,0.95), 1px 0 2px rgba(0,0,0,0.95)',
-            }}
-            className={`ink-impact jyx2-font absolute font-bold tracking-wide whitespace-nowrap ${
-              p.tone === 'skill'
-                ? 'rounded border border-[#d8ba7c]/60 bg-black/80 px-3 py-1 text-base text-[#f3d4a6]'
-                : p.tone === 'item'
-                  ? 'text-xl text-[#ffe4a7]'
-                  : p.tone === 'heal'
-                    ? 'text-xl text-[#ffe5a5]'
-                    : p.tone === 'poison'
-                      ? 'text-xl text-[#dec7ef]'
-                      : p.tone === 'mp'
-                        ? 'text-xl text-[#c0d3f2]'
-                        : 'text-2xl text-[#fff8e2]'
-            }`}
-          >
-            {tMod(p.text)}
+        {battle && (
+          <div key={`${battle.battleId}:${battle.sessionId ?? 0}`}>
+            {popups.map((p) => (
+              <div
+                key={p.id}
+                style={{
+                  left: p.x,
+                  top: p.y,
+                  color: p.color,
+                  fontSize: p.scale ? `${1.5 * p.scale}rem` : undefined,
+                  textShadow:
+                    '0 2px 3px rgba(0,0,0,0.98), 0 -1px 2px rgba(0,0,0,0.95), -1px 0 2px rgba(0,0,0,0.95), 1px 0 2px rgba(0,0,0,0.95)',
+                }}
+                className={`ink-impact jyx2-font absolute font-bold tracking-wide whitespace-nowrap ${
+                  p.tone === 'skill'
+                    ? 'rounded border border-[#d8ba7c]/60 bg-black/80 px-3 py-1 text-base text-[#f3d4a6]'
+                    : p.tone === 'item'
+                      ? 'text-xl text-[#ffe4a7]'
+                      : p.tone === 'heal'
+                        ? 'text-xl text-[#ffe5a5]'
+                        : p.tone === 'poison'
+                          ? 'text-xl text-[#dec7ef]'
+                          : p.tone === 'mp'
+                            ? 'text-xl text-[#c0d3f2]'
+                            : 'text-2xl text-[#fff8e2]'
+                }`}
+              >
+                {tMod(p.text)}
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
 
       {sceneBanner && !battle && !showLoadingCurtain && (

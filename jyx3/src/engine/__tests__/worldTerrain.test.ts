@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SceneDefSchema } from '../../core/schema/modSchema';
 import type { Jyx2SceneMeta } from '../core/types';
-import { packWorldTerrain } from '../pipeline/WorldHeightField';
+import { packWorldTerrain, unpackWorldTerrain } from '../pipeline/WorldHeightField';
 import { addWorldLandmarks, revealMapPlayer, worldCaveTarget, worldPlaces } from '../pipeline/WorldLandmarks';
 import { decodeWorldTerrain, detailedWorldTerrain, tileWorldTerrain } from '../pipeline/WorldTerrain';
 import {
@@ -29,6 +29,30 @@ const down = (x: number, z: number) =>
   new THREE.Raycaster(new THREE.Vector3(x, 25, z), new THREE.Vector3(0, -1, 0));
 
 describe('adaptive world surface', () => {
+  it('preserves transferred buffers, bounds and post-edit normals of the full surface', () => {
+    const packed = packWorldTerrain(heights(64), 64, 256);
+    const decoded = unpackWorldTerrain(packed, 256)!;
+    const { positions, uvs, indices } = decoded;
+    const transferred = structuredClone(decoded, { transfer: [positions.buffer, uvs.buffer, indices.buffer] });
+    const geo = decodeWorldTerrain(transferred, 256)!;
+    expect(decodeWorldTerrain(transferred, 480)).toBeNull();
+    expect(geo.getAttribute('position').array).toBe(transferred.positions);
+    expect(geo.getAttribute('uv').array).toBe(transferred.uvs);
+    expect(geo.index!.array).toBe(transferred.indices);
+    const original = decodeWorldTerrain(packed, 256)!;
+    expect(geo.index!.array).toEqual(original.index!.array);
+    // Match a landmark changing the ridge before normals and bounds are built.
+    for (const g of [original, geo]) g.getAttribute('position').setY(5, 9.327);
+    original.computeVertexNormals();
+    original.computeBoundingBox();
+    const terrain = new THREE.Mesh();
+    tileWorldTerrain(terrain, geo);
+    expect(geo.getAttribute('normal').array).toEqual(original.getAttribute('normal').array);
+    expect(geo.boundingBox).toEqual(original.boundingBox);
+    expect(down(-120, 116).intersectObject(terrain)[0].point)
+      .toEqual(down(-120, 116).intersectObject(new THREE.Mesh(original))[0].point);
+  });
+
   it('preserves small ledges, the GLB UV orientation and shared edges across levels of detail', () => {
     const n = 32;
     const h = heights(n);
@@ -141,7 +165,20 @@ function compile(material: THREE.Material) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('world landmarks', () => {
-  it('only shifts a label if its roof lies under the text and has no edited parts', () => {
+  it.each([1, 2])('stops on cancellation at terrain checkpoint %i', async stop => {
+    const scene = SceneDefSchema.parse({ id: '1000', name: '大地图', isWorldMap: true });
+    const meta = { camera: { offset: { x: 0, y: 10, z: 10 } }, portals: [] } as unknown as Jyx2SceneMeta;
+    const terrain = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshLambertMaterial());
+    const detailed = new THREE.PlaneGeometry(10, 10, 4, 4);
+    let stages = 0;
+    const result = await addWorldLandmarks(scene, meta, new THREE.Group(), new THREE.Group(),
+      terrain, new Set(), detailed, async () => ++stages === stop);
+    expect(result).toBeNull();
+    expect(stages).toBe(stop);
+    expect(terrain.geometry === detailed).toBe(stop === 2);
+  });
+
+  it('only shifts a label if its roof lies under the text and has no edited parts', async () => {
     const position = { x: -3, y: 5, z: 9 };
     const scene = SceneDefSchema.parse({
       id: '1000', name: '大地图', isWorldMap: true,
@@ -157,15 +194,15 @@ describe('world landmarks', () => {
     house.position.set(-3, 9, 9);
     place.add(house);
     places.add(place);
-    const height = (protectedSet = new Set<THREE.Object3D>()) =>
-      addWorldLandmarks(scene, meta, places, new THREE.Group(), new THREE.Mesh(), protectedSet).get('p');
-    expect(height()).toBeGreaterThan(9.5);
-    expect(height(new Set([house]))).toBeUndefined();
+    const height = async (protectedSet = new Set<THREE.Object3D>()) =>
+      (await addWorldLandmarks(scene, meta, places, new THREE.Group(), new THREE.Mesh(), protectedSet))?.get('p');
+    expect(await height()).toBeGreaterThan(9.5);
+    expect(await height(new Set([house]))).toBeUndefined();
     house.position.x -= 2.5;
-    expect(height()).toBeUndefined();
+    expect(await height()).toBeUndefined();
   });
 
-  it('rebuilds ledges from the unmodified building footprint if a companion is absent', () => {
+  it('rebuilds ledges from the unmodified building footprint if a companion is absent', async () => {
     const terrain = new THREE.Mesh(new THREE.PlaneGeometry(480, 480, 12, 12));
     const pos = terrain.geometry.getAttribute('position');
     for (let i = 0; i < pos.count; ++i) pos.setXYZ(i, -40 * (i % 13), 5, 40 * Math.floor(i / 13));
@@ -187,7 +224,7 @@ describe('world landmarks', () => {
     edited.position.copy(tree.position);
     trees.add(tree, edited);
     root.add(terrain, places, trees);
-    addWorldLandmarks(SceneDefSchema.parse({ id: '1000', name: '大地图' }), {
+    await addWorldLandmarks(SceneDefSchema.parse({ id: '1000', name: '大地图' }), {
       camera: { offset: { x: 0, y: 10, z: 10 } },
     } as Jyx2SceneMeta, places, root, terrain, new Set([edited]), fallback);
     expect(tree.position.y).toBeCloseTo(5);
@@ -203,7 +240,7 @@ describe('world landmarks', () => {
   it.each([
     ['唐诗山洞', '65', .3], ['闯王山洞', '5', -2], ['神秘山洞', '41', .05],
     ['金蛇山洞', '46', -.3], ['冰蚕山洞', '66', -.1],
-  ] as const)('keeps %s on its own mountain when a second ridge blocks the camera', (name, id, slope) => {
+  ] as const)('keeps %s on its own mountain when a second ridge blocks the camera', async (name, id, slope) => {
     const position = { x: -8, y: 5.5, z: 8 };
     const scene = SceneDefSchema.parse({
       id: '1000', name: '大地图', isWorldMap: true,
@@ -225,7 +262,7 @@ describe('world landmarks', () => {
     const terrain = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial());
     const root = new THREE.Group(), places = new THREE.Group();
     places.name = 'Static';
-    addWorldLandmarks(scene, meta, places, root, terrain, new Set(), geo);
+    await addWorldLandmarks(scene, meta, places, root, terrain, new Set(), geo);
     const center = root.getObjectByName('WorldCave')!.position;
     expect(center.z - position.z).toBeCloseTo(slope, 1);
     expect(Math.abs(center.x - position.x)).toBeLessThan(.65);
@@ -240,7 +277,7 @@ describe('world landmarks', () => {
     expect(worldCaveTarget(firstRidge)).toBeUndefined();
   });
 
-  it('excavates a real recess in the slope, preserving the rim, walking surface and trigger', () => {
+  it('excavates a real recess in the slope, preserving the rim, walking surface and trigger', async () => {
     const position = { x: -8, y: 5.5, z: 8 };
     const scene = SceneDefSchema.parse({
       id: '1000', name: '大地图', isWorldMap: true,
@@ -265,7 +302,7 @@ describe('world landmarks', () => {
     const terrain = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial());
     terrain.material.userData.terrainTiles = [];
     const before = geo.getAttribute('position').array.slice();
-    addWorldLandmarks(scene, meta, places, root, terrain, new Set(), geo);
+    await addWorldLandmarks(scene, meta, places, root, terrain, new Set(), geo);
     const cavity = root.getObjectByName('WorldCave') as THREE.Mesh;
     expect(cavity).toBeInstanceOf(THREE.Mesh);
     const surface = cavity.geometry.getAttribute('position');

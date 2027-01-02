@@ -44,6 +44,12 @@ import type { InventoryEntry, RoleInstance } from '../../schema/saveSchema';
 import { t, tMod } from '../../i18n';
 import { getModRules } from '../../rules/modRules';
 
+let nextPopupSeq = 0;
+function makePopupId(prefix: string, suffix?: string): string {
+  nextPopupSeq += 1;
+  return suffix ? `${prefix}_${Date.now()}_${suffix}_${nextPopupSeq}` : `${prefix}_${Date.now()}_${nextPopupSeq}`;
+}
+
 export interface GridCoord {
   col: number;
   row: number;
@@ -954,12 +960,12 @@ function applyDamageMpDeltas(
   const tDelta = finiteInt(extra.targetMpDelta) ?? 0;
   if (tDelta !== 0) {
     target.role.mp = Math.max(0, Math.min(tMax, target.role.mp + tDelta));
-    popups.push({ id: `tmp_${Date.now()}_${target.unitId}`, col: target.col, row: target.row, text: `${tDelta > 0 ? '+' : ''}${tDelta}`, tone: 'mp' });
+    popups.push({ id: makePopupId('tmp', target.unitId), col: target.col, row: target.row, text: `${tDelta > 0 ? '+' : ''}${tDelta}`, tone: 'mp' });
   }
   const cDelta = finiteInt(extra.casterMpDelta) ?? 0;
   if (cDelta !== 0) {
     caster.role.mp = Math.max(0, Math.min(cMax, caster.role.mp + cDelta));
-    popups.push({ id: `cmp_${Date.now()}_${caster.unitId}`, col: caster.col, row: caster.row, text: `${cDelta > 0 ? '+' : ''}${cDelta}`, tone: 'mp' });
+    popups.push({ id: makePopupId('cmp', caster.unitId), col: caster.col, row: caster.row, text: `${cDelta > 0 ? '+' : ''}${cDelta}`, tone: 'mp' });
   }
 }
 
@@ -1255,21 +1261,21 @@ function tickUnitBuffs(
       const loss = Math.min(Math.max(0, unit.role.hp - 1), -res.hp);
       if (loss > 0) {
         unit.role.hp -= loss;
-        popups.push({ id: `buff_${id}_hp_${Date.now()}`, ...at, text: `-${loss}`, tone: 'damage' });
+        popups.push({ id: makePopupId(`buff_${id}_hp`), ...at, text: `-${loss}`, tone: 'damage' });
         logs.push(t('{name} 受【{buff}】影响，损失 {n} 点生命。', { name, buff: buffName, n: loss }));
       }
     } else if (res.hp > 0) {
       const gain = Math.min(res.hp, Math.max(0, maxHpCap - unit.role.hp));
       if (gain > 0) {
         unit.role.hp += gain;
-        popups.push({ id: `buff_${id}_hp_${Date.now()}`, ...at, text: `+${gain}`, tone: 'heal' });
+        popups.push({ id: makePopupId(`buff_${id}_hp`), ...at, text: `+${gain}`, tone: 'heal' });
         logs.push(t('{name} 受【{buff}】影响，恢复 {n} 点生命。', { name, buff: buffName, n: gain }));
       }
     }
     if (res.mp) {
       const mp = Math.max(0, Math.min(maxMpCap, unit.role.mp + res.mp));
       if (mp !== unit.role.mp) {
-        popups.push({ id: `buff_${id}_mp_${Date.now()}`, ...at, text: (mp > unit.role.mp ? '+' : '') + (mp - unit.role.mp), tone: 'mp' });
+        popups.push({ id: makePopupId(`buff_${id}_mp`), ...at, text: (mp > unit.role.mp ? '+' : '') + (mp - unit.role.mp), tone: 'mp' });
         unit.role.mp = mp;
       }
     }
@@ -1610,6 +1616,7 @@ function normalizePopupsFromHook(
 ): CombatPopup[] {
   const arr = toLuaArray<Partial<CombatPopup>>(raw);
   const out: CombatPopup[] = [];
+  const seenIds = new Set<string>();
   arr.forEach((p, idx) => {
     if (!p || typeof p.text !== 'string' || !p.text) return;
     const tone =
@@ -1622,8 +1629,11 @@ function normalizePopupsFromHook(
       p.tone === 'item'
         ? p.tone
         : 'info';
+    const rawId = typeof p.id === 'string' && p.id ? p.id : makePopupId(prefix, String(idx));
+    const uniqueId = seenIds.has(rawId) ? makePopupId(rawId, String(idx)) : rawId;
+    seenIds.add(uniqueId);
     out.push({
-      id: p.id || `${prefix}_${Date.now()}_${idx}`,
+      id: uniqueId,
       col: typeof p.col === 'number' ? p.col : (defaultCoord?.col ?? 0),
       row: typeof p.row === 'number' ? p.row : (defaultCoord?.row ?? 0),
       text: p.text,
@@ -2956,7 +2966,7 @@ function executeSkillImpl(
         caster.expGot = (caster.expGot ?? 0) + Math.max(1, Math.floor(Math.max(0, realHeal) / 5));
         if (realHeal > 0 || res.popupText) {
           popups.push({
-            id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+            id: makePopupId('p', `${target.unitId}_${isExtraCast ? 1 : 0}`),
             col: target.col,
             row: target.row,
             text: res.popupText ? String(res.popupText) : t('医疗+{val}', { val: Math.max(0, realHeal) }),
@@ -2995,7 +3005,7 @@ function executeSkillImpl(
         target.role.poison = Math.max(0, target.role.poison - detox);
       }
       popups.push({
-        id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+        id: makePopupId('p', `${target.unitId}_${isExtraCast ? 1 : 0}`),
         col: target.col,
         row: target.row,
         text: t('医疗+{val}', { val: realHeal > 0 ? realHeal : healAmt }),
@@ -3064,7 +3074,7 @@ function executeSkillImpl(
               : defaults;
         if (res.dodged || res.immune) {
           const text = res.popupText || (res.dodged ? t('闪避') : t('免疫'));
-          popups.push({ id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text, tone: res.popupTone || 'info', ...popupStyle(res.popupColor, res.popupScale) });
+          popups.push({ id: makePopupId('p', `${target.unitId}_${isExtraCast ? 1 : 0}`), col: target.col, row: target.row, text, tone: res.popupTone || 'info', ...popupStyle(res.popupColor, res.popupScale) });
           logs.push(t('{name} {popupText}了 {name2} 的【{name3}】！', { name: tMod(target.role.name), popupText: text, name2: tMod(caster.role.name), name3: tMod(skill.name) }));
           if (res.logs) logs.push(...toLuaArray<string>(res.logs).map(String));
           continue;
@@ -3081,7 +3091,7 @@ function executeSkillImpl(
         );
         const realDrain = tBefore - target.role.mp;
         if (realDrain > 0) {
-          popups.push({ id: `mpd_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text: t('内力-{drained}', { drained: realDrain }), tone: 'mp' });
+          popups.push({ id: makePopupId('mpd', `${target.unitId}_${isExtraCast ? 1 : 0}`), col: target.col, row: target.row, text: t('内力-{drained}', { drained: realDrain }), tone: 'mp' });
         }
         const cDelta = finiteInt(res.casterMpDelta) ?? 0;
         if (cDelta !== 0 || (drainRaw > 0 && params.addMp > 0)) {
@@ -3091,13 +3101,13 @@ function executeSkillImpl(
           caster.role.mp = Math.max(0, Math.min(casterMpCap, caster.role.mp + cDelta));
           const deltaMp = caster.role.mp - cBefore;
           if (deltaMp >= 0) {
-            popups.push({ id: `mpa_${Date.now()}_${caster.unitId}_${isExtraCast ? 1 : 0}`, col: caster.col, row: caster.row, text: t('内力+{deltaMp}', { deltaMp }), tone: 'mp' });
+            popups.push({ id: makePopupId('mpa', `${caster.unitId}_${isExtraCast ? 1 : 0}`), col: caster.col, row: caster.row, text: t('内力+{deltaMp}', { deltaMp }), tone: 'mp' });
           }
         }
         const hpDamage = Math.max(0, finiteInt(res.damage) ?? 0);
         if (hpDamage > 0) {
           target.role.hp = Math.max(0, target.role.hp - hpDamage);
-          popups.push({ id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`, col: target.col, row: target.row, text: res.popupText || `-${hpDamage}`, tone: res.popupTone || 'damage', ...popupStyle(res.popupColor, res.popupScale) });
+          popups.push({ id: makePopupId('p', `${target.unitId}_${isExtraCast ? 1 : 0}`), col: target.col, row: target.row, text: res.popupText || `-${hpDamage}`, tone: res.popupTone || 'damage', ...popupStyle(res.popupColor, res.popupScale) });
         }
         const hurtOverride = finiteInt(res.hurt);
         const hurtAdd = hurtOverride !== undefined ? Math.max(0, hurtOverride) : Math.floor(hpDamage / 10);
@@ -3119,7 +3129,7 @@ function executeSkillImpl(
           target.role.poison = Math.min(getModRules().attrCaps.poison, target.role.poison + poisonInflicted);
           caster.expGot = (caster.expGot ?? 0) + 1;
           popups.push({
-            id: `pp_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+            id: makePopupId('pp', `${target.unitId}_${isExtraCast ? 1 : 0}`),
             col: target.col,
             row: target.row,
             text: t('中毒+{poisonInflicted}', { poisonInflicted }),
@@ -3133,7 +3143,7 @@ function executeSkillImpl(
         if (reflectDmg > 0 && caster.alive) {
           caster.role.hp = Math.max(1, caster.role.hp - reflectDmg);
           popups.push({
-            id: `ref_${Date.now()}_${caster.unitId}`,
+            id: makePopupId('ref', caster.unitId),
             col: caster.col,
             row: caster.row,
             text: t('反弹-{reflectDamage}', { reflectDamage: reflectDmg }),
@@ -3144,7 +3154,7 @@ function executeSkillImpl(
         if (lifesteal > 0 && caster.alive) {
           caster.role.hp = Math.min(casterEff.maxHp, caster.role.hp + lifesteal);
           popups.push({
-            id: `ls_${Date.now()}_${caster.unitId}`,
+            id: makePopupId('ls', caster.unitId),
             col: caster.col,
             row: caster.row,
             text: t('吸血+{lifestealHp}', { lifestealHp: lifesteal }),
@@ -3157,7 +3167,7 @@ function executeSkillImpl(
           if (!other || amount === undefined || amount <= 0) continue;
           other.role.hp = Math.max(0, other.role.hp - amount);
           popups.push({
-            id: `rd_${Date.now()}_${other.unitId}`,
+            id: makePopupId('rd', other.unitId),
             col: other.col,
             row: other.row,
             text: r.popupText ? String(r.popupText) : `-${amount}`,
@@ -3233,7 +3243,7 @@ function executeSkillImpl(
       target.role.mp -= drained;
       if (drained > 0) {
         popups.push({
-          id: `mpd_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+          id: makePopupId('mpd', `${target.unitId}_${isExtraCast ? 1 : 0}`),
           col: target.col,
           row: target.row,
           text: t('内力-{drained}', { drained }),
@@ -3252,7 +3262,7 @@ function executeSkillImpl(
         caster.role.mp = finalMp;
         if (deltaMp >= 0) {
           popups.push({
-            id: `mpa_${Date.now()}_${caster.unitId}_${isExtraCast ? 1 : 0}`,
+            id: makePopupId('mpa', `${caster.unitId}_${isExtraCast ? 1 : 0}`),
             col: caster.col,
             row: caster.row,
             text: t('内力+{deltaMp}', { deltaMp }),
@@ -3275,7 +3285,7 @@ function executeSkillImpl(
           target.role.poison = Math.min(getModRules().attrCaps.poison, target.role.poison + poisonInflicted);
           caster.expGot = (caster.expGot ?? 0) + 1;
           popups.push({
-            id: `pp_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+            id: makePopupId('pp', `${target.unitId}_${isExtraCast ? 1 : 0}`),
             col: target.col,
             row: target.row,
             text: t('中毒+{poisonInflicted}', { poisonInflicted }),
@@ -3436,7 +3446,7 @@ function executeSkillImpl(
 
         if (poisonInflicted > 0) {
           popups.push({
-            id: `pp_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+            id: makePopupId('pp', `${target.unitId}_${isExtraCast ? 1 : 0}`),
             col: target.col,
             row: target.row,
             text: t('中毒+{poisonInflicted}', { poisonInflicted }),
@@ -3452,7 +3462,7 @@ function executeSkillImpl(
       }
 
       popups.push({
-        id: `p_${Date.now()}_${target.unitId}_${isExtraCast ? 1 : 0}`,
+        id: makePopupId('p', `${target.unitId}_${isExtraCast ? 1 : 0}`),
         col: target.col,
         row: target.row,
         text: popupText,
@@ -3463,7 +3473,7 @@ function executeSkillImpl(
       if (reflectDamage > 0 && caster.alive) {
         caster.role.hp = Math.max(1, caster.role.hp - reflectDamage);
         popups.push({
-          id: `ref_${Date.now()}_${caster.unitId}`,
+          id: makePopupId('ref', caster.unitId),
           col: caster.col,
           row: caster.row,
           text: t('反弹-{reflectDamage}', { reflectDamage }),
@@ -3473,7 +3483,7 @@ function executeSkillImpl(
       if (lifestealHp > 0 && caster.alive) {
         caster.role.hp = Math.min(casterEff.maxHp, caster.role.hp + lifestealHp);
         popups.push({
-          id: `ls_${Date.now()}_${caster.unitId}`,
+          id: makePopupId('ls', caster.unitId),
           col: caster.col,
           row: caster.row,
           text: t('吸血+{lifestealHp}', { lifestealHp }),
@@ -3487,7 +3497,7 @@ function executeSkillImpl(
         if (!other || amount === undefined || amount <= 0) continue;
         other.role.hp = Math.max(0, other.role.hp - amount);
         popups.push({
-          id: `rd_${Date.now()}_${other.unitId}`,
+          id: makePopupId('rd', other.unitId),
           col: other.col,
           row: other.row,
           text: r.popupText ? String(r.popupText) : `-${amount}`,
@@ -3685,7 +3695,7 @@ export function executeUsePoison(
       ...state,
       units,
       logs: [...state.logs, t('{name} 对 {name2} 施放剧毒（+{inflict}）！', { name: tMod(caster.role.name), name2: tMod(target.role.name), inflict }), ...effect.logs].slice(-40),
-      lastPopups: [{ id: `psn_${Date.now()}`, col: target.col, row: target.row, text: effect.popupText ?? t('中毒+{inflict}', { inflict }), tone: 'poison' }],
+      lastPopups: [{ id: makePopupId('psn'), col: target.col, row: target.row, text: effect.popupText ?? t('中毒+{inflict}', { inflict }), tone: 'poison' }],
     },
   };
 }
@@ -3759,7 +3769,7 @@ export function executeHealAction(
       ...state,
       units,
       logs: [...state.logs, t('{name} 为 {name2} 施针疗伤（+{realHeal}HP）！', { name: tMod(caster.role.name), name2: tMod(target.role.name), realHeal }), ...effect.logs].slice(-40),
-      lastPopups: [{ id: `hl_${Date.now()}`, col: target.col, row: target.row, text: popupText, tone }],
+      lastPopups: [{ id: makePopupId('hl'), col: target.col, row: target.row, text: popupText, tone }],
     },
   };
 }
@@ -3837,7 +3847,7 @@ export function executeDepoisonAction(
       ...state,
       units,
       logs: [...state.logs, t('{name} 为 {name2} 逼出毒素（-{detox}）！', { name: tMod(caster.role.name), name2: tMod(target.role.name), detox }), ...effect.logs].slice(-40),
-      lastPopups: [{ id: `detox_${Date.now()}`, col: target.col, row: target.row, text: popupText, tone }],
+      lastPopups: [{ id: makePopupId('detox'), col: target.col, row: target.row, text: popupText, tone }],
     },
   };
 }
@@ -3970,7 +3980,7 @@ export function executeItemInBattle(
     const tiliDelta = target.role.tili - prevTili;
 
     popups.push({
-      id: `item_${Date.now()}_name`,
+      id: makePopupId('item', 'name'),
       col: caster.col,
       row: caster.row,
       text: item.name,
@@ -3978,7 +3988,7 @@ export function executeItemInBattle(
     });
     if (hpDelta > 0) {
       popups.push({
-        id: `item_${Date.now()}_hp`,
+        id: makePopupId('item', 'hp'),
         col: target.col,
         row: target.row,
         text: t('生命+{hpDelta}', { hpDelta }),
@@ -3987,7 +3997,7 @@ export function executeItemInBattle(
     }
     if (mpDelta > 0) {
       popups.push({
-        id: `item_${Date.now()}_mp`,
+        id: makePopupId('item', 'mp'),
         col: target.col,
         row: target.row,
         text: t('内力+{mpDelta}', { mpDelta }),
@@ -3996,7 +4006,7 @@ export function executeItemInBattle(
     }
     if (tiliDelta > 0) {
       popups.push({
-        id: `item_${Date.now()}_tili`,
+        id: makePopupId('item', 'tili'),
         col: target.col,
         row: target.row,
         text: t('体力+{tiliDelta}', { tiliDelta }),
@@ -4068,12 +4078,12 @@ export function executeItemInBattle(
       const reflect = finiteInt(res.reflectDamage) ?? 0;
       if (reflect > 0) {
         caster.role.hp = Math.max(1, caster.role.hp - reflect);
-        popups.push({ id: `ref_${Date.now()}_${caster.unitId}`, col: caster.col, row: caster.row, text: t('反弹-{reflectDamage}', { reflectDamage: reflect }), tone: 'hurt' });
+        popups.push({ id: makePopupId('ref', caster.unitId), col: caster.col, row: caster.row, text: t('反弹-{reflectDamage}', { reflectDamage: reflect }), tone: 'hurt' });
       }
       const lifesteal = finiteInt(res.lifestealHp) ?? 0;
       if (lifesteal > 0) {
         caster.role.hp = Math.min(casterEff.maxHp, caster.role.hp + lifesteal);
-        popups.push({ id: `ls_${Date.now()}_${caster.unitId}`, col: caster.col, row: caster.row, text: t('吸血+{lifestealHp}', { lifestealHp: lifesteal }), tone: 'heal' });
+        popups.push({ id: makePopupId('ls', caster.unitId), col: caster.col, row: caster.row, text: t('吸血+{lifestealHp}', { lifestealHp: lifesteal }), tone: 'heal' });
       }
     }
     if (target.role.hp <= 0) {
@@ -4088,7 +4098,7 @@ export function executeItemInBattle(
           ? t('免疫')
           : `-${dmg}`;
     popups.push({
-      id: `item_${Date.now()}`,
+      id: makePopupId('item'),
       col: target.col,
       row: target.row,
       text: popupText,
@@ -4097,7 +4107,7 @@ export function executeItemInBattle(
     });
     if (poisonAdd > 0) {
       popups.push({
-        id: `item_${Date.now()}_psn`,
+        id: makePopupId('item', 'psn'),
         col: target.col,
         row: target.row,
         text: t('中毒+{poisonAdd}', { poisonAdd }),
@@ -4219,7 +4229,7 @@ export function executeRest(
       if (mpGain > 0) parts.push(`+${mpGain}MP`);
       if (tiliGain > 0) parts.push(t('+{tiliGain}体力', { tiliGain }));
       popups.push({
-        id: `rest_${Date.now()}`,
+        id: makePopupId('rest'),
         col: unit.col,
         row: unit.row,
         text: t('调息 {val}', { val: parts.join(' ') }),
@@ -4227,7 +4237,7 @@ export function executeRest(
       });
     } else {
       popups.push({
-        id: `rest_${Date.now()}`,
+        id: makePopupId('rest'),
         col: unit.col,
         row: unit.row,
         text: tiliGain > 0 ? t('体力+{tiliGain}', { tiliGain }) : t('休息'),
@@ -4352,7 +4362,7 @@ function startOfTurnInjuries(
     const logs = [...state.logs];
     if (hurtEffectRst > 0) {
       popups.push({
-        id: `hurt_${Date.now()}`,
+        id: makePopupId('hurt'),
         col: target.col,
         row: target.row,
         text: `-${hurtEffectRst}`,
@@ -4362,7 +4372,7 @@ function startOfTurnInjuries(
     }
     if (poisonEffectRst > 0) {
       popups.push({
-        id: `psn_${Date.now()}_1`,
+        id: makePopupId('psn', '1'),
         col: target.col,
         row: target.row,
         text: `-${poisonEffectRst}`,
@@ -4437,7 +4447,7 @@ function startOfTurnInjuries(
       const skipTurn = Boolean(out.skipTurn);
       if (skipTurn && out.skipText) {
         popups.push({
-          id: `skip_${Date.now()}`,
+          id: makePopupId('skip'),
           col: active.col,
           row: active.row,
           text: String(out.skipText),
@@ -4628,7 +4638,7 @@ function advanceTurnImpl(
     cand.turnStartFacingRotY = undefined;
     cand.turnStartMovedSteps = undefined;
     endPopups.push({
-      id: `ext_${Date.now()}_${cand.unitId}`,
+      id: makePopupId('ext', cand.unitId),
       col: cand.col,
       row: cand.row,
       text: t('额外回合'),

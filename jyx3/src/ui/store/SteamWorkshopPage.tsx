@@ -89,10 +89,19 @@ function overlayLibraryState(
   const local = library.get(ws.publishedFileId);
   if (local?.steamWorkshop) {
     const lw = local.steamWorkshop;
+    const mergedTags = Array.from(new Set([...(local.tags ?? []), ...(entry.tags ?? [])]));
+    const localAuthor =
+      local.author && local.author !== t('Steam 创意工坊作者') ? local.author : undefined;
     return {
       ...entry,
       id: local.id,
-      version: local.version,
+      version: local.version && local.version !== 'Workshop' ? local.version : entry.version,
+      author: localAuthor ?? entry.author,
+      tags: mergedTags,
+      category: local.category !== 'community' ? local.category : entry.category,
+      coverUrl: entry.coverUrl || local.coverUrl,
+      logoUrl: entry.logoUrl || local.logoUrl,
+      protected: local.protected ?? entry.protected,
       projectPath: local.projectPath,
       projectFormat: local.projectFormat,
       featured: local.featured,

@@ -9,6 +9,7 @@ import {
   isLocalModAssetPath,
   resolveModAssetUrlAsync,
   resolveModAssetUrlSync,
+  subscribeRuntimeAssetContext,
 } from './assetResolver';
 import { withBasePath } from '../platform/basePath';
 
@@ -225,6 +226,18 @@ class WuxiaAudioEngine {
 
   constructor() {
     this.reloadSavedSettings();
+    if (typeof window !== 'undefined') {
+      subscribeRuntimeAssetContext(() => {
+        if (this.currentTrack && isLocalModAssetPath(this.currentTrack) && !this.resolvedBgmSrc) {
+          this.playBgm(this.currentTrack);
+        }
+        for (const [channel, entry] of Array.from(this.ambientTracks.entries())) {
+          if (entry.raw && isLocalModAssetPath(entry.raw) && !entry.el) {
+            this.playAmbient(entry.raw, { channel, volume: entry.volMul, loop: entry.loop });
+          }
+        }
+      });
+    }
   }
 
   private applyActiveBgmVolumes(): void {

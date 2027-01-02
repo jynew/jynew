@@ -182,9 +182,10 @@ export function worldPlaces(glb: THREE.Object3D, meta: Jyx2SceneMeta) {
   return null;
 }
 
-export function addWorldLandmarks(
+export async function addWorldLandmarks(
   scene: SceneDef, meta: Jyx2SceneMeta, places: THREE.Object3D, root: THREE.Group,
   terrain: THREE.Mesh, protectedSet: Set<THREE.Object3D>, detailed: THREE.BufferGeometry | null = null,
+  pause?: () => Promise<boolean>,
 ) {
   const labelHeights = new Map<string, number>();
   const sample = places.children.some((c) => c.name === '00_莫穿林居');
@@ -208,7 +209,11 @@ export function addWorldLandmarks(
       ? prepareRearCave(detailed, name, new THREE.Vector3(p.x, p.y, p.z), right) : undefined;
     landmarks.push({ portal, name, place, rear });
   }
+  // Cave edits must precede the spatial index, and the index is needed by
+  // the entrance raycasts. Give each its own slice during a portal preload.
+  if (pause && await pause()) return null;
   const takePatch = tileWorldTerrain(terrain, detailed);
+  if (pause && await pause()) return null;
   const ray = new THREE.Raycaster();
   const hits: THREE.Intersection[] = [];
   const groundY = (at: THREE.Vector3) => {

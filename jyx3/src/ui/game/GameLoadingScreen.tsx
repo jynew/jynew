@@ -15,6 +15,8 @@ import { useLocale } from '../common/useI18n';
 
 export interface GameLoadingScreenProps {
   visible: boolean;
+  /** Hold the last complete frame briefly for an already prepared map. */
+  deferPoster?: boolean;
   mod: ModPackage;
   kind: LoadingScreenKind;
   sceneId?: string;
@@ -37,12 +39,14 @@ interface LoadingDisplaySnapshot {
   protagonistName?: string;
 }
 
-type LoadingPhase = 'hidden' | 'visible' | 'exiting';
+type LoadingPhase = 'hidden' | 'pending' | 'visible' | 'exiting';
 
 const EXIT_DURATION_MS = 140;
+const PREPARED_MAP_GRACE_MS = 100;
 
 export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
   visible,
+  deferPoster,
   mod,
   kind,
   sceneId,
@@ -63,14 +67,17 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
   if (visible !== prevVisible) {
     setPrevVisible(visible);
     if (visible) {
-      setPhase('visible');
+      setPhase(deferPoster && kind === 'scene' && phase === 'hidden' ? 'pending' : 'visible');
       setAnimCycle((c) => c + 1);
       setPrevTransitionKey(transitionKey);
       setExitSnapshot(null);
+    } else if (phase === 'pending') {
+      setPhase('hidden');
     } else if (phase === 'visible') {
       setPhase('exiting');
     }
   } else if (visible && transitionKey !== prevTransitionKey) {
+    setPhase('visible');
     setPrevTransitionKey(transitionKey);
     setAnimCycle((c) => c + 1);
   }
@@ -93,6 +100,25 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
   );
 
   const bgAsset = useResolvedAsset(liveState.backgroundUrl);
+  // The engine still locks input and waits for a real frame. If the map
+  // takes longer than expected, fall back to the usual loading screen.
+  const custom = liveState.hasCustomBackground || hooks?.hasHook('ui.getLoadingScreen');
+  if (visible && phase === 'pending' && custom) setPhase('visible');
+  useEffect(() => {
+    if (phase !== 'pending') return;
+    let frame = 0;
+    const timer = window.setTimeout(() => {
+      // A synchronous first GPU submission may itself outlast the timer.
+      // Give the engine its two frame callbacks before showing a late poster.
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setPhase(p => p === 'pending' ? 'visible' : p));
+      });
+    }, PREPARED_MAP_GRACE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    };
+  }, [phase]);
   const liveBgSrc = bgAsset.pending
     ? undefined
     : bgAsset.url || resolveImageAssetUrl(liveState.backgroundUrl);
@@ -108,7 +134,7 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
 
   // Keep a frozen copy of the latest visible payload so exit animation never flickers or swaps copy mid-fade.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || phase !== 'visible') return;
     setExitSnapshot({
       state: liveState,
       bgSrc: liveBgSrc,
@@ -121,6 +147,7 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
     });
   }, [
     visible,
+    phase,
     liveState,
     liveBgSrc,
     liveLogoSrc,
@@ -184,7 +211,7 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
     setLogoFailed(false);
   }, [logoSrc]);
 
-  if (phase === 'hidden') return null;
+  if (phase === 'hidden' || phase === 'pending') return null;
 
   const isExiting = phase === 'exiting';
   const showBg = Boolean(bgSrc && !bgFailed);

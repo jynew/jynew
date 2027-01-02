@@ -26,7 +26,10 @@ import {
   isVideoAssetExt,
   normalizeAssetExtension,
 } from '../../core/editor/assetSearch';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import {
+  isLocalModAssetPath,
+  useResolvedAsset,
+} from '../../assets/assetResolver';
 import {
   audioEngine,
   isBuiltinMusicUrl,
@@ -1180,10 +1183,14 @@ export const ModAssetsOverviewPanel: React.FC = () => {
 
 const ResolvedAssetImg: React.FC<{ path: string; alt: string }> = ({ path, alt }) => {
   useLocale();
-  const resolved = useResolvedAssetUrl(path);
+  const { url: resolved, pending } = useResolvedAsset(path);
+  const src = pending && isLocalModAssetPath(path) ? '' : resolved || resolveImageAssetUrl(path);
+  if (!src) {
+    return <div className="h-full w-full animate-pulse bg-stone-900/50" />;
+  }
   return (
     <img
-      src={resolved || resolveImageAssetUrl(path)}
+      src={src}
       alt={alt}
       loading="lazy"
       className="h-full w-full object-contain p-1"

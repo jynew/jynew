@@ -7,7 +7,10 @@ import {
   normalizeAssetUrl,
 } from '../core/AssetCache';
 import { ambientPass } from '../core/AmbientPass';
-import { PostProcessingPipeline, verifyRenderTargetComplete } from '../core/PostProcessingPipeline';
+import { PostProcessingPipeline, verifyRenderTargetComplete, visitShaderVariants } from '../core/PostProcessingPipeline';
+import { warmArrival } from '../pipeline/SceneWarmup';
+import type { ComposedSceneHandle } from '../pipeline/NativeSceneComposer';
+import type { SceneDef } from '../../core/schema/modSchema';
 import { isChunkLoadError } from '../../platform/lazyWithRetry';
 import type { EngineCore, ShaderErrorDiagnostic } from '../core/EngineCore';
 
@@ -58,6 +61,7 @@ function makeMockCore(opts: {
     scene: new THREE.Scene(),
     camera: new THREE.PerspectiveCamera(50, 800 / 600, 0.1, 100),
     isMobile: () => false,
+    isContextLost: () => false,
     getQuality: () => 'high' as const,
     getExposure: () => 1.0,
     onResizeCallback: () => () => {},
@@ -77,6 +81,128 @@ function makeMockCore(opts: {
 }
 
 describe('render white-screen diagnostics and fallbacks', () => {
+  it('warms only arrival textures, without drawing or continuing uploads after a portal is claimed', async () => {
+    const { core, renderer } = makeMockCore({});
+    const post = new PostProcessingPipeline(core);
+    const root = new THREE.Group();
+    const mesh = (x: number, side = 1024) => {
+      const map = new THREE.Texture({ width: side, height: side } as HTMLImageElement);
+      const obj = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ map }));
+      obj.position.x = x;
+      root.add(obj);
+      return obj;
+    };
+    mesh(200);
+    mesh(0).visible = false;
+    mesh(0, 8192);
+    const resident = mesh(0).material.map;
+    const first = mesh(0);
+    mesh(1);
+    root.updateMatrixWorld();
+    const handle = { root, meta: { camera: { offset: { x: 0, y: 0, z: 5 } } } } as unknown as ComposedSceneHandle;
+    const upload = vi.fn();
+    Object.assign(renderer, { initTexture: upload, properties: { has: (t: THREE.Texture) => t === resident } });
+    let background = true;
+    const task = {
+      isCancelled: () => false,
+      isBackground: () => background,
+      yieldToFrame: async () => { background = false; },
+    };
+    await warmArrival(core, post, {} as SceneDef, handle, new THREE.Vector3(), task);
+    expect(upload.mock.calls).toEqual([[first.material.map]]);
+    expect(root.parent).toBeNull();
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(renderer.compile).not.toHaveBeenCalled();
+    post.dispose();
+  });
+
+  it('finishes only the abandoned portal links before dropping its shadow materials', async () => {
+    const { core, renderer, gl } = makeMockCore({});
+    const post = new PostProcessingPipeline(core);
+    const root = new THREE.Group();
+    const caster = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ map: new THREE.Texture() }));
+    caster.castShadow = true;
+    root.add(caster);
+    const handle = { root, meta: {} } as unknown as ComposedSceneHandle;
+    const programs = [{ program: 'live' }];
+    const events: string[] = [];
+    Object.assign(core, { getMaxAnisotropy: () => 1 });
+    Object.assign(gl, {
+      flush: vi.fn(), isContextLost: () => false, LINK_STATUS: 1,
+      getExtension: () => ({ COMPLETION_STATUS_KHR: 2 }),
+      getProgramParameter(program: string, type: number) {
+        events.push(program + '.' + type);
+        return program === 'colour';
+      },
+    });
+    Object.assign(renderer, { info: { programs } });
+    renderer.extensions.has = () => true;
+    renderer.shadowMap.enabled = true;
+    vi.spyOn(post, 'compileVisible').mockImplementation(obj => {
+      programs.push({ program: obj === root ? 'colour' : 'depth' });
+      if (obj && obj !== root) {
+        const mesh = obj.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshDepthMaterial>;
+        mesh.material.addEventListener('dispose', () => events.push('dispose'));
+      }
+    });
+    let cancelled = false;
+    await warmArrival(core, post, { theme: 'bamboo' } as SceneDef, handle, new THREE.Vector3(), {
+      isCancelled: () => cancelled,
+      isBackground: () => !cancelled,
+      yieldToFrame: async () => { cancelled = true; },
+    });
+    programs.push({ program: 'later' });
+    handle.releaseWarmup?.();
+    expect(events).toEqual(['colour.2', 'depth.2', 'depth.1', 'dispose']);
+    expect(handle.releaseWarmup).toBeUndefined();
+    post.dispose();
+  });
+
+  it('submits shared materials once per layout while retaining morph, skin and instance variants', () => {
+    const root = new THREE.Group();
+    const camera = new THREE.Camera();
+    const geometry = new THREE.BoxGeometry();
+    const material = new THREE.MeshLambertMaterial();
+    const plain = new THREE.Mesh(geometry, material);
+    const instances = new THREE.InstancedMesh(geometry, material, 1);
+    const coloured = new THREE.InstancedMesh(geometry, material, 1);
+    coloured.setColorAt(0, new THREE.Color());
+    const skin = new THREE.SkinnedMesh(geometry, material);
+    const morph = plain.clone();
+    morph.morphTargetInfluences = [0];
+    const tangent = new THREE.Mesh(geometry.clone(), material);
+    tangent.geometry.setAttribute('tangent', new THREE.Float32BufferAttribute([1, 0, 0, 1], 4));
+    const alpha = new THREE.Mesh(geometry.clone(), material);
+    alpha.geometry.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 0.5], 4));
+    const hidden = new THREE.Group();
+    hidden.add(plain.clone());
+    hidden.visible = false;
+    const offLayer = new THREE.Mesh();
+    offLayer.layers.set(2);
+    root.add(hidden, offLayer, plain, plain.clone(), instances, coloured, skin, morph, tangent, alpha);
+    const submitted: THREE.Object3D[] = [];
+    visitShaderVariants(root, camera, node => submitted.push(node));
+    expect(submitted.map(node => node.uuid)).toEqual(
+      [plain, instances, coloured, skin, morph, tangent, alpha].map(node => node.uuid)
+    );
+  });
+
+  it('prelinks post-processing only when supported and restores the render target without drawing', () => {
+    const { core, renderer, gl } = makeMockCore({ checkFramebufferStatus: () => 0x8cd5 });
+    const post = new PostProcessingPipeline(core, 'high');
+    const previous = new THREE.WebGLRenderTarget(8, 8);
+    renderer.setRenderTarget(previous);
+    post.primePasses();
+    expect(renderer.compile).not.toHaveBeenCalled();
+    vi.spyOn(renderer.extensions, 'has').mockReturnValue(true);
+    Object.assign(gl, { flush: vi.fn() });
+    post.primePasses();
+    expect(renderer.compile).toHaveBeenCalledTimes(4);
+    expect(renderer.getRenderTarget()).toBe(previous);
+    expect(renderer.render).not.toHaveBeenCalled();
+    post.dispose();
+  });
+
   it('normalizes relative dot segments in asset URLs without breaking blob/data/query strings', () => {
     expect(
       normalizeAssetUrl('http://jyx3mod.localhost/tok/assets/jyx2-3d/scenes/jyx2/../../shared/tex/abc.webp?rev=2')

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Jyx2NavObstacleMeta } from '../core/types';
 import {
   NAV_AREA_NORMAL,
@@ -54,6 +54,27 @@ function buildGridNavMesh(
 }
 
 describe('NavMeshPathfinder', () => {
+  it('prepares identical navigation in slices and abandons superseded builds', async () => {
+    const grid = buildGridNavMesh(40, 1, { minGx: 12, maxGx: 21, minGz: 8, maxGz: 25 });
+    const normal = new NavMeshPathfinder(grid, 8);
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now += 5);
+    try {
+      const yieldToFrame = vi.fn(async () => {});
+      const ready = await NavMeshPathfinder.prepare(grid, undefined, { yieldToFrame, isCancelled: () => false });
+      expect(yieldToFrame).toHaveBeenCalled();
+      expect(ready!.tris.length).toEqual(normal.tris.length);
+      expect(ready!.sampleAt(15, 20)).toEqual(normal.sampleAt(15, 20));
+      const start = new THREE.Vector3(4, 0, 16), end = new THREE.Vector3(32, 0, 16);
+      expect(ready!.findPath(start, end)).toEqual(normal.findPath(start, end));
+      yieldToFrame.mockClear();
+      expect(await NavMeshPathfinder.prepare(grid, undefined, { yieldToFrame, isCancelled: () => true })).toBeNull();
+      expect(yieldToFrame).toHaveBeenCalledOnce();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('reuses the static grid while isolating doors, moving actors and chests on a return trip', () => {
     const obstacle = (name: string, x: number): Jyx2NavObstacleMeta => ({
       nodePath: name, shape: 'box', carve: true, activeByDefault: true, center: [x, 0, 3],

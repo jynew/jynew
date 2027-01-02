@@ -16,7 +16,10 @@ import {
   mergeDiscoveredModelAssets,
 } from '../core/mod/modProjectFormat';
 import { normalizeModAssetPath } from '../core/store/modAssetPlan';
-import { clearAssetBlobUrlCache, guessAssetMimeType } from './localWorkspace';
+import {
+  guessAssetMimeType,
+  notifyModAssetsReplaced,
+} from './localWorkspace';
 import type { PortableImportProgress, PreparedPortableImport } from './modPortableImport';
 import {
   deleteModAssetBlobsByModId,
@@ -349,7 +352,7 @@ export async function preparePortableModFromZipBlob(
     if (stagedPaths.length === 0) return;
     const res = await moveModAssetBlobs(stagingKey, modId, stagedPaths);
     discarded = true;
-    clearAssetBlobUrlCache();
+    notifyModAssetsReplaced(modId);
     if (res.failed.length > 0) {
       throw new Error(`资源写入失败（${res.failed.length} 个文件，可能存储空间不足）`);
     }
@@ -408,8 +411,29 @@ export async function preparePortableModFromZipBlob(
         });
       });
 
+      let mergedRaw = inner.raw;
+      if (
+        stagedPaths.length > 0 &&
+        mergedRaw &&
+        typeof mergedRaw === 'object' &&
+        !('payload' in (mergedRaw as Record<string, unknown>))
+      ) {
+        const pkg = mergedRaw as {
+          assets?: Parameters<typeof mergeDiscoveredModelAssets>[0];
+          ignoredAssetPaths?: string[];
+        };
+        const mergedAssets = mergeDiscoveredModelAssets(
+          pkg.assets,
+          stagedPaths.map((p) => ({ path: p, sizeBytes: 0 })),
+          pkg.ignoredAssetPaths
+        );
+        if (mergedAssets.length > 0) {
+          mergedRaw = { ...pkg, assets: mergedAssets };
+        }
+      }
+
       return {
-        raw: inner.raw,
+        raw: mergedRaw,
         baseJson: inner.baseJson,
         fileName,
         assetCount: assetCount + inner.assetCount,

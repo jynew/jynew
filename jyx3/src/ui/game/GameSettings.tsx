@@ -15,6 +15,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { audioEngine } from '../../assets/audioEngine';
+import { useRuntimeAssetVersion } from '../../assets/assetResolver';
 import { LOCALE_META, SUPPORTED_LOCALES } from '../../core/i18n';
 import { defaultControls, type Scheme } from '../../core/navigation/controller';
 import { deviceQuality, GRAPHICS_LEVELS, GRAPHICS_PROFILES } from '../../engine/core/graphicsQuality';
@@ -77,6 +78,7 @@ const hotkeyContextLabels = {
 /** MOD settings (`ui.getSettingsExtra`) and rebindable MOD hotkeys (`sdk.ui.registerHotkey`). */
 function ModSettingsPanel() {
   const { t } = useI18n();
+  useRuntimeAssetVersion();
   const { modExtensionRuntime, activeMod } = useGameStore();
   const modId = activeMod.meta.id;
   const [, setRev] = useState(0);

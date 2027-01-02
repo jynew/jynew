@@ -10,6 +10,7 @@ import { withBasePath } from '../../platform/basePath';
 import { getAffectedCells } from '../../core/battle/battleEngine';
 import { createSplitNode, createTabsNode } from '../../core/editor/dockLayout';
 import { getMaterialProfileRevision } from '../../assets/modelProfiles';
+import { isLocalModAssetPath, useResolvedAsset, useRuntimeAssetVersion } from '../../assets/assetResolver';
 import type {
   BattleGridConfig,
   ItemType,
@@ -90,6 +91,7 @@ const REQUIRED_STATS = [
 
 export const CharactersEditor: React.FC = () => {
   useLocale();
+  useRuntimeAssetVersion();
   const { mod, selectedCharacterId, setSelectedCharacterId, mutateMod, openAssetInCenter } =
     useEditorStore();
   const ch =
@@ -182,6 +184,7 @@ export const CharactersEditor: React.FC = () => {
             id: c.id,
             label: `${c.name}${c.id === mod.protagonistId ? tr(' [主角]') : ''}`,
             sub: `Lv.${c.level} · ${c.title}`,
+            thumbRaw: c.portraitId,
             thumbSrc: getPortraitUrl(c.portraitId, c.name, headPrefix),
             thumbFallback: getFallbackPortraitUrl(c.portraitId, c.name),
           }))}
@@ -1586,6 +1589,7 @@ export const SkillsEditor: React.FC = () => {
 
 export const ItemsEditor: React.FC = () => {
   useLocale();
+  useRuntimeAssetVersion();
   const { mod, selectedItemId, setSelectedItemId, mutateMod } = useEditorStore();
   const item = mod.items.find((i) => i.id === selectedItemId) ?? mod.items[0];
 
@@ -1664,6 +1668,7 @@ export const ItemsEditor: React.FC = () => {
             id: i.id,
             label: i.name,
             sub: tr('{type} · {price}两', { type: i.type, price: i.price }),
+            thumbRaw: i.iconId,
             thumbSrc: getItemIconUrl(i.iconId),
             thumbFallback: getFallbackItemIconUrl(i.iconId),
           }))}
@@ -2672,15 +2677,9 @@ export const BattlesAndShopsEditor: React.FC<{ kind: 'battles' | 'shops' }> = ({
               const itemDef = mod.items.find((it) => it.id === entry.itemId);
               return (
                 <div key={idx} className="flex items-center gap-2">
-                  <img
-                    src={getItemIconUrl(itemDef?.iconId)}
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = getFallbackItemIconUrl(
-                        itemDef?.iconId
-                      );
-                    }}
+                  <ResolvedShopItemImg
+                    iconId={itemDef?.iconId}
                     alt={itemDef?.name ?? ''}
-                    className="h-8 w-8 shrink-0 rounded border border-stone-800 object-contain"
                   />
                   <select
                     value={entry.itemId}
@@ -2784,12 +2783,61 @@ const DataDockSplit: React.FC<{
   );
 };
 
+const SidebarThumbImg: React.FC<{
+  raw?: string;
+  src: string;
+  fallback?: string;
+}> = ({ raw, src, fallback }) => {
+  const isLocal = Boolean(raw && isLocalModAssetPath(raw));
+  const { url, pending } = useResolvedAsset(isLocal ? raw! : '');
+  const finalSrc = isLocal ? (pending ? '' : url || fallback || '') : src;
+  if (!finalSrc) {
+    return (
+      <div className="h-8 w-8 shrink-0 animate-pulse rounded-md border border-stone-800 bg-stone-950" />
+    );
+  }
+  return (
+    <img
+      src={finalSrc}
+      onError={(e) => {
+        if (fallback) {
+          (e.currentTarget as HTMLImageElement).src = fallback;
+        }
+      }}
+      alt=""
+      loading="lazy"
+      className="h-8 w-8 shrink-0 rounded-md border border-stone-800 object-cover"
+    />
+  );
+};
+
+const ResolvedShopItemImg: React.FC<{ iconId?: string; alt: string }> = ({ iconId, alt }) => {
+  const isLocal = Boolean(iconId && isLocalModAssetPath(iconId));
+  const { url, pending } = useResolvedAsset(isLocal ? iconId! : '');
+  const fallback = getFallbackItemIconUrl(iconId);
+  const finalSrc = isLocal ? (pending ? '' : url || fallback) : getItemIconUrl(iconId);
+  if (!finalSrc) {
+    return <div className="h-8 w-8 shrink-0 animate-pulse rounded border border-stone-800 bg-stone-950" />;
+  }
+  return (
+    <img
+      src={finalSrc}
+      onError={(e) => {
+        (e.currentTarget as HTMLImageElement).src = fallback;
+      }}
+      alt={alt}
+      className="h-8 w-8 shrink-0 rounded border border-stone-800 object-contain"
+    />
+  );
+};
+
 const ListSidebar: React.FC<{
   title: string;
   items: Array<{
     id: string;
     label: string;
     sub?: string;
+    thumbRaw?: string;
     thumbSrc?: string;
     thumbFallback?: string;
   }>;
@@ -2842,16 +2890,10 @@ const ListSidebar: React.FC<{
             }`}
           >
             {it.thumbSrc && (
-              <img
+              <SidebarThumbImg
+                raw={it.thumbRaw}
                 src={it.thumbSrc}
-                onError={(e) => {
-                  if (it.thumbFallback) {
-                    (e.currentTarget as HTMLImageElement).src = it.thumbFallback;
-                  }
-                }}
-                alt=""
-                loading="lazy"
-                className="h-8 w-8 shrink-0 rounded-md border border-stone-800 object-cover"
+                fallback={it.thumbFallback}
               />
             )}
             <div className="min-w-0 flex-1">

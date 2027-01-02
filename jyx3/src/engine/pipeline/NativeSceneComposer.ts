@@ -11,7 +11,7 @@ import {
   type SceneTextureReport,
 } from '../core/AssetCache';
 import { extractPunctualLightsFromObject } from '../core/glbLights';
-import { createGlbPathMatcher, indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
+import { createGlbPathMatcher, indexGlbNodePaths } from '../core/glbNodeIndex';
 import type { GraphicsQuality, Jyx2SceneMeta } from '../core/types';
 import { GRAPHICS_PROFILES } from '../core/graphicsQuality';
 import { getTerrainTexture } from '../wuxiaTextures';
@@ -110,6 +110,8 @@ function markTreeMeshesAndCollectColliders(
 }
 
 export interface ComposedSceneHandle {
+  /** Release speculative programs on first draw or if the scene is discarded. */
+  releaseWarmup?: () => void;
   root: THREE.Group;
   glbRoot: THREE.Object3D | null;
   fixtures?: SceneFixtures;
@@ -466,14 +468,19 @@ export function markShadowOnlySubtrees(
   shadowOnlyNodePaths?: string[]
 ): number {
   if (!shadowOnlyNodePaths?.length) return 0;
+  // Shadow-only markers historically select all numbered copies, even
+  // when the unsuffixed name is present. Index once for the whole list.
+  const matchPaths = createGlbPathMatcher(nodesByPath.keys(), true);
+  const seen = new Set<THREE.Object3D>();
   let markedCount = 0;
   for (const query of shadowOnlyNodePaths) {
     if (!query) continue;
     const clean = query.replace(/^Level\//, '');
-    for (const q of [query, `Level/${clean}`, clean]) {
-      for (const [actualPath, list] of nodesByPath.entries()) {
-        if (!matchesGlbPath(actualPath, q)) continue;
-        for (const node of list) {
+    for (const q of new Set([query, `Level/${clean}`, clean])) {
+      for (const actualPath of matchPaths(q)) {
+        for (const node of nodesByPath.get(actualPath) ?? []) {
+          if (seen.has(node)) continue;
+          seen.add(node);
           node.traverse((child) => {
             if (!child.userData.isShadowsOnly) {
               child.userData.isShadowsOnly = true;
@@ -1482,12 +1489,14 @@ export async function composeNativeScene(
     isEditor?: boolean;
     staticTerrainRange?: boolean;
     surfaces?: { cache: SceneSurfaceCache; revision: number };
+    /** A speculative scene stays private until the engine takes ownership. */
+    yieldToFrame?: () => Promise<void>;
   }
 ): Promise<ComposedSceneHandle | null> {
   const root = new THREE.Group();
   root.name = `NativeScene_${sceneDef.id}`;
-  const nodeByPath = new Map<string, THREE.Object3D>();
-  const nodesByPath = new Map<string, THREE.Object3D[]>();
+  let nodeByPath = new Map<string, THREE.Object3D>();
+  let nodesByPath = new Map<string, THREE.Object3D[]>();
   const waterSystem = new NativeWaterSystem();
   const matAnims = createMaterialAnimationContext();
   let glbRoot: THREE.Object3D | null = null;
@@ -1524,13 +1533,25 @@ export async function composeNativeScene(
 
   const preset = THEME_PRESETS[sceneDef.theme] ?? THEME_PRESETS.village;
   let enableTerrainCulling: (() => void) | undefined;
+  const yieldToFrame = opts.yieldToFrame;
+  const pause = yieldToFrame && (async () => {
+    await yieldToFrame();
+    if (!opts.isCancelled()) return false;
+    sceneMixer?.stopAllAction();
+    matAnims.clear();
+    waterSystem.clear();
+    if (glbRoot && !glbRoot.parent) disposeObjectSubtree(glbRoot);
+    disposeObjectSubtree(root);
+    return true;
+  });
 
   if (sceneDef.sceneGltfUrl) {
     const naturalWorld = sceneDef.isWorldMap;
     const [{ gltf, meta: loadedMeta, metaError: loadedMetaError, terrainTextureFailures }, heights] = await Promise.all([
-      loadSceneWithTerrain(sceneDef.sceneGltfUrl, sceneDef.sceneMetaUrl),
+      loadSceneWithTerrain(sceneDef.sceneGltfUrl, sceneDef.sceneMetaUrl, !!opts.yieldToFrame),
       naturalWorld ? loadWorldTerrain(sceneDef.sceneGltfUrl) : null,
     ]);
+    if (yieldToFrame) await yieldToFrame();
     if (opts.isCancelled()) {
       disposeObjectSubtree(gltf.scene);
       return null;
@@ -1549,14 +1570,12 @@ export async function composeNativeScene(
     });
     repairUnskinnedSkinNodes(glbRoot);
 
-    const indexed = indexGlbNodePaths(glbRoot);
-    for (const [k, v] of indexed.nodeByPath) nodeByPath.set(k, v);
-    for (const [k, v] of indexed.nodesByPath) nodesByPath.set(k, v);
-    unregisterLiveSource = registerLivePrefabSourceScene(sceneDef.sceneGltfUrl, {
-      root: glbRoot,
-      nodeByPath,
-      nodesByPath,
-    });
+    ({ nodeByPath, nodesByPath } = indexGlbNodePaths(glbRoot));
+    if (!yieldToFrame) {
+      unregisterLiveSource = registerLivePrefabSourceScene(sceneDef.sceneGltfUrl, {
+        root: glbRoot, nodeByPath, nodesByPath,
+      });
+    }
 
     glbRoot.traverse((obj) => {
       if (obj.userData?.hiddenSelf === true) {
@@ -1578,6 +1597,7 @@ export async function composeNativeScene(
     markHiddenSelfSubtrees(glbRoot, nodesByPath, sceneDef.hiddenSelfNodePaths);
     markShadowOnlySubtrees(glbRoot, nodesByPath, sceneDef.shadowOnlyNodePaths);
 
+    if (pause && await pause()) return null;
     applyNativeWuxiaMaterials(glbRoot, {
       sceneUrl: sceneDef.sceneGltfUrl,
       filterSurfaces: !opts.isEditor,
@@ -1610,6 +1630,7 @@ export async function composeNativeScene(
     });
 
     root.add(glbRoot);
+    if (pause && await pause()) return null;
     const entry = /kezhan/i.test(meta?.sceneName ?? '') ? new THREE.Vector3().copy(sceneDef.spawnPoint) : undefined;
     if (!sceneDef.isWorldMap) fixtures = locateFixtures(glbRoot, entry);
 
@@ -1678,6 +1699,7 @@ export async function composeNativeScene(
         useOriginalTerrain && (!sceneDef.isWorldMap || places) ? glbRoot : undefined, protectedSet,
         recordTerrainTextureFailure);
     }
+    if (pause && await pause()) return null;
     if (terrainMesh && sceneDef.isWorldMap) {
       const ocean = findOceanSurface(glbRoot, terrainMesh);
       const oceanY = ocean?.level ?? 4.95;
@@ -1697,13 +1719,16 @@ export async function composeNativeScene(
         // mask still colours the water but must not cut through small islands.
         if (ocean && meta?.terrainSplat) attachShoreline(terrainMesh, sharedOceanMat, oceanY, !detailed);
         if (places && meta) {
-          worldLabelHeights = addWorldLandmarks(sceneDef, meta, places, root, terrainMesh, protectedSet, detailed);
+          const labels = await addWorldLandmarks(sceneDef, meta, places, root, terrainMesh, protectedSet, detailed, pause);
+          if (!labels) return null;
+          worldLabelHeights = labels;
         }
       }
       root.add(buildOceanExtensionGroup(oceanY, sharedOceanMat,
         bounds.min.x, bounds.max.x, bounds.min.z, bounds.max.z));
     }
 
+    if (naturalWorld && pause && await pause()) return null;
     // Bake & instance large zero-animation skinned crowds in BOTH runtime and editor so massive
     // scenes (e.g. Scene 91 with 6,541 static skinned soldiers) render smoothly without freezing.
     optimizeStaticSkinnedGroups(glbRoot, gltf.animations, explicitIndividualNodes, 24, protectedSet);
@@ -1724,6 +1749,7 @@ export async function composeNativeScene(
         addLandscapeDetails(glbRoot, root, protectedSet, originalTerrain, matAnims);
       }
       worldTreeColliders = markTreeMeshesAndCollectColliders(glbRoot, Boolean(sceneDef.isWorldMap));
+      if (pause && await pause()) return null;
       optimizeStaticSceneBatches(glbRoot, protectedSet, root, sceneDef.isWorldMap ? 22 : 24, true);
     } else {
       worldTreeColliders = markTreeMeshesAndCollectColliders(glbRoot, Boolean(sceneDef.isWorldMap));
@@ -1757,9 +1783,10 @@ export async function composeNativeScene(
     // of looping — stopping them outright would show the rig's bind (T) pose.
     if (gltf.animations && gltf.animations.length > 0) {
       const frozenNames = new Set<string>();
-      const matchFrozen = createGlbPathMatcher(nodesByPath.keys());
+      let matchFrozen: ((q: string) => string[]) | undefined;
       for (const [path, ov] of Object.entries(sceneDef.sceneNodeOverrides ?? {})) {
         if (ov?.animate !== false) continue;
+        matchFrozen ??= createGlbPathMatcher(nodesByPath.keys());
         const clean = path.replace(/^Level\//, '');
         for (const q of new Set([path, `Level/${clean}`, clean])) {
           for (const actual of matchFrozen(q)) {
@@ -1814,11 +1841,14 @@ export async function composeNativeScene(
   const needsSurfaceHeightField =
     !opts.isEditor || Boolean(sceneDef.atmosphere?.particleMode && sceneDef.atmosphere.particleMode !== 'none');
   if (needsSurfaceHeightField) {
+    if (pause && await pause()) return null;
     const options = { terrainMesh, baseTerrainGrid, isWorldMap: sceneDef.isWorldMap, weatherBlockers: meta?.weatherBlockers };
     const { surfaces } = opts;
     if (surfaces && !opts.isEditor && meta) {
       const variant = [surfaces.revision, quality, !!terrainMesh?.userData.isWorldRelief].join('/');
-      terrainHeightField = surfaces.cache.getOrBuild(sceneDef, variant, meta, root, options);
+      const surface = await surfaces.cache.getOrBuild(sceneDef, variant, meta, root, options, pause);
+      if (surface === undefined) return null;
+      terrainHeightField = surface;
     } else {
       terrainHeightField = buildSceneSurfaceHeightField(root, options);
     }
@@ -1867,7 +1897,7 @@ export async function composeNativeScene(
   if (!opts.isEditor && glbRoot) separateInstancedMaterials(root);
   const groundFoliageMaterials = collectGroundFoliageMaterials(root);
 
-  return {
+  const handle: ComposedSceneHandle = {
     root,
     glbRoot,
     fixtures,
@@ -1900,6 +1930,7 @@ export async function composeNativeScene(
       }
     },
     dispose() {
+      handle.releaseWarmup?.();
       unregisterLiveSource?.();
       unregisterLiveSource = null;
       sceneMixer?.stopAllAction();
@@ -1912,6 +1943,7 @@ export async function composeNativeScene(
       disposeObjectSubtree(root);
     },
   };
+  return handle;
 }
 
 /**

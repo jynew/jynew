@@ -228,6 +228,8 @@ pub struct SteamWorkshopItemPayload {
     pub jyx3_mod_version: Option<String>,
     pub jyx3_mod_author: Option<String>,
     pub jyx3_mod_description: Option<String>,
+    #[serde(default)]
+    pub jyx3_mod_tags: Vec<String>,
     pub jyx3_mod_cover_path: Option<String>,
     pub jyx3_mod_logo_path: Option<String>,
     #[serde(default)]
@@ -1522,6 +1524,7 @@ pub struct InspectedWorkshopDir {
     pub mod_version: Option<String>,
     pub mod_author: Option<String>,
     pub mod_description: Option<String>,
+    pub mod_tags: Vec<String>,
     pub mod_cover_path: Option<String>,
     pub mod_logo_path: Option<String>,
     pub mod_protected: bool,
@@ -1534,6 +1537,7 @@ struct ParsedManifestMeta {
     mod_version: Option<String>,
     mod_author: Option<String>,
     mod_description: Option<String>,
+    mod_tags: Vec<String>,
     mod_cover_path: Option<String>,
     mod_logo_path: Option<String>,
     mod_protected: bool,
@@ -1593,6 +1597,16 @@ fn parsed_meta_from_json_value(json: &Value, project_dir: Option<&Path>) -> Pars
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     };
+    let mut mod_tags: Vec<String> = Vec::new();
+    if let Some(arr) = meta.get("tags").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(tag) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if !mod_tags.iter().any(|existing| existing == tag) {
+                    mod_tags.push(tag.to_string());
+                }
+            }
+        }
+    }
     let (mod_cover_path, mod_logo_path) = extract_cover_and_logo(json, project_dir);
     ParsedManifestMeta {
         mod_id: get_str("id"),
@@ -1600,6 +1614,7 @@ fn parsed_meta_from_json_value(json: &Value, project_dir: Option<&Path>) -> Pars
         mod_version: get_str("version"),
         mod_author: get_str("author"),
         mod_description: get_str("description"),
+        mod_tags,
         mod_cover_path,
         mod_logo_path,
         mod_protected: is_protected_mod_json(json),
@@ -1608,7 +1623,8 @@ fn parsed_meta_from_json_value(json: &Value, project_dir: Option<&Path>) -> Pars
 
 fn read_manifest_meta(manifest_path: &Path) -> Option<ParsedManifestMeta> {
     let raw = read_text_with_limit(manifest_path, MAX_MANIFEST_READ_BYTES)?;
-    let json: Value = serde_json::from_str(&raw).ok()?;
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let json: Value = serde_json::from_str(trimmed).ok()?;
     Some(parsed_meta_from_json_value(&json, manifest_path.parent()))
 }
 
@@ -1702,27 +1718,11 @@ fn extract_json_object_after_key<'a>(src: &'a str, key: &str) -> Option<&'a str>
     None
 }
 
-fn read_large_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMeta> {
-    use std::io::Read;
-    let fname = json_path.file_name()?.to_string_lossy().to_ascii_lowercase();
-    if !fname.ends_with(".jyx3mod.json") {
+fn parse_large_single_file_mod_meta_prefix(buf: &[u8]) -> Option<ParsedManifestMeta> {
+    if buf.is_empty() {
         return None;
     }
-    let mut file = fs::File::open(json_path).ok()?;
-    let mut buf = vec![0u8; LARGE_SINGLE_FILE_HEADER_BYTES];
-    let mut read_total = 0usize;
-    while read_total < buf.len() {
-        match file.read(&mut buf[read_total..]) {
-            Ok(0) => break,
-            Ok(n) => read_total += n,
-            Err(_) => return None,
-        }
-    }
-    if read_total == 0 {
-        return None;
-    }
-    buf.truncate(read_total);
-    let prefix = String::from_utf8_lossy(&buf);
+    let prefix = String::from_utf8_lossy(buf);
     let trimmed = prefix.trim_start_matches('\u{feff}');
     if !trimmed.trim_start().starts_with('{') {
         return None;
@@ -1730,8 +1730,10 @@ fn read_large_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMet
     let has_protected_marker = trimmed.contains("\"jyx3-protected-mod/v1\"")
         || trimmed.contains("\"protected\":true")
         || trimmed.contains("\"protected\": true");
-    let has_mod_marker = trimmed.contains("\"scenes\"")
-        || has_protected_marker
+    let has_mod_marker = has_protected_marker
+        || trimmed.contains("\"scenes\"")
+        || trimmed.contains("\"startSceneId\"")
+        || trimmed.contains("\"protagonistId\"")
         || trimmed.contains("\"payload\"");
     if !has_mod_marker {
         return None;
@@ -1754,6 +1756,26 @@ fn read_large_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMet
     })
 }
 
+fn read_large_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMeta> {
+    use std::io::Read;
+    let fname = json_path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if !fname.ends_with(".jyx3mod.json") {
+        return None;
+    }
+    let mut file = fs::File::open(json_path).ok()?;
+    let mut buf = vec![0u8; LARGE_SINGLE_FILE_HEADER_BYTES];
+    let mut read_total = 0usize;
+    while read_total < buf.len() {
+        match file.read(&mut buf[read_total..]) {
+            Ok(0) => break,
+            Ok(n) => read_total += n,
+            Err(_) => return None,
+        }
+    }
+    buf.truncate(read_total);
+    parse_large_single_file_mod_meta_prefix(&buf)
+}
+
 fn read_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMeta> {
     let meta = fs::metadata(json_path).ok()?;
     if !meta.is_file() {
@@ -1763,7 +1785,8 @@ fn read_single_file_mod_meta(json_path: &Path) -> Option<ParsedManifestMeta> {
         return read_large_single_file_mod_meta(json_path);
     }
     let raw = fs::read_to_string(json_path).ok()?;
-    let json: Value = serde_json::from_str(&raw).ok()?;
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let json: Value = serde_json::from_str(trimmed).ok()?;
     let mod_meta = json.get("meta")?;
     if !mod_meta.is_object() {
         return None;
@@ -1895,6 +1918,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
             mod_version: meta.mod_version,
             mod_author: meta.mod_author,
             mod_description: meta.mod_description,
+            mod_tags: meta.mod_tags,
             mod_cover_path: meta.mod_cover_path,
             mod_logo_path: meta.mod_logo_path,
             mod_protected: meta.mod_protected,
@@ -1945,6 +1969,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                     mod_version: meta.mod_version,
                     mod_author: meta.mod_author,
                     mod_description: meta.mod_description,
+                    mod_tags: meta.mod_tags,
                     mod_cover_path: meta.mod_cover_path,
                     mod_logo_path: meta.mod_logo_path,
                     mod_protected: meta.mod_protected,
@@ -1973,6 +1998,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                             mod_version: meta.mod_version,
                             mod_author: meta.mod_author,
                             mod_description: meta.mod_description,
+                            mod_tags: meta.mod_tags,
                             mod_cover_path: meta.mod_cover_path,
                             mod_logo_path: meta.mod_logo_path,
                             mod_protected: meta.mod_protected,
@@ -2005,6 +2031,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                 mod_version: legacy_meta.mod_version,
                 mod_author: legacy_meta.mod_author,
                 mod_description: legacy_meta.mod_description,
+                mod_tags: Vec::new(),
                 mod_cover_path: None,
                 mod_logo_path: None,
                 mod_protected: false,
@@ -2028,6 +2055,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                     mod_version: meta.mod_version,
                     mod_author: meta.mod_author,
                     mod_description: meta.mod_description,
+                    mod_tags: meta.mod_tags,
                     mod_cover_path: meta.mod_cover_path,
                     mod_logo_path: meta.mod_logo_path,
                     mod_protected: meta.mod_protected,
@@ -2056,6 +2084,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                 mod_version: legacy_meta.mod_version,
                 mod_author: legacy_meta.mod_author,
                 mod_description: legacy_meta.mod_description,
+                mod_tags: Vec::new(),
                 mod_cover_path: None,
                 mod_logo_path: None,
                 mod_protected: false,
@@ -2077,6 +2106,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                         mod_version: sub_meta.mod_version,
                         mod_author: sub_meta.mod_author,
                         mod_description: sub_meta.mod_description,
+                        mod_tags: Vec::new(),
                         mod_cover_path: None,
                         mod_logo_path: None,
                         mod_protected: false,
@@ -2122,6 +2152,7 @@ pub fn inspect_workshop_install_dir(dir: &Path) -> InspectedWorkshopDir {
                     mod_version: meta.mod_version,
                     mod_author: meta.mod_author,
                     mod_description: meta.mod_description,
+                    mod_tags: meta.mod_tags,
                     mod_cover_path: None,
                     mod_logo_path: None,
                     mod_protected: meta.mod_protected,
@@ -2150,10 +2181,10 @@ fn read_zip_mod_meta(zip_path: &Path) -> Option<ParsedManifestMeta> {
     let file = fs::File::open(zip_path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
 
-    let mut manifest_entry: Option<(usize, String)> = None;
-    let mut single_json_entry: Option<(usize, usize, String)> = None;
+    let mut manifest_entry: Option<(usize, usize)> = None;
+    let mut single_json_entry: Option<(usize, usize, usize)> = None;
     for i in 0..archive.len() {
-        let Ok(entry) = archive.by_index(i) else {
+        let Ok(entry) = archive.by_index_raw(i) else {
             continue;
         };
         if entry.is_dir() {
@@ -2172,7 +2203,7 @@ fn read_zip_mod_meta(zip_path: &Path) -> Option<ParsedManifestMeta> {
         if base == "mod.manifest.json" {
             let depth = segs.len();
             if manifest_entry.as_ref().map(|(d, _)| depth < *d).unwrap_or(true) {
-                manifest_entry = Some((depth, norm.to_string()));
+                manifest_entry = Some((depth, i));
             }
         } else if base.ends_with(".jyx3mod.json") || base == "mod.json" {
             let rank = if base.ends_with(".jyx3mod.json") { 0 } else { 1 };
@@ -2182,28 +2213,30 @@ fn read_zip_mod_meta(zip_path: &Path) -> Option<ParsedManifestMeta> {
                 .map(|(r, d, _)| (rank, depth) < (*r, *d))
                 .unwrap_or(true)
             {
-                single_json_entry = Some((rank, depth, norm.to_string()));
+                single_json_entry = Some((rank, depth, i));
             }
         }
     }
 
-    if let Some((_, name)) = manifest_entry {
+    if let Some((_, idx)) = manifest_entry {
         use std::io::Read;
-        let entry = archive.by_name(&name).ok()?;
+        let entry = archive.by_index(idx).ok()?;
         let mut raw = String::new();
         entry.take(2 * 1024 * 1024).read_to_string(&mut raw).ok()?;
-        let json: Value = serde_json::from_str(&raw).ok()?;
+        let trimmed = raw.trim_start_matches('\u{feff}');
+        let json: Value = serde_json::from_str(trimmed).ok()?;
         return Some(parsed_meta_from_json_value(&json, None));
     }
 
-    if let Some((_, _, name)) = single_json_entry {
+    if let Some((_, _, idx)) = single_json_entry {
         use std::io::Read;
-        let mut entry = archive.by_name(&name).ok()?;
+        let entry = archive.by_index(idx).ok()?;
         let size = entry.size();
         if size <= MAX_SINGLE_FILE_FULL_PARSE_BYTES {
             let mut raw = String::new();
-            entry.read_to_string(&mut raw).ok()?;
-            let json: Value = serde_json::from_str(&raw).ok()?;
+            entry.take(MAX_SINGLE_FILE_FULL_PARSE_BYTES + 1).read_to_string(&mut raw).ok()?;
+            let trimmed = raw.trim_start_matches('\u{feff}');
+            let json: Value = serde_json::from_str(trimmed).ok()?;
             let mod_meta = json.get("meta")?;
             if !mod_meta.is_object() {
                 return None;
@@ -2217,26 +2250,8 @@ fn read_zip_mod_meta(zip_path: &Path) -> Option<ParsedManifestMeta> {
             return Some(parsed_meta_from_json_value(&json, None));
         } else {
             let mut buf = Vec::with_capacity(64 * 1024);
-            entry.take(256 * 1024).read_to_end(&mut buf).ok()?;
-            let prefix = String::from_utf8_lossy(&buf);
-            let has_protected =
-                prefix.contains("\"jyx3Protected\"") || prefix.contains("\"jyx3-protected\"");
-            if let Some(meta_json) = extract_json_object_after_key(&prefix, "\"meta\"") {
-                if let Ok(meta_val) = serde_json::from_str::<Value>(&meta_json) {
-                    if meta_val.is_object() {
-                        let wrapped = if has_protected {
-                            serde_json::json!({ "meta": meta_val, "protected": true })
-                        } else {
-                            serde_json::json!({ "meta": meta_val })
-                        };
-                        return Some(parsed_meta_from_json_value(&wrapped, None));
-                    }
-                }
-            }
-            return Some(ParsedManifestMeta {
-                mod_protected: has_protected,
-                ..Default::default()
-            });
+            entry.take(LARGE_SINGLE_FILE_HEADER_BYTES as u64).read_to_end(&mut buf).ok()?;
+            return parse_large_single_file_mod_meta_prefix(&buf);
         }
     }
     None
@@ -2780,6 +2795,7 @@ fn assemble_item_payload(
         jyx3_mod_version: inspected.mod_version,
         jyx3_mod_author: inspected.mod_author,
         jyx3_mod_description: inspected.mod_description,
+        jyx3_mod_tags: inspected.mod_tags,
         jyx3_mod_cover_path: inspected.mod_cover_path,
         jyx3_mod_logo_path: inspected.mod_logo_path,
         jyx3_mod_protected: inspected.mod_protected,
@@ -4318,5 +4334,95 @@ mod tests {
         );
         let non_steam = Path::new(r"D:\Games\WuxiaGO\wuxia_launch.exe");
         assert_eq!(steam_library_from_exe_path(non_steam), None);
+    }
+
+    #[test]
+    fn inspects_large_protected_and_plain_zip_mods_with_tags() {
+        use std::io::Write;
+        let base = std::env::temp_dir().join(format!(
+            "jyx3_ws_zip_large_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+
+        // (a) > 8 MiB protected single-file MOD inside a .zip
+        let dir_a = base.join("a_protected");
+        fs::create_dir_all(&dir_a).unwrap();
+        {
+            let f = fs::File::create(dir_a.join("secret.zip")).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zw.start_file("secret.jyx3mod.json", opts).unwrap();
+            let head = r#"{"format":"jyx3-protected-mod/v1","protected":true,"meta":{"id":"zip_sec_1","name":"秘境加密包","version":"2.3.4","author":"加密作者","tags":["武侠","剧情"]},"payload":""#;
+            zw.write_all(head.as_bytes()).unwrap();
+            let chunk = vec![b'A'; 64 * 1024];
+            for _ in 0..144 {
+                zw.write_all(&chunk).unwrap();
+            }
+            zw.write_all(br#""}"#).unwrap();
+            zw.finish().unwrap();
+        }
+        let res_a = inspect_workshop_install_dir(&dir_a);
+        assert_eq!(res_a.compatibility, "jyx3-single-file");
+        assert_eq!(res_a.mod_id.as_deref(), Some("zip_sec_1"));
+        assert_eq!(res_a.mod_name.as_deref(), Some("秘境加密包"));
+        assert_eq!(res_a.mod_version.as_deref(), Some("2.3.4"));
+        assert_eq!(res_a.mod_author.as_deref(), Some("加密作者"));
+        assert_eq!(res_a.mod_tags, vec!["武侠".to_string(), "剧情".to_string()]);
+        assert!(res_a.mod_protected);
+
+        // (b) > 8 MiB plain .jyx3mod.json with UTF-8 BOM inside a .zip
+        let dir_b = base.join("b_plain");
+        fs::create_dir_all(&dir_b).unwrap();
+        {
+            let f = fs::File::create(dir_b.join("plain.zip")).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zw.start_file("plain.jyx3mod.json", opts).unwrap();
+            let head = "\u{feff}{\"meta\":{\"id\":\"zip_plain_1\",\"name\":\"普通大包\",\"version\":\"1.0.5\",\"author\":\"作者甲\",\"tags\":[\"高自由度\"]},\"scenes\":[{\"id\":\"s1\",\"note\":\"";
+            zw.write_all(head.as_bytes()).unwrap();
+            let chunk = vec![b'B'; 64 * 1024];
+            for _ in 0..144 {
+                zw.write_all(&chunk).unwrap();
+            }
+            zw.write_all(br#""}]}"#).unwrap();
+            zw.finish().unwrap();
+        }
+        let res_b = inspect_workshop_install_dir(&dir_b);
+        assert_eq!(res_b.compatibility, "jyx3-single-file");
+        assert_eq!(res_b.mod_id.as_deref(), Some("zip_plain_1"));
+        assert_eq!(res_b.mod_version.as_deref(), Some("1.0.5"));
+        assert_eq!(res_b.mod_author.as_deref(), Some("作者甲"));
+        assert_eq!(res_b.mod_tags, vec!["高自由度".to_string()]);
+        assert!(!res_b.mod_protected);
+
+        // (c) Multi-file manifest with Windows backslash path inside a .zip
+        let dir_c = base.join("c_backslash");
+        fs::create_dir_all(&dir_c).unwrap();
+        {
+            let f = fs::File::create(dir_c.join("multi.zip")).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file(r"wrapper\mod.manifest.json", opts).unwrap();
+            zw.write_all(
+                r#"{"meta":{"id":"zip_multi_1","name":"多文件包","version":"3.1.0","author":"作者乙","tags":["沙盒","多结局"]}}"#
+                    .as_bytes(),
+            )
+            .unwrap();
+            zw.finish().unwrap();
+        }
+        let res_c = inspect_workshop_install_dir(&dir_c);
+        assert_eq!(res_c.compatibility, "jyx3-single-file");
+        assert_eq!(res_c.mod_id.as_deref(), Some("zip_multi_1"));
+        assert_eq!(res_c.mod_version.as_deref(), Some("3.1.0"));
+        assert_eq!(res_c.mod_author.as_deref(), Some("作者乙"));
+        assert_eq!(res_c.mod_tags, vec!["沙盒".to_string(), "多结局".to_string()]);
+        assert!(!res_c.mod_protected);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

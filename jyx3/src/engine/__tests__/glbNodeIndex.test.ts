@@ -3,6 +3,16 @@ import * as THREE from 'three';
 import { createGlbPathMatcher, indexGlbNodePaths, matchesGlbPath } from '../core/glbNodeIndex';
 import { applyOriginalGlbNodeNames } from '../core/AssetCache';
 
+it('indexes shadow markers with the same numbered siblings and order as a full scan', () => {
+  const paths = ['Level/Wall_2', 'Level/Wall', 'Level/Wall#3', 'Level/Wall_1#2', 'World/Wall', 'Level/Window'];
+  const shadow = createGlbPathMatcher(paths, true);
+  const exact = createGlbPathMatcher(paths);
+  for (const query of ['Level/Wall', 'Level/Wall_2', 'Level/Wall#3', 'Level/Window']) {
+    expect(shadow(query)).toEqual(paths.filter(path => matchesGlbPath(path, query)));
+  }
+  expect(exact('Level/Wall')).toEqual(['Level/Wall', 'Level/Wall#3']);
+});
+
 describe('glbNodeIndex path matching', () => {
   it('prefers exact matches over numeric-suffix siblings (Row 124)', () => {
     const matcher = createGlbPathMatcher([

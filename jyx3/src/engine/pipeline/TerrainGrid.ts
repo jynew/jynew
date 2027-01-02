@@ -264,7 +264,7 @@ function rasterizeTriangleMaxY(
  * + buildings + roofs + static batches) into a HalfFloat DataTexture matching GLSL `uGroundHeights`.
  * Runs once per scene load in ~5–20ms with zero runtime frame cost and no WebGL dependency.
  */
-function rasterizeSceneSurface(root: THREE.Object3D, opts: SceneSurfaceHeightFieldOptions) {
+function* rasterizeSceneSurface(root: THREE.Object3D, opts: SceneSurfaceHeightFieldOptions) {
   root.updateMatrixWorld(true);
   const side = Math.max(8, Math.min(512, Math.trunc(opts.resolution ?? (opts.isWorldMap ? 384 : 256))));
   const baseGrid = opts.baseTerrainGrid ?? null;
@@ -315,6 +315,7 @@ function rasterizeSceneSurface(root: THREE.Object3D, opts: SceneSurfaceHeightFie
 
   if (baseGrid) {
     for (let iz = 0; iz < side; iz++) {
+      if (iz && iz % 64 === 0) yield;
       const wz = minZ + (iz + 0.5) * stepZ;
       const rowOff = iz * side;
       for (let ix = 0; ix < side; ix++) {
@@ -333,6 +334,7 @@ function rasterizeSceneSurface(root: THREE.Object3D, opts: SceneSurfaceHeightFie
   const instMat = new THREE.Matrix4();
   const worldMat = new THREE.Matrix4();
 
+  let indicesProcessed = 0;
   for (const mesh of meshes) {
     const geo = mesh.geometry;
     const posAttr = geo.getAttribute('position');
@@ -369,6 +371,11 @@ function rasterizeSceneSurface(root: THREE.Object3D, opts: SceneSurfaceHeightFie
         if (!isMaterialSolidForSnow(mat)) continue;
         const start = grp.start;
         const end = Math.min(start + grp.count, index ? index.count : posAttr.count);
+        indicesProcessed += end - start;
+        if (indicesProcessed >= 24_576) {
+          indicesProcessed = 0;
+          yield;
+        }
         for (let k = start; k + 2 < end; k += 3) {
           const ia = index ? index.getX(k) : k;
           const ib = index ? index.getX(k + 1) : k + 1;
@@ -497,20 +504,42 @@ function rasterizeSceneSurface(root: THREE.Object3D, opts: SceneSurfaceHeightFie
   return { side, minX, minZ, spanX, spanZ, heights, minValidY, shelter };
 }
 
-type SurfaceSamples = NonNullable<ReturnType<typeof rasterizeSceneSurface>>;
+function finishSurface(steps: ReturnType<typeof rasterizeSceneSurface>) {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+type SurfaceSamples = NonNullable<ReturnType<typeof finishSurface>>;
 
 /** A few CPU grids only, never meshes, materials, GL textures or live actors.
  * Four 384² maps plus shelter flags fit in 3 MiB, even on the lowest tier. */
 export class SceneSurfaceCache {
   private readonly samples = new Map<object, { variant: string; meta: object | null; data: SurfaceSamples }>();
 
-  getOrBuild(key: object, variant: string, meta: object | null, root: THREE.Object3D,
-    options: SceneSurfaceHeightFieldOptions): TerrainHeightField | null {
+  async getOrBuild(key: object, variant: string, meta: object | null, root: THREE.Object3D,
+    options: SceneSurfaceHeightFieldOptions, pause?: () => Promise<boolean>) {
     const saved = this.samples.get(key);
-    this.samples.delete(key);
-    const data = saved && saved.variant === variant && saved.meta === meta
-      ? saved.data : rasterizeSceneSurface(root, options);
+    let data = saved?.variant === variant && saved.meta === meta ? saved.data : null;
+    if (!data) {
+      const steps = rasterizeSceneSurface(root, options);
+      if (pause) {
+        // Yield only between rows or complete geometry groups. A partial
+        // height field must never be published to another scene load.
+        let start = performance.now();
+        let step = steps.next();
+        while (!step.done) {
+          if (performance.now() - start >= 5) {
+            if (await pause()) return undefined;
+            start = performance.now();
+          }
+          step = steps.next();
+        }
+        data = step.value;
+      } else data = finishSurface(steps);
+    }
     if (!data) return null;
+    this.samples.delete(key);
     if (this.samples.size >= 4) this.samples.delete(this.samples.keys().next().value!);
     this.samples.set(key, { variant, meta, data });
     return createSurfaceTexture(data);
@@ -524,7 +553,7 @@ export class SceneSurfaceCache {
 export function buildSceneSurfaceHeightField(
   root: THREE.Object3D, opts: SceneSurfaceHeightFieldOptions = {}
 ): TerrainHeightField | null {
-  const data = rasterizeSceneSurface(root, opts);
+  const data = finishSurface(rasterizeSceneSurface(root, opts));
   return data && createSurfaceTexture(data);
 }
 

@@ -37,6 +37,7 @@ import {
   getItemIconUrl,
   getPortraitUrl,
 } from '../../../assets/jyx2Assets';
+import { isLocalModAssetPath, useResolvedAsset } from '../../../assets/assetResolver';
 import {
   applyTableCsvPreviewToMod,
   exportBuiltinTableToCsv,
@@ -305,13 +306,11 @@ export const DataConfigHubPanel: React.FC = () => {
         sortable: false,
         getValue: (c) => c.portraitId,
         renderCustom: (c) => (
-          <img
-            src={getPortraitUrl(c.portraitId, c.name, headPrefix)}
-            alt={c.name}
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(c.portraitId, c.name);
-            }}
-            className="mx-auto h-7 w-7 rounded-md border border-stone-700 bg-stone-950 object-cover"
+          <HubAvatarImg
+            raw={c.portraitId}
+            name={c.name}
+            headPrefix={headPrefix}
+            kind="portrait"
           />
         ),
       },
@@ -772,14 +771,7 @@ export const DataConfigHubPanel: React.FC = () => {
         sortable: false,
         getValue: (it) => it.iconId,
         renderCustom: (it) => (
-          <img
-            src={getItemIconUrl(it.iconId)}
-            alt={it.name}
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).src = getFallbackItemIconUrl(it.iconId);
-            }}
-            className="mx-auto h-7 w-7 rounded-md border border-stone-700 bg-stone-950 object-contain p-0.5"
-          />
+          <HubAvatarImg raw={it.iconId} name={it.name} kind="icon" />
         ),
       },
       {
@@ -2603,5 +2595,41 @@ export const DataConfigHubPanel: React.FC = () => {
         />
       )}
     </div>
+  );
+};
+
+const HubAvatarImg: React.FC<{
+  raw?: string;
+  name: string;
+  headPrefix?: string;
+  kind: 'portrait' | 'icon';
+}> = ({ raw, name, headPrefix, kind }) => {
+  const isLocal = Boolean(raw && isLocalModAssetPath(raw));
+  const { url, pending } = useResolvedAsset(isLocal ? raw! : '');
+  const fallback =
+    kind === 'portrait' ? getFallbackPortraitUrl(raw, name) : getFallbackItemIconUrl(raw);
+  const src = isLocal
+    ? pending
+      ? ''
+      : url || fallback
+    : kind === 'portrait'
+      ? getPortraitUrl(raw, name, headPrefix)
+      : getItemIconUrl(raw);
+  if (!src) {
+    return (
+      <div className="mx-auto h-7 w-7 animate-pulse rounded-md border border-stone-700 bg-stone-950" />
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={name}
+      onError={(e) => {
+        (e.currentTarget as HTMLImageElement).src = fallback;
+      }}
+      className={`mx-auto h-7 w-7 rounded-md border border-stone-700 bg-stone-950 ${
+        kind === 'portrait' ? 'object-cover' : 'object-contain p-0.5'
+      }`}
+    />
   );
 };

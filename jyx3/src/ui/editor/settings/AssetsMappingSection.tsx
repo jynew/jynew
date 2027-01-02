@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { audioEngine, resolveModMusicPrefix } from '../../../assets/audioEngine';
 import { getFallbackPortraitUrl, getPortraitUrl } from '../../../assets/jyx2Assets';
+import { isLocalModAssetPath, useResolvedAsset } from '../../../assets/assetResolver';
 import { ensureJyx2MetaDefaults } from '../../../core/editor/projectSettingsSearch';
 import { useEditorStore } from '../../../store/editorStore';
 import { FieldLabel, SettingsCard } from './SettingsWidgets';
@@ -190,17 +191,7 @@ export const AssetsMappingSection: React.FC = () => {
                     key={`${item.id}-${i}`}
                     className="flex items-center gap-1.5 rounded-lg border border-stone-800 bg-stone-900/90 py-1 pr-2 pl-1"
                   >
-                    <img
-                      src={getPortraitUrl(item.id, item.name, headPrefix)}
-                      alt={item.name}
-                      onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
-                          item.id,
-                          item.name
-                        );
-                      }}
-                      className="h-7 w-7 rounded object-cover"
-                    />
+                    <PortraitSampleImg id={item.id} name={item.name} headPrefix={headPrefix} />
                     <span className="max-w-[68px] truncate text-[10px] text-stone-300">
                       {item.name}
                     </span>
@@ -436,5 +427,32 @@ export const AssetsMappingSection: React.FC = () => {
         )}
       </SettingsCard>
     </div>
+  );
+};
+
+const PortraitSampleImg: React.FC<{
+  id: string;
+  name: string;
+  headPrefix: string;
+}> = ({ id, name, headPrefix }) => {
+  const isLocal = Boolean(id && isLocalModAssetPath(id));
+  const { url, pending } = useResolvedAsset(isLocal ? id : '');
+  const src = isLocal
+    ? pending
+      ? ''
+      : url || getFallbackPortraitUrl(id, name)
+    : getPortraitUrl(id, name, headPrefix);
+  if (!src) {
+    return <div className="h-7 w-7 animate-pulse rounded bg-stone-950" />;
+  }
+  return (
+    <img
+      src={src}
+      alt={name}
+      onError={(e) => {
+        (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(id, name);
+      }}
+      className="h-7 w-7 rounded object-cover"
+    />
   );
 };

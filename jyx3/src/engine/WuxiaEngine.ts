@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AdaptiveQuality, deviceQuality, graphicsBackend } from './core/graphicsQuality';
+import { AdaptiveQuality, detectMobileBrowser, deviceQuality, graphicsBackend } from './core/graphicsQuality';
 import {
   getRuntimeAssetContextVersion,
   isLocalModAssetPath,
@@ -78,6 +78,7 @@ import {
   disposeObjectSubtree,
   fetchChestClips,
   loadNativeModelAsset,
+  primeSceneBytes,
   primeSceneRequests,
   waitAnimationFrames,
   waitForPendingTextures,
@@ -88,6 +89,7 @@ import { EngineCore } from './core/EngineCore';
 import { matchesGlbPath, resolveIndexedGlbNode } from './core/glbNodeIndex';
 import { finishPendingShaderLinks, PostProcessingPipeline } from './core/PostProcessingPipeline';
 import { canReuseStaticScene, returnSceneBudget, SceneReturnCache } from './pipeline/SceneReturnCache';
+import { warmArrival } from './pipeline/SceneWarmup';
 import { SceneVfxSystem } from './pipeline/SceneVfxSystem';
 import type {
   AnimatedCharacterHandle,
@@ -298,6 +300,11 @@ export class WuxiaEngine {
   private pendingMovePlayer: { targetName: string; parentPath?: string; targetObj?: string } | null = null;
   private loadSeq = 0;
   private readonly sceneReturns = new SceneReturnCache();
+  private portalRead = 0;
+  private playerUrl?: string;
+  private preparedPlayer?: { url: string; revision: number; model: AnimatedCharacterHandle };
+  private readonly drawnScenes = new WeakSet<ComposedSceneHandle>();
+  private readonly preparedNavigation = new WeakMap<ComposedSceneHandle, NavMeshPathfinder>();
   private readonly sceneSurfaces = new SceneSurfaceCache();
   private sceneReady = false;
   private composingWorld = false;
@@ -364,9 +371,8 @@ export class WuxiaEngine {
   private bigMapLabelSprites: Array<{
     portalId: string;
     isHome: boolean;
-    label: string;
     sprite: THREE.Sprite;
-    tex: THREE.CanvasTexture;
+    tex: THREE.Texture;
     mat: THREE.SpriteMaterial;
   }> = [];
   private lastEmittedLabelCount = -1;
@@ -469,7 +475,8 @@ export class WuxiaEngine {
   constructor(
     container: HTMLElement,
     callbacks: WuxiaEngineCallbacks = {},
-    initialQuality: GraphicsQuality = 'extreme'
+    initialQuality: GraphicsQuality = 'extreme',
+    private standby = false
   ) {
     this.callbacks = callbacks;
     this.core = new EngineCore(container, initialQuality);
@@ -513,7 +520,6 @@ export class WuxiaEngine {
     this.cameraRig.orbitControls.disconnect();
     this.cameraRig.orbitControls.connect();
 
-    this.bindInputEvents();
     this.post.onFallbackCallback((reason) => {
       if (this.disposed) return;
       this.postFallbackTriggered = true;
@@ -575,7 +581,47 @@ export class WuxiaEngine {
       }
       this.core.requestForceRedraw();
     });
+    if (standby) {
+      // clearWorld removes the temporary VFX lights on the first real load.
+      // Exclude them now so the shader light counts match that first frame.
+      this.worldGroup.visible = false;
+    } else {
+      this.bindInputEvents();
+      this.startLoop();
+    }
+  }
+
+  /** Only used while the player creates a character. No gameplay, global
+   * input handlers, visible canvas or render loop until activation. */
+  public static prepareStart(scene: SceneDef, quality: GraphicsQuality, automatic: boolean, playerUrl?: string): WuxiaEngine | undefined {
+    const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    if (detectMobileBrowser() || returnSceneBudget(false, quality, memory) < 160 * 1024 * 1024 ||
+        !canReuseStaticScene(scene) || scene.variants || !canPreloadScene()) return;
+    const engine = new WuxiaEngine(document.createElement('div'), {}, quality, true);
+    try {
+      engine.setGraphicsQuality(engine.configureGraphicsBudget(quality, automatic));
+      if (engine.sceneBudget() >= 160 * 1024 * 1024) {
+        engine.prepareDestination(scene, scene.spawnPoint, playerUrl);
+        engine.post.primePasses();
+        if (scene.chests.length) void fetchChestClips().catch(() => {});
+        return engine;
+      }
+    } catch {
+      // Ordinary gameplay will retry renderer setup and report failures.
+    }
+    engine.dispose();
+  }
+
+  public activateStart(container: HTMLElement, callbacks: WuxiaEngineCallbacks): boolean {
+    if (!this.standby || this.disposed || this.core.isContextLost() || this.autoCompatFallbackApplied ||
+        this.post.isDirectRenderFallback()) return false;
+    this.core.attachTo(container);
+    this.standby = false;
+    this.worldGroup.visible = true;
+    Object.assign(this.callbacks, callbacks);
+    this.bindInputEvents();
     this.startLoop();
+    return true;
   }
 
   public enableCompatibilityRenderMode(): void {
@@ -765,13 +811,83 @@ export class WuxiaEngine {
     for (const c of chars) this.characterCatalog.set(c.id, c);
   }
 
-  /** Start I/O only once the destination is actually offered at a portal.
-   * Never assemble, upload or evict the active world while the player moves. */
-  public primePortal(scene: SceneDef): void {
-    if (this.disposed || this.mode !== 'explore' || !this.sceneReady ||
-        this.sceneReturns.contains(scene) || scene === this.currentSceneDef ||
+  private sceneBudget(): number {
+    return returnSceneBudget(this.core.isMobile(), this.core.getQuality(),
+      (navigator as Navigator & { deviceMemory?: number }).deviceMemory, this.backend === 'software');
+  }
+
+  public canDeferScenePoster(def: SceneDef): boolean {
+    const quickRestore = !this.core.isMobile() && this.sceneBudget() >= 160 * 1024 * 1024;
+    return !this.disposed && this.sceneReady && this.mode === 'explore' &&
+      this.sceneReturns.ready(def, this.core.getQuality(), getRuntimeAssetContextVersion(),
+        quickRestore ? this.drawnScenes : undefined);
+  }
+
+  /** Only prepare a destination already offered to the player. Never attach
+   * actors, register live prefab sources or run events for a speculative map. */
+  public primePortal(scene: SceneDef, spawn: THREE.Vector3Like = scene.spawnPoint): void {
+    if (this.disposed || this.mode !== 'explore' || !this.sceneReady || scene === this.currentSceneDef) return;
+    this.sceneReturns.cancelPreparation(scene);
+    this.portalRead++;
+    if (this.sceneReturns.contains(scene, this.core.getQuality(), getRuntimeAssetContextVersion()) ||
         scene.variants || !canPreloadScene()) return;
-    primeSceneRequests(scene.sceneGltfUrl, scene.sceneMetaUrl);
+    if (!primeSceneRequests(scene.sceneGltfUrl, scene.sceneMetaUrl)) return;
+    this.prepareDestination(scene, spawn);
+  }
+
+  private prepareDestination(scene: SceneDef, spawn: THREE.Vector3Like, playerUrl = this.playerUrl): void {
+    const budget = this.sceneBudget();
+    if (!canReuseStaticScene(scene)) return;
+    const quality = this.core.getQuality();
+    const revision = getRuntimeAssetContextVersion();
+    if (this.core.isMobile() || budget < 160 * 1024 * 1024) {
+      const read = this.portalRead;
+      const seq = this.loadSeq;
+      if (budget) primeSceneBytes(scene.sceneGltfUrl!, () => this.disposed || this.loadSeq !== seq ||
+        this.portalRead !== read || revision !== getRuntimeAssetContextVersion() || !canPreloadScene());
+      return;
+    }
+    const nextLoad = this.loadSeq + 1;
+    // Use a fresh model for the destination's shader variants. Compiling
+    // the live player here would replace its current uniform bindings.
+    if (!this.preparedPlayer && playerUrl && /^\/assets\/jyx2-3d\/models\/[^/?#]+\.glb$/i.test(playerUrl)) {
+      void loadNativeCharacter(playerUrl).then(model => {
+        if (this.disposed || this.loadSeq >= nextLoad || this.preparedPlayer ||
+            revision !== getRuntimeAssetContextVersion()) disposeObjectSubtree(model.group);
+        else this.preparedPlayer = { url: playerUrl, revision, model };
+      }).catch(() => {}); // initPlayer will retry and handle missing assets.
+    }
+    this.sceneReturns.prepare({ def: scene, quality, revision }, budget, async task => {
+      const isCancelled = () => task.isCancelled() || this.disposed || this.loadSeq > nextLoad ||
+        revision !== getRuntimeAssetContextVersion();
+      const handle = await composeNativeScene(scene, quality, {
+        isCancelled, yieldToFrame: task.yieldToFrame,
+        maxAnisotropy: this.core.getMaxAnisotropy(), staticTerrainRange: this.staticTerrainRange,
+        surfaces: { cache: this.sceneSurfaces, revision },
+      });
+      if (!handle) return null;
+      try {
+        // Keep surface rasterisation and shader submission in separate tasks.
+        if (task.isBackground()) await task.yieldToFrame();
+        if (!isCancelled() && task.isBackground()) {
+          if (this.standby) this.configureSceneLighting(scene, handle);
+          await warmArrival(this.core, this.post, scene, handle, spawn, task, this.standby,
+            this.preparedPlayer?.model.group);
+        }
+        if (scene.isWorldMap && handle.meta?.navMesh && this.worldNavigation?.meta !== handle.meta &&
+            !isCancelled() && task.isBackground()) {
+          const nav = await NavMeshPathfinder.prepare(handle.meta.navMesh, handle.meta.navObstacles, task);
+          if (nav) this.preparedNavigation.set(handle, nav);
+        }
+      } catch {
+        // Optional warm-up never replaces the actual foreground checks.
+      }
+      if (isCancelled()) {
+        handle.dispose();
+        return null;
+      }
+      return handle;
+    }, texture => this.core.renderer.properties.has(texture));
   }
 
   /** True when the requested exploration scene (and its GLB composition if any) is already loaded in memory. */
@@ -793,6 +909,7 @@ export class WuxiaEngine {
     const isBattle = mode === 'battle';
     if (isEditor) this.sceneReturns.clear();
     if (isBattle) {
+      this.sceneReturns.cancelPreparation();
       this.composingWorld = false;
       this.loadSeq++;
       this.callbacks.onSceneLoading?.(false);
@@ -1442,13 +1559,8 @@ export class WuxiaEngine {
     this.playerName = next;
     for (const entry of this.bigMapLabelSprites) {
       if (!entry.isHome) continue;
-      const nextTitle = `${this.playerName}居`;
-      const rebuilt = this.buildBigMapLabelTexture(nextTitle);
-      entry.mat.map = rebuilt;
-      entry.mat.needsUpdate = true;
-      entry.tex.dispose();
-      entry.tex = rebuilt;
-      entry.label = nextTitle;
+      entry.tex.image = this.buildBigMapLabelCanvas(`${this.playerName}居`);
+      entry.tex.needsUpdate = true;
     }
   }
 
@@ -2353,10 +2465,7 @@ export class WuxiaEngine {
     const quality = this.core.getQuality();
     const revision = getRuntimeAssetContextVersion();
     const reusable = this.mode === 'explore' && canReuseStaticScene(sceneDef);
-    const budget = this.mode === 'explore' && hasRealGlb
-      ? returnSceneBudget(this.core.isMobile(), quality,
-          (navigator as Navigator & { deviceMemory?: number }).deviceMemory, this.backend === 'software')
-      : 0;
+    const budget = this.mode === 'explore' && hasRealGlb ? this.sceneBudget() : 0;
     const returning = budget ? this.sceneReturns.take(sceneDef, quality, revision) : undefined;
     if (!budget) this.sceneReturns.clear();
     this.clearWorld(this.sceneReady && !isSameScene ? budget : 0);
@@ -2376,6 +2485,11 @@ export class WuxiaEngine {
     });
 
     const composition = returning ?? compose();
+    if (mySeq === 1 && this.composingWorld && !returning) {
+      // Submit the fullscreen passes alongside I/O instead of drawing an
+      // empty world before the first map has even started loading.
+      this.post.primePasses();
+    }
 
     const size = sceneDef.groundSize || 64;
     const gridHelper = new THREE.GridHelper(size, Math.floor(size / 2), 0x78716c, 0x44403c);
@@ -2384,7 +2498,14 @@ export class WuxiaEngine {
     this.worldGroup.add(gridHelper);
     this.editor.alignmentGrid = gridHelper;
 
+    this.playerUrl = protagonistStyle === 'none' ? undefined : protagonistGltfUrl;
+    const candidate = this.preparedPlayer;
+    this.preparedPlayer = undefined;
+    const preparedModel = candidate && candidate.url === this.playerUrl && candidate.revision === revision
+      ? candidate.model : undefined;
+    if (candidate && !preparedModel) disposeObjectSubtree(candidate.model.group);
     const playerReady = this.player.initPlayer(sceneDef, protagonistStyle, protagonistGltfUrl, {
+      preparedModel,
       visible: this.mode === 'explore',
       isCancelled: () => this.disposed || this.loadSeq !== mySeq,
       onModelReady: group => this.applyCurrentQuality(group),
@@ -2464,7 +2585,9 @@ export class WuxiaEngine {
               }));
             const nav = sameMap
               ? new NavMeshPathfinder(saved.nav)
-              : new NavMeshPathfinder(composed.meta.navMesh, 8, composed.meta.navObstacles);
+              : this.preparedNavigation.get(composed) ??
+                new NavMeshPathfinder(composed.meta.navMesh, 8, composed.meta.navObstacles);
+            this.preparedNavigation.delete(composed);
             if (sceneDef.isWorldMap) {
               let initMask = NAV_AREA_NORMAL;
               if (composed.meta.secretNavs?.length) {
@@ -2779,18 +2902,22 @@ export class WuxiaEngine {
           // A restored scene keeps its linked shaders. Still render a real
           // frame for the new camera, lighting, actors and visibility flags.
           this.composingWorld = false;
+          const alreadyDrawn = restored && this.drawnScenes.has(composed);
           try {
-            if (restored) this.post.render();
+            if (alreadyDrawn) this.post.render();
             else this.warmSceneShaders(this.worldGroup);
+            this.drawnScenes.add(composed);
           } catch {
             // Safe fallback on mocked/headless WebGL contexts
+          } finally {
+            composed.releaseWarmup?.();
           }
           if (this.disposed || this.loadSeq !== mySeq) return;
           if (this.mode === 'explore') {
             this.restoreRoleAnimations();
             this.checkEnterTriggers(true);
           }
-          await waitAnimationFrames(2);
+          await waitAnimationFrames(alreadyDrawn ? 1 : 2);
           if (!this.disposed && this.loadSeq === mySeq) this.sceneReady = true;
         } else if (hasPlayerGlb) {
           await Promise.race([playerReady, new Promise<void>((r) => setTimeout(r, 8000))]);
@@ -3305,7 +3432,6 @@ export class WuxiaEngine {
         this.bigMapLabelSprites.push({
           portalId: portal.id,
           isHome,
-          label: title,
           ...created,
         });
       }
@@ -3374,7 +3500,7 @@ export class WuxiaEngine {
     this.pickableEntities.push(obj);
   }
 
-  private buildBigMapLabelTexture(text: string): THREE.CanvasTexture {
+  private buildBigMapLabelCanvas(text: string): HTMLCanvasElement {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 128;
@@ -3399,22 +3525,18 @@ export class WuxiaEngine {
     ctx.fillStyle = '#FFF6DE';
     ctx.fillText(text, canvas.width / 2, canvas.height / 2);
 
-    const tex = new THREE.CanvasTexture(canvas);
+    return canvas;
+  }
+
+  private createBigMapLabelSprite(text: string) {
+    // Keep the map shader variant stable, but rasterise a label only after
+    // frustum culling. Most world portals never enter the arrival camera.
+    const tex = new THREE.Texture();
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.anisotropy = Math.min(8, this.core.getMaxAnisotropy());
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  private createBigMapLabelSprite(text: string): {
-    sprite: THREE.Sprite;
-    tex: THREE.CanvasTexture;
-    mat: THREE.SpriteMaterial;
-  } {
-    const tex = this.buildBigMapLabelTexture(text);
     const mat = new THREE.SpriteMaterial({
       map: tex,
       transparent: true,
@@ -3425,6 +3547,11 @@ export class WuxiaEngine {
       alphaTest: 0.02,
     });
     const sprite = new THREE.Sprite(mat);
+    sprite.onBeforeRender = () => {
+      if (tex.image) return;
+      tex.image = this.buildBigMapLabelCanvas(text);
+      tex.needsUpdate = true;
+    };
     sprite.scale.set(6.2, 1.55, 1);
     sprite.renderOrder = 100;
     sprite.name = `BigMapLabel_${text}`;
@@ -3523,7 +3650,8 @@ export class WuxiaEngine {
       this.env.setActiveTerrain([]);
       this.env.setActiveGroundFoliage([]);
       this.composedScene.root.removeFromParent();
-      this.sceneReturns.release(this.currentSceneDef, this.composedScene, returnBudget);
+      this.sceneReturns.release(this.currentSceneDef, this.composedScene, returnBudget,
+        texture => this.core.renderer.properties.has(texture));
       this.composedScene = null;
     }
     while (this.worldGroup.children.length > 0) {
@@ -6685,7 +6813,7 @@ export class WuxiaEngine {
         }
       }
     };
-    tick();
+    this.rafId = requestAnimationFrame(tick);
   }
 
   private resolveTargetNodes(paths: string[], refPos?: { x: number; z: number }): THREE.Object3D[] {
@@ -7848,6 +7976,10 @@ export class WuxiaEngine {
     window.removeEventListener(viewportTurn, this.onWindowBlur);
 
     this.clearWorld();
+    if (this.preparedPlayer) {
+      disposeObjectSubtree(this.preparedPlayer.model.group);
+      this.preparedPlayer = undefined;
+    }
     this.sceneReturns.clear();
     this.worldNavigation = undefined;
     this.sceneSurfaces.clear();
@@ -7857,6 +7989,9 @@ export class WuxiaEngine {
     this.env.dispose();
     this.post.dispose();
     this.core.dispose();
+    // A user can repeatedly cancel character creation without ever mounting
+    // the canvas. Return these unused contexts to the browser immediately.
+    if (this.standby) this.core.renderer.forceContextLoss();
   }
 }
 

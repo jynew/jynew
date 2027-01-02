@@ -1,5 +1,9 @@
 import { normalizeModAssetPath, rewriteGltfUris } from '../core/store/modAssetPlan';
 import type { InstalledModRecord } from '../core/store/modInstaller';
+import {
+  invalidateRegisteredAssetCaches,
+  notifyRuntimeAssetContextChanged,
+} from '../assets/assetResolver';
 import { getInstalledRouteKey, setInstalledModAssetRoute } from '../assets/remoteModAssets';
 import { getModInstallStorage } from './modInstallStore';
 
@@ -114,4 +118,6 @@ export async function activateInstalledModAssets(record: InstalledModRecord): Pr
       : undefined;
 
   setInstalledModAssetRoute(record.modId, key, urls, lazyLoader);
+  invalidateRegisteredAssetCaches();
+  notifyRuntimeAssetContextChanged();
 }

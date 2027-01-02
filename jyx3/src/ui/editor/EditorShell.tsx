@@ -53,11 +53,13 @@ import {
   deleteLocalProject,
   detectLocalWorkspaceCapabilities,
   migrateStagedAssetsToBinding,
+  notifyModAssetsReplaced,
   openLocalProjectDirectory,
   reloadLocalModProject,
   saveLocalModProject,
   setActiveModAssetContext,
 } from '../../platform/localWorkspace';
+import { clearRemoteModAssetRoute } from '../../assets/remoteModAssets';
 import { isSteamWorkshopRuntimeAvailable } from '../../platform/steamWorkshop';
 import { useAiAssistantStore } from '../../store/aiAssistantStore';
 import { useDockLayoutStore } from '../../store/dockLayoutStore';
@@ -495,6 +497,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({ onBootStage, onBootRea
     const parsed = prepared
       ? (await prepared.commit(raw.meta.id), raw)
       : (await unpackBundledModAssets(raw)).mod;
+    clearRemoteModAssetRoute(parsed.meta.id);
+    notifyModAssetsReplaced(parsed.meta.id);
     loadProjectIntoEditor(parsed, null);
     // Not authored here: its scripts must go through the trust prompt before playing.
     setActiveModOrigin({ sourceKind: 'inline-json', writable: true });

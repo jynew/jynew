@@ -25,7 +25,10 @@ import { getMaterialProfileRevision } from '../../assets/modelProfiles';
 import type { CustomAnimationClipDef } from '../../core/schema/modSchema';
 import { HUMANOID_BONE_KEYS } from '../../engine/character/HumanoidRetargeter';
 import type { AttachNodeInfo } from '../../engine/character/WeaponMountManager';
-import { useResolvedAssetUrl } from '../../assets/assetResolver';
+import {
+  isLocalModAssetPath,
+  useResolvedAsset,
+} from '../../assets/assetResolver';
 import { audioEngine, isBuiltinMusicUrl, resolveModMusicPrefix } from '../../assets/audioEngine';
 import { resolveImageAssetUrl } from '../../assets/jyx2Assets';
 import {
@@ -249,12 +252,14 @@ export const AssetDetailModal: React.FC<{
     }
   }, [modelTab]);
 
-  const resolvedMediaUrl = useResolvedAssetUrl(
+  const { url: resolvedMediaUrl, pending: mediaPending } = useResolvedAsset(
     asset.previewKind === 'image' || asset.previewKind === 'audio' ? asset.url : ''
   );
   const mediaSrc =
     asset.previewKind === 'image'
-      ? resolvedMediaUrl || resolveImageAssetUrl(asset.url)
+      ? mediaPending && isLocalModAssetPath(asset.url)
+        ? ''
+        : resolvedMediaUrl || resolveImageAssetUrl(asset.url)
       : resolvedMediaUrl || asset.url;
   const bustMediaSrc =
     previewVersion > 0 && mediaSrc && !mediaSrc.startsWith('blob:') && !mediaSrc.startsWith('data:')

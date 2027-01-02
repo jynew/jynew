@@ -6,16 +6,50 @@ import type { EngineCore } from './EngineCore';
 import { GRAPHICS_PROFILES } from './graphicsQuality';
 import type { GraphicsQuality } from './types';
 
+/** WebGLRenderer.compile recalculates the complete program key for every
+ * object, even when hundreds of static instances use the same material.
+ * Keep distinct vertex layouts, and let Three handle uncommon variants. */
+export function visitShaderVariants(
+  root: THREE.Object3D, camera: THREE.Camera, visit: (obj: THREE.Object3D) => void
+): void {
+  const seen = new Map<THREE.Material, number>();
+  root.traverseVisible(obj => {
+    if (!camera.layers.test(obj.layers)) return;
+    const mesh = obj as THREE.Mesh;
+    const mat = mesh.material;
+    if (Array.isArray(mat)) {
+      if (mat.some(m => m.visible)) visit(obj);
+      return;
+    }
+    if (!mat?.visible) return;
+    if (mesh.isMesh && !(mesh as THREE.BatchedMesh).isBatchedMesh && !mesh.morphTargetInfluences) {
+      const instanced = mesh as THREE.InstancedMesh;
+      const attrs = mesh.geometry.attributes;
+      if (!instanced.morphTexture) {
+        const layout = (instanced.isInstancedMesh ? (instanced.instanceColor ? 2 : 1) : 0) |
+          ((mesh as THREE.SkinnedMesh).isSkinnedMesh ? 4 : 0) |
+          (attrs.tangent ? 8 : 0) | (attrs.color?.itemSize === 4 ? 16 : 0);
+        const bit = 1 << layout;
+        const variants = seen.get(mat) ?? 0;
+        if (variants & bit) return;
+        seen.set(mat, variants | bit);
+      }
+    }
+    visit(obj);
+  });
+}
+
 /**
  * The parallel compiler may still be linking a fallback tier that was never
  * drawn. ANGLE can query an already deleted program on a fast scene switch.
  * Only wait for unfinished links, once before releasing scene materials.
  */
-export function finishPendingShaderLinks(renderer: THREE.WebGLRenderer): void {
+export function finishPendingShaderLinks(renderer: THREE.WebGLRenderer, programs = renderer.info.programs): void {
+  if (!programs?.length) return;
   const gl = renderer.getContext();
   const parallel = gl.getExtension('KHR_parallel_shader_compile');
   if (!parallel || gl.isContextLost()) return;
-  for (const { program } of renderer.info.programs ?? []) {
+  for (const { program } of programs) {
     if (program && gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR) === false) {
       gl.getProgramParameter(program, gl.LINK_STATUS);
     }
@@ -476,22 +510,50 @@ export class PostProcessingPipeline {
     this.grade.uniforms.uPixel.value.set(1 / w, 1 / h);
   }
 
+  /** Submit full-screen shaders while the map is still being fetched. No
+   * framebuffer clear or draw on the visible canvas is needed. */
+  public primePasses(): void {
+    const { renderer, camera } = this.core;
+    if (this.directRender || !renderer.extensions.has('KHR_parallel_shader_compile')) return;
+    const previous = renderer.getRenderTarget();
+    const quad = new THREE.Mesh(new THREE.BufferGeometry(), this.grade);
+    try {
+      renderer.setRenderTarget(null);
+      renderer.compile(quad, camera);
+      if (this.ambientTarget) {
+        renderer.setRenderTarget(this.ambientTarget);
+        quad.material = this.ambient;
+        renderer.compile(quad, camera);
+      }
+      if (this.lightTarget) {
+        renderer.setRenderTarget(this.lightTarget);
+        quad.material = this.extract;
+        renderer.compile(quad, camera);
+        quad.material = this.diffuse;
+        renderer.compile(quad, camera);
+      }
+      renderer.getContext().flush();
+    } catch {
+      // Drivers without reliable parallel compilation can still compile
+      // normally on first draw, with the usual shader diagnostics.
+    } finally {
+      renderer.setRenderTarget(previous);
+      quad.geometry.dispose();
+    }
+  }
+
   /** Compile visible passes against the same offscreen format they will draw
    * into. This lets the driver link programs in parallel before the first draw. */
-  public compileVisible(): void {
-    const { renderer, scene, camera } = this.core;
+  public compileVisible(root: THREE.Object3D = this.core.scene, lighting = this.core.scene): void {
+    const { renderer, camera } = this.core;
     const previous = renderer.getRenderTarget();
     // WebGLRenderer.compile normally visits hidden objects too. Feed it a
     // filtered traversal without detaching, cloning or mutating live nodes.
     const drawList = new THREE.Group();
-    drawList.traverse = visit => scene.traverseVisible(obj => {
-      if (!camera.layers.test(obj.layers)) return;
-      const mat = (obj as THREE.Mesh).material;
-      if (Array.isArray(mat) ? mat.some(m => m.visible) : mat?.visible) visit(obj);
-    });
+    drawList.traverse = visit => visitShaderVariants(root, camera, visit);
     try {
       renderer.setRenderTarget(this.directRender ? null : this.sceneTarget);
-      renderer.compile(drawList, camera, scene);
+      renderer.compile(drawList, camera, lighting);
     } finally {
       renderer.setRenderTarget(previous);
     }

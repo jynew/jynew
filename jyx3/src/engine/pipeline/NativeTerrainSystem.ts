@@ -6,6 +6,7 @@ import {
   packTerrainSplatBuffers,
   sampleTerrainHeightDeltaFast,
 } from '../../core/editor/terrainBrush';
+import { getRuntimeAssetContextVersion } from '../../assets/assetResolver';
 import type { TerrainBounds, TerrainEditConfig } from '../../core/schema/modSchema';
 import {
   fetchSceneMeta,
@@ -13,6 +14,7 @@ import {
   loadSceneGlb,
   releaseSceneTextures,
   retainSceneTextures,
+  waitForPendingTextures,
   type SceneTextureFailure,
 } from '../core/AssetCache';
 import type { GraphicsQuality, Jyx2TerrainSplatMeta } from '../core/types';
@@ -71,24 +73,27 @@ type TerrainTextureErrorHandler = (info: { url: string; resolvedUrl: string; rea
 
 function loadTerrainMaps(
   splat: Jyx2TerrainSplatMeta,
-  onTextureError?: TerrainTextureErrorHandler
+  onTextureError?: TerrainTextureErrorHandler,
+  pending?: Set<Promise<void>>
 ) {
   if (!splat.splatUrls?.length || !splat.layers?.length) return;
   const fallbackTile = splat.layers.find(l => l?.url)?.url;
   if (!fallbackTile) return;
   const controls = splat.splatUrls.slice(0, 2).map(url =>
-    loadCachedTexture(url, { isControlMap: true, onError: onTextureError })
+    loadCachedTexture(url, { isControlMap: true, onError: onTextureError, pending })
   );
   const layers = splat.layers.slice(0, controls.length * 4);
   const layerMaps = layers.map(l =>
-    loadCachedTexture(l?.url || fallbackTile, { repeat: true, onError: onTextureError })
+    loadCachedTexture(l?.url || fallbackTile, { repeat: true, onError: onTextureError, pending })
   );
   return { controls, layers, layerMaps };
 }
 
 /** Decode control maps and tiles in parallel with the GLB and its shared
  * buffers. Transfer their ownership even on cancellation, before disposal. */
-export async function loadSceneWithTerrain(gltfUrl: string, metaUrl?: string) {
+export async function loadSceneWithTerrain(gltfUrl: string, metaUrl?: string, background = false) {
+  // A cancelled portal must not hold up an unrelated map's loading screen.
+  const isolated = background ? new Set<Promise<void>>() : undefined;
   const pending = new THREE.Group();
   const textures: THREE.Texture[] = [];
   const terrainTextureFailures: SceneTextureFailure[] = [];
@@ -102,7 +107,7 @@ export async function loadSceneWithTerrain(gltfUrl: string, metaUrl?: string) {
       loadSceneGlb(gltfUrl),
       metaUrl ? fetchSceneMeta(metaUrl).then(data => {
         if (active && data.terrainSplat && gltfUrl.startsWith('/assets/jyx2-3d/scenes/')) {
-          const maps = loadTerrainMaps(data.terrainSplat, onTerrainError);
+          const maps = loadTerrainMaps(data.terrainSplat, onTerrainError, isolated);
           if (maps) {
             textures.push(...maps.controls, ...maps.layerMaps);
             retainSceneTextures(pending, textures);
@@ -114,6 +119,7 @@ export async function loadSceneWithTerrain(gltfUrl: string, metaUrl?: string) {
         return null;
       }) : null,
     ]);
+    if (isolated?.size) await waitForPendingTextures(10_000, isolated);
     if (textures.length) retainSceneTextures(gltf.scene, textures);
     return { gltf, meta, metaError, terrainTextureFailures };
   } finally {
@@ -822,7 +828,9 @@ export function applyTerrainEditsToMesh(
   const effectiveLayers = getEffectiveTerrainLayers(edits);
   const slotUrls = effectiveLayers.map((l) => l.textureUrl);
   const hasAnyCustomTex = slotUrls.some((u) => Boolean(u && u.trim()));
-  const nextAtlasSig = hasAnyCustomTex ? slotUrls.map((u) => u?.trim() ?? '').join('\n') : '';
+  const nextAtlasSig = hasAnyCustomTex
+    ? `${getRuntimeAssetContextVersion()}\n${slotUrls.map((u) => u?.trim() ?? '').join('\n')}`
+    : '';
   if (nextAtlasSig !== state.lastAtlasSig) {
     state.lastAtlasSig = nextAtlasSig;
     if (state.customAtlasHandle) {

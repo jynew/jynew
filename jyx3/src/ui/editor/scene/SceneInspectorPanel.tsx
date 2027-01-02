@@ -28,6 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getFallbackPortraitUrl, getPortraitUrl } from '../../../assets/jyx2Assets';
+import { isLocalModAssetPath, useResolvedAsset } from '../../../assets/assetResolver';
 import {
   resolveModRules,
   resolveScenePlayerSpeed,
@@ -837,20 +838,10 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
                 >
                   {selectedNpcCharacter && (
                     <div className="flex items-center gap-2.5 rounded-lg border border-stone-800 bg-stone-900/80 p-2">
-                      <img
-                        src={getPortraitUrl(
-                          selectedNpcCharacter.portraitId,
-                          selectedNpcCharacter.name,
-                          mod.jyx2Meta?.assetHeadPrefix ?? 'head'
-                        )}
-                        onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(
-                            selectedNpcCharacter.portraitId,
-                            selectedNpcCharacter.name
-                          );
-                        }}
-                        alt={selectedNpcCharacter.name}
-                        className="h-10 w-10 rounded-lg border border-amber-500/40 object-cover"
+                      <NpcPortraitImg
+                        portraitId={selectedNpcCharacter.portraitId}
+                        name={selectedNpcCharacter.name}
+                        headPrefix={mod.jyx2Meta?.assetHeadPrefix ?? 'head'}
                       />
                       <div className="min-w-0">
                         <div className="truncate font-bold text-white">
@@ -3244,5 +3235,32 @@ export const SceneInspectorPanel: React.FC<SceneInspectorPanelProps> = ({
         )}
       </div>
     </div>
+  );
+};
+
+const NpcPortraitImg: React.FC<{
+  portraitId?: string;
+  name: string;
+  headPrefix: string;
+}> = ({ portraitId, name, headPrefix }) => {
+  const isLocal = Boolean(portraitId && isLocalModAssetPath(portraitId));
+  const { url, pending } = useResolvedAsset(isLocal ? portraitId! : '');
+  const src = isLocal
+    ? pending
+      ? ''
+      : url || getFallbackPortraitUrl(portraitId, name)
+    : getPortraitUrl(portraitId, name, headPrefix);
+  if (!src) {
+    return <div className="h-10 w-10 animate-pulse rounded-lg border border-amber-500/40 bg-stone-950" />;
+  }
+  return (
+    <img
+      src={src}
+      onError={(e) => {
+        (e.currentTarget as HTMLImageElement).src = getFallbackPortraitUrl(portraitId, name);
+      }}
+      alt={name}
+      className="h-10 w-10 rounded-lg border border-amber-500/40 object-cover"
+    />
   );
 };

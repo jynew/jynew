@@ -26,6 +26,7 @@ import {
 } from '../../../core/editor/projectSettingsSearch';
 import { withBasePath } from '../../../platform/basePath';
 import {
+  clearStoreEntryCoverCacheForMod,
   importModAssetFiles,
   setActiveModAssetContext,
 } from '../../../platform/localWorkspace';
@@ -287,6 +288,7 @@ export const OverviewBannerHero: React.FC<{
         return;
       }
       registerModelAssets(res.entries);
+      clearStoreEntryCoverCacheForMod(mod.meta.id);
       mutateMod((d) => {
         ensureJyx2MetaDefaults(d).titleBgUrl = res.primaryEntry!.path;
       });
@@ -517,6 +519,7 @@ export const BannerVisualStudio: React.FC = () => {
         return;
       }
       registerModelAssets(res.entries);
+      clearStoreEntryCoverCacheForMod(mod.meta.id);
       mutateMod((d) => {
         const meta = ensureJyx2MetaDefaults(d);
         if (target === 'bg') meta.titleBgUrl = res.primaryEntry!.path;
